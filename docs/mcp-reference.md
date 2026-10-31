@@ -186,7 +186,7 @@ Accuracy content (caveats, field_meanings) is always delivered — these prevent
 ### Execution Security
 
 - `subprocess.run(shell=False)` — no shell, no arbitrary command chains
-- Argument sanitization — shell metacharacters blocked
+- Flag checks — flags that make a tool run a command or edit in place (`-e`, `find -exec`, `sed -i`) are refused, and so are awk's own `system()`, `getline` and pipes. Shell syntax in an argument is data: no shell parses it
 - Path validation — `/proc`, `/sys`, `/dev` blocked for input
 - `rm` protection — case directories protected from deletion
 - Flag restrictions — `find` blocks `-exec`/`-delete`, `sed` blocks `-i`, `tar` blocks extraction/creation, `awk` blocks `system()`/pipes

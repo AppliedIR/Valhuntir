@@ -373,7 +373,7 @@ Every tool call on sift-mcp and wintools-mcp follows the same pipeline:
 MCP tool call
     → Denylist check (sift: 17 binaries; wintools: 20+)
     → Catalog check (sift: optional enrichment; wintools: required allowlist)
-    → Argument sanitization (shell metacharacters, dangerous flags)
+    → Argument sanitization (dangerous flags; wintools: shell metacharacters too)
     → subprocess.run(shell=False)
     → Parse output (CSV, JSON, text)
     → FK enrichment (if cataloged)
