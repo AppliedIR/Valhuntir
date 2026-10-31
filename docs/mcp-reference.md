@@ -258,8 +258,8 @@ Offline Windows baseline validation. Checks artifacts against 2.6 million known-
 | `check_lolbin` | `filename` | Check if binary is a known LOLBin | When a legitimate tool is used in suspicious context |
 | `check_hijackable_dll` | `dll_name` | Check if DLL is vulnerable to search-order hijacking | When a DLL is found in an unexpected location |
 | `check_pipe` | `pipe_name` | Check named pipe against baseline and C2 patterns | When named pipes are observed (Cobalt Strike, Metasploit) |
-| `get_db_stats` | — | Database statistics: record counts, OS versions, last update | To verify database coverage before checks |
-| `get_health` | — | Server health: uptime, connectivity, cache hit rates | To diagnose issues |
+| `get_db_stats` | — | Database statistics: record counts, OS versions, and `db_version` (the installed build: each source's sync commit or time) | To verify database coverage before checks |
+| `get_health` | — | Server health: uptime, connectivity, `db_version`, cache hit rates | To diagnose issues |
 
 ### Verdict Interpretation
 
