@@ -22,11 +22,13 @@ from pathlib import Path
 
 from vhir_cli.update_handover import hand_over_older_update
 
-# Said after vhir restarts the gateway: a running Claude Code session's tool
-# connections don't come back by themselves
+# Said after vhir restarts the gateway: a running Claude Code session's
+# Valhuntir tools may not come back by themselves
 RECONNECT_HINT = (
-    "Open Claude Code sessions lose their tool connections when the gateway "
-    "restarts: run /mcp in each (or restart it)."
+    "Open Claude Code sessions can lose their Valhuntir tools when the gateway "
+    "has been down, as after a crash, an out-of-memory restart or a stop that "
+    "hangs. If a tool doesn't come back on the next call, choose Reconnect for "
+    "each Valhuntir server in the session's /mcp panel."
 )
 
 

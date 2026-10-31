@@ -37,7 +37,7 @@ The update redeploys the controls of each client recorded in `~/.vhir/manifest.j
 | Claude Desktop | Nothing. The update prints that Claude Desktop is no longer supported, because the commands it runs aren't audited. Use Claude Code, or Codex. |
 | LibreChat and other MCP clients | Nothing: they have no local controls. They reach the gateway as before. |
 
-Then restart Claude Code or Codex so it picks up the new rules. A Claude Code session that stays open loses its tool connections when the gateway restarts: run `/mcp` in it, or restart it.
+Then restart Claude Code or Codex so it picks up the new rules. A Claude Code session that stays open can lose its Valhuntir tools when the gateway has been down for a while. If a tool doesn't come back on the next call, choose Reconnect for each Valhuntir server in the session's `/mcp` panel, or restart the session.
 
 The README's "What changes for AI clients in this release" section lists what a redeploy changes in this release.
 

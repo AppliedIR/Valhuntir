@@ -1,7 +1,8 @@
-"""After vhir restarts the gateway, it says open Claude Code sessions must reconnect.
+"""After vhir restarts the gateway, it says how open Claude Code sessions reconnect.
 
-A gateway restart drops every running Claude Code session's tool connections,
-and they don't come back until /mcp is run in the session or it restarts.
+A gateway that was down long enough leaves a running Claude Code session
+without its Valhuntir tools, and opening /mcp alone doesn't bring them back:
+choosing Reconnect for each server there does.
 `vhir join` (rebinding for remote access) and `vhir update` restart the
 gateway; each now says so after a restart that succeeded, and says nothing
 more after one that failed (each already prints its own error).
@@ -20,8 +21,10 @@ from vhir_cli.commands import join
 from vhir_cli.commands.update import cmd_update
 
 HINT = (
-    "Open Claude Code sessions lose their tool connections when the gateway "
-    "restarts: run /mcp in each (or restart it)."
+    "Open Claude Code sessions can lose their Valhuntir tools when the gateway "
+    "has been down, as after a crash, an out-of-memory restart or a stop that "
+    "hangs. If a tool doesn't come back on the next call, choose Reconnect for "
+    "each Valhuntir server in the session's /mcp panel."
 )
 
 
