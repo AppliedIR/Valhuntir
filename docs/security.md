@@ -39,7 +39,7 @@ Bearer token authentication with `vhir_wt_` prefix. Generated during installatio
 
 - **Denylist**: Blocks destructive system commands (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). When Claude Code is the client, additional case-file-specific deny rules are deployed (see L3 below).
 - **subprocess.run(shell=False)**: No shell, no arbitrary command chains
-- **Flag checks**: Flags that make a tool run a command or edit in place (`-e`, `find -exec`, `sed -i`) are refused, and so are awk's own `system()`, `getline` and pipes. Shell syntax in an argument is data: no shell parses it
+- **Flag checks**: Selected flags that make a tool run a command or edit in place (`-e`, `find -exec`, `sed -i`) are refused, and so are awk's own `system()`, `getline` and pipes. These are selected restrictions, not a shell filter: `shell=False` adds no shell, so shell syntax in an ordinary tool's argument is data, but a shell the command runs itself (`bash -c`) parses its arguments
 - **Path validation**: Kernel interfaces (/proc, /sys, /dev) blocked for input
 - **rm protection**: Case directories protected from deletion
 - **Output truncation**: Large output capped
