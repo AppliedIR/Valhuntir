@@ -146,9 +146,12 @@ def _service_status(args) -> None:
     print(f"{'Service':<25s} {'Status':<12s} {'Type':<10s} Health")
     print("-" * 60)
     for s in services:
-        status = "running" if s.get("started") else "stopped"
         stype = s.get("type", "")
         health = s.get("health", {}).get("status", "")
+        if s.get("started"):
+            status = "running"
+        else:
+            status = "starting" if health == "starting" else "stopped"
         print(f"{s['name']:<25s} {status:<12s} {stype:<10s} {health}")
 
 

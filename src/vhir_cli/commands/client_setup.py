@@ -280,8 +280,8 @@ def _setup_client(args, identity: dict) -> None:
         local_token = _read_local_token()
         services = _discover_services(sift_url, local_token)
         if services:
-            running = [s for s in services if s.get("started")]
-            not_started = [s["name"] for s in services if not s.get("started")]
+            running = [s for s in services if _serving(s)]
+            not_started = [s["name"] for s in services if not _serving(s)]
             if client == "codex":  # Codex's profile keeps a backend not started yet
                 running = [{"name": n} for n in _codex_listed(services)]
             elif not_started:
@@ -2694,13 +2694,20 @@ def _profile_sections(text: str) -> dict[str, str]:
     return {n: t.rstrip("\n") + "\n" for n, t in out.items()}
 
 
+def _serving(service: dict) -> bool:
+    """A backend the gateway runs, or one its boot start is still starting."""
+    health = service.get("health")
+    starting = isinstance(health, dict) and health.get("status") == "starting"
+    return bool(service.get("started")) or starting
+
+
 def _codex_listed(services: list) -> list[str]:
     """Every backend the gateway lists, started or not: a section for one not
     started yet keeps Codex's profile whole. Those are named in one line."""
     named = [
         s for s in services if isinstance(s, dict) and isinstance(s.get("name"), str)
     ]
-    down = [s["name"] for s in named if not s.get("started")]
+    down = [s["name"] for s in named if not _serving(s)]
     if down:
         print(
             f"  Not started now: {', '.join(down)}. Kept in Codex's profile; "
@@ -4341,13 +4348,15 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
         print("ERROR: Failed to discover services from gateway.", file=sys.stderr)
         sys.exit(1)
 
-    running = [s for s in services if s.get("started")]
+    running = [s for s in services if _serving(s)]
     if not running:
         print("WARNING: No running backends found on gateway.", file=sys.stderr)
 
-    print(f"  Backends: {len(running)} running")
+    starting = [s for s in running if not s.get("started")]
+    counts = f", {len(starting)} starting" if starting else ""
+    print(f"  Backends: {len(running) - len(starting)} running{counts}")
     for s in running:
-        print(f"    {s['name']}")
+        print(f"    {s['name']}" + (" (starting)" if s in starting else ""))
 
     # 5. Build endpoint entries
     servers: dict[str, dict] = {}

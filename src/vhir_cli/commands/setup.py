@@ -304,6 +304,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
     if ssl_ctx is not None:
         urlopen_kwargs["context"] = ssl_ctx
     # Poll every 2s for up to 60s — backends need time to start (triage DB ~37s)
+    said_starting = False
     max_attempts = 30
     for attempt in range(max_attempts):
         try:
@@ -312,7 +313,13 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             with urllib.request.urlopen(req, **urlopen_kwargs) as resp:
                 elapsed = (time.time() - start) * 1000
                 data = json.loads(resp.read())
-            break
+            # The gateway answers while its boot start runs: wait for it
+            if data.get("status") != "starting" or attempt == max_attempts - 1:
+                break
+            if not said_starting:
+                print("  Backends starting, waiting...")
+                said_starting = True
+            time.sleep(2)
         except urllib.error.URLError:
             if attempt < max_attempts - 1:
                 if attempt == 0:
@@ -341,6 +348,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
         return
 
     ok_count = 0
+    starting_count = 0
     stopped_count = 0
     fail_count = 0
 
@@ -351,6 +359,9 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             tools = health.get("tools", "?")
             print(f"  {name:25s} running ({tools} tools)")
             ok_count += 1
+        elif bstatus == "starting":
+            print(f"  {name:25s} still starting (the gateway is starting it)")
+            starting_count += 1
         elif bstatus == "stopped":
             print(f"  {name:25s} not started (the gateway retries every 30 s)")
             stopped_count += 1
@@ -359,8 +370,10 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             print(f"  {name:25s} FAIL ({err})")
             fail_count += 1
 
-    total = ok_count + stopped_count + fail_count
+    total = ok_count + starting_count + stopped_count + fail_count
     print(f"\n{ok_count} of {total} backends running.", end="")
+    if starting_count:
+        print(f" {starting_count} still starting.", end="")
     if stopped_count:
         print(f" {stopped_count} not started.", end="")
     if fail_count:
