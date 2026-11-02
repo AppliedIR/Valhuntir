@@ -181,11 +181,16 @@ def failed_items(checks: dict | None) -> list[dict]:
 
 def failed_sha256(checks: dict | None) -> str:
     """The SHA-256 of a result's failed items, as canonical JSON: what an
-    override reason is given for. The portal page computes the same."""
+    override reason is given for. The portal page computes the same: a lone
+    surrogate, a byte that isn't UTF-8, is its JSON escape there."""
     text = json.dumps(
         failed_items(checks), sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
+    text = _LONE.sub(lambda m: f"\\u{ord(m.group()):04x}", text)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+_LONE = re.compile(r"[\ud800-\udfff]")
 
 
 def failed_codes(checks: dict | None) -> list[str]:
