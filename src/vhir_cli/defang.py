@@ -92,9 +92,15 @@ def _defanged(text: str) -> str:
 # (K and the Kelvin sign meet, but s and the long s do not) and writes U+0130
 # as two characters. Each character goes to the least of the lowercase forms
 # sharing its uppercase; capital sigma is mapped too, so lower() never reads
-# its neighbours to choose a final sigma. Printed by
-# tests/test_defang_fold_table.py, which checks it against the derivation.
-_FOLD_MADE_ON = "Python 3.10.12, Unicode 13.0.0"
+# its neighbours to choose a final sigma. It is the union of the tables each
+# Python below derives; tests/test_defang_fold_table.py prints it and checks
+# that the running Python's table is part of it.
+_FOLD_MADE_ON = (
+    "Python 3.10.12, Unicode 13.0.0",
+    "Python 3.11.16, Unicode 14.0.0",
+    "Python 3.12.14, Unicode 15.0.0",
+    "Python 3.13.15, Unicode 15.1.0",
+)
 _FOLD = {
     0x0130: "i",  # LATIN CAPITAL LETTER I WITH DOT ABOVE
     0x0131: "i",  # LATIN SMALL LETTER DOTLESS I

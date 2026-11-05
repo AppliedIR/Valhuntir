@@ -1,7 +1,9 @@
 """defang's fold table is a literal, so no run scans Unicode to build it. This
-file derives it the way defang once did at run time and checks the literal
-against that on the running interpreter, whose case data may differ by
-version. Run it as a script to print a new literal:
+file derives the table the way defang once did at run time, from the running
+Python's case data, which can differ by version. The literal is the union of
+the tables of the Pythons it names, so each of them must find its own table
+inside it, every entry with the same target. Run this file as a script on a
+Python to print the literal with that Python's table added:
 
     python tests/test_defang_fold_table.py
 """
@@ -42,11 +44,12 @@ def made_on() -> str:
     return f"Python {sys.version.split()[0]}, Unicode {unicodedata.unidata_version}"
 
 
-def test_the_fold_literal_is_what_this_python_derives():
-    assert derive() == defang._FOLD, (
-        f"defang._FOLD was made on {defang._FOLD_MADE_ON}; this is {made_on()}. "
-        "If this Python's case data is newer, print a new literal with "
-        "python tests/test_defang_fold_table.py."
+def test_the_fold_literal_holds_what_this_python_derives():
+    off = {k: v for k, v in derive().items() if defang._FOLD.get(k) != v}
+    assert off == {}, (
+        f"defang._FOLD was made on {', '.join(defang._FOLD_MADE_ON)}; this is "
+        f"{made_on()}. If no entry above is in defang._FOLD with another target, "
+        "add this Python's table with python tests/test_defang_fold_table.py."
     )
 
 
@@ -60,8 +63,17 @@ def _literal(s: str) -> str:
 
 
 if __name__ == "__main__":
-    print(f'_FOLD_MADE_ON = "{made_on()}"')
+    fold = dict(defang._FOLD)
+    for k, v in derive().items():
+        if fold.setdefault(k, v) != v:
+            sys.exit(
+                f"0x{k:04X}: {_literal(fold[k])} in the literal, {_literal(v)} here"
+            )
+    print("_FOLD_MADE_ON = (")
+    for made in sorted({*defang._FOLD_MADE_ON, made_on()}):
+        print(f'    "{made}",')
+    print(")")
     print("_FOLD = {")
-    for k, v in sorted(derive().items()):
+    for k, v in sorted(fold.items()):
         print(f"    0x{k:04X}: {_literal(v)},  # {unicodedata.name(chr(k), '?')}")
     print("}")
