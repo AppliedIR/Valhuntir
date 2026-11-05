@@ -17,7 +17,6 @@ with no external data, so it does not affect reproducibility.
 
 from __future__ import annotations
 
-import functools
 import re
 
 from vhir_cli import ioc_types
@@ -88,35 +87,53 @@ def _defanged(text: str) -> str:
     return text.replace(".", "[.]")
 
 
-@functools.cache
-def _fold_table() -> dict[int, str]:
-    """str.translate table that, followed by lower(), sends every two
-    characters re.I treats as equal to one character, one for one. lower()
-    alone parts some (K and the Kelvin sign meet, but s and the long s do not)
-    and writes U+0130 as two characters. Each character goes to the least of
-    the lowercase forms sharing its uppercase; capital sigma is mapped too, so
-    lower() never reads its neighbours to choose a final sigma."""
-
-    def lower(c: str) -> str:
-        s = c.lower()
-        return s if len(s) == 1 else ("i" if c == "\u0130" else c)
-
-    chars = [chr(n) for n in range(0x10000) if not 0xD800 <= n <= 0xDFFF]
-    group: dict[str, set[str]] = {}
-    for c in chars:
-        group.setdefault(lower(c).upper(), set()).add(lower(c))
-    least = {low: min(g) for g in group.values() for low in g}
-    return {
-        ord(c): least[lower(c)]
-        for c in chars
-        if least[lower(c)] != c.lower() or c == "\u03a3"
-    }
+# str.translate table that, followed by lower(), sends every two characters
+# re.I treats as equal to one character, one for one. lower() alone parts some
+# (K and the Kelvin sign meet, but s and the long s do not) and writes U+0130
+# as two characters. Each character goes to the least of the lowercase forms
+# sharing its uppercase; capital sigma is mapped too, so lower() never reads
+# its neighbours to choose a final sigma. Printed by
+# tests/test_defang_fold_table.py, which checks it against the derivation.
+_FOLD_MADE_ON = "Python 3.10.12, Unicode 13.0.0"
+_FOLD = {
+    0x0130: "i",  # LATIN CAPITAL LETTER I WITH DOT ABOVE
+    0x0131: "i",  # LATIN SMALL LETTER DOTLESS I
+    0x017F: "s",  # LATIN SMALL LETTER LONG S
+    0x0399: "\u0345",  # GREEK CAPITAL LETTER IOTA
+    0x039C: "\u00b5",  # GREEK CAPITAL LETTER MU
+    0x03A3: "\u03c2",  # GREEK CAPITAL LETTER SIGMA
+    0x03B9: "\u0345",  # GREEK SMALL LETTER IOTA
+    0x03BC: "\u00b5",  # GREEK SMALL LETTER MU
+    0x03C3: "\u03c2",  # GREEK SMALL LETTER SIGMA
+    0x03D0: "\u03b2",  # GREEK BETA SYMBOL
+    0x03D1: "\u03b8",  # GREEK THETA SYMBOL
+    0x03D5: "\u03c6",  # GREEK PHI SYMBOL
+    0x03D6: "\u03c0",  # GREEK PI SYMBOL
+    0x03F0: "\u03ba",  # GREEK KAPPA SYMBOL
+    0x03F1: "\u03c1",  # GREEK RHO SYMBOL
+    0x03F5: "\u03b5",  # GREEK LUNATE EPSILON SYMBOL
+    0x1C80: "\u0432",  # CYRILLIC SMALL LETTER ROUNDED VE
+    0x1C81: "\u0434",  # CYRILLIC SMALL LETTER LONG-LEGGED DE
+    0x1C82: "\u043e",  # CYRILLIC SMALL LETTER NARROW O
+    0x1C83: "\u0441",  # CYRILLIC SMALL LETTER WIDE ES
+    0x1C84: "\u0442",  # CYRILLIC SMALL LETTER TALL TE
+    0x1C85: "\u0442",  # CYRILLIC SMALL LETTER THREE-LEGGED TE
+    0x1C86: "\u044a",  # CYRILLIC SMALL LETTER TALL HARD SIGN
+    0x1C87: "\u0463",  # CYRILLIC SMALL LETTER TALL YAT
+    0x1E9B: "\u1e61",  # LATIN SMALL LETTER LONG S WITH DOT ABOVE
+    0x1FBE: "\u0345",  # GREEK PROSGEGRAMMENI
+    0x1FD3: "\u0390",  # GREEK SMALL LETTER IOTA WITH DIALYTIKA AND OXIA
+    0x1FE3: "\u03b0",  # GREEK SMALL LETTER UPSILON WITH DIALYTIKA AND OXIA
+    0xA64A: "\u1c88",  # CYRILLIC CAPITAL LETTER MONOGRAPH UK
+    0xA64B: "\u1c88",  # CYRILLIC SMALL LETTER MONOGRAPH UK
+    0xFB06: "\ufb05",  # LATIN SMALL LIGATURE ST
+}
 
 
 def _folded(text: str) -> str:
     """`text` with each character folded alone, so a fold is as long as the
     text and a slice of it is the fold of that slice of the text."""
-    return text.translate(_fold_table()).lower()
+    return text.translate(_FOLD).lower()
 
 
 def defang_iocs(text: str, iocs: list[str]) -> str:
