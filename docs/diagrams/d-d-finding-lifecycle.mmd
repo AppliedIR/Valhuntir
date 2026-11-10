@@ -1,0 +1,35 @@
+flowchart TB
+    draft["The AI drafts a finding<br/>from tool output, citing each call's audit_id"]
+    skeptic["finding-skeptic, an isolated agent<br/>re-runs the cited tools and tries to refute it"]
+    outcome(["Challenge outcome<br/>stands, revised, contested or withdrawn"])
+    show["The AI shows the evidence to the examiner<br/>and asks before recording"]
+    record["record_finding on forensic-mcp<br/>checks the challenge, each audit_id<br/>and the evidence trail"]
+    refused["Refused, nothing staged<br/>no challenge result, an artifact without<br/>an audit_id, or no evidence trail"]
+    withdrawn["Withdrawn, not staged<br/>the skeptic's output contradicts the observation"]
+    staged[("DRAFT in findings.json")]
+
+    subgraph REVIEW["Examiner review: a human decides"]
+        direction LR
+        portal["Examiner Portal<br/>stage approve or reject, then sign<br/>in the browser with the passphrase"]
+        cli["vhir approve or vhir reject<br/>passphrase asked on the terminal"]
+    end
+
+    ledger[("Signed decision ledger<br/>/var/lib/vhir/ledger/case-id.jsonl<br/>Ed25519 signature, chained lines")]
+    decided["Finding saved as APPROVED or REJECTED<br/>in the case files"]
+    report["report-mcp<br/>reports approved findings that verify,<br/>lists the others as not verified"]
+
+    draft --> skeptic
+    skeptic --> outcome
+    draft -.->|"no skeptic can run:<br/>not_challenged, with the reason"| show
+    outcome --> show
+    show --> record
+    record -->|"a check fails"| refused
+    record -->|"withdrawal citing the contradiction"| withdrawn
+    record -->|"accepted"| staged
+    staged --> portal
+    staged --> cli
+    portal -->|"signed decisions"| ledger
+    cli -->|"signed decisions"| ledger
+    ledger -->|"then the case files are saved"| decided
+    decided --> report
+    ledger -->|"checked against"| report

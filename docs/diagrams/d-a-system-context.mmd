@@ -1,0 +1,56 @@
+flowchart TB
+    examiner(["Examiner"])
+
+    subgraph SIFT["SIFT workstation"]
+        direction LR
+        client["AI client<br/>Claude Code, Codex, LibreChat,<br/>Open WebUI or another MCP client"]
+        browser["Web browser"]
+        cli["vhir CLI"]
+
+        subgraph GW["sift-gateway, port 4508"]
+            direction TB
+            mcp["MCP endpoints<br/>/mcp and /mcp/backend-name"]
+            portal["Examiner Portal<br/>/portal/"]
+        end
+
+        subgraph BK["Backends, started by the gateway"]
+            direction TB
+            core["Always installed<br/>forensic-mcp, case-mcp,<br/>report-mcp, sift-mcp"]
+            opt["Optional<br/>windows-triage-mcp, forensic-rag-mcp,<br/>threatintel-mcp, opensearch-mcp"]
+        end
+
+        os[("OpenSearch, port 9200<br/>Docker, optional")]
+        case[("Case folder<br/>case records, evidence, audit/")]
+    end
+
+    subgraph WIN["Windows VM, optional"]
+        wt["wintools-mcp, port 4624"]
+    end
+
+    subgraph RX["REMnux VM, optional"]
+        rx["remnux-mcp, port 3000"]
+    end
+
+    ti["OpenCTI and MISP<br/>optional"]
+    ref["Public reference MCP servers<br/>optional"]
+
+    examiner -->|"guides the investigation"| client
+    examiner -->|"reviews, approves, rejects"| browser
+    examiner -->|"commands"| cli
+
+    client -->|"MCP Streamable HTTP, bearer token"| mcp
+    client -->|"MCP Streamable HTTP"| rx
+    client -->|"MCP Streamable HTTP"| ref
+    browser -->|"HTTP or HTTPS"| portal
+
+    mcp -->|"stdio"| core
+    mcp -->|"stdio"| opt
+    mcp -->|"MCP over HTTP or HTTPS, once joined"| wt
+
+    opt -->|"opensearch-mcp: HTTPS"| os
+    opt -->|"threatintel-mcp: lookups"| ti
+
+    core -->|"records and audit entries"| case
+    portal -->|"signed decisions"| case
+    cli -->|"reads and writes"| case
+    wt -->|"SMB, port 445"| case

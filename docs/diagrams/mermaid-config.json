@@ -1,0 +1,5 @@
+{
+  "theme": "default",
+  "themeVariables": { "fontSize": "18px" },
+  "flowchart": { "wrappingWidth": 320, "nodeSpacing": 40, "rankSpacing": 60 }
+}
