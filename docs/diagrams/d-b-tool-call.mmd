@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    box rgb(219,234,254) Components on the SIFT workstation
+        participant C as AI client
+        participant G as sift-gateway
+        participant S as sift-mcp
+        participant T as Forensic tool
+    end
+    box rgb(220,252,231) Data stores on the SIFT workstation
+        participant K as forensic-knowledge data
+        participant F as Case folder
+    end
+
+    C->>G: tools/call run_command, MCP Streamable HTTP with the bearer token
+    G->>G: Token check: the token names the examiner
+    G->>G: Route to the backend: refuse arguments it can't send,<br/>start a stopped backend, add the examiner to tools that take one
+    G->>S: tools/call over stdio
+    S->>S: Checks: denylist, case-data and path rules, argument sanitising
+    S->>T: Run with shell=False and a timeout
+    T-->>S: Output
+    S->>S: Parse large output (CSV, JSON or text) to a byte budget
+    S->>F: Audit entry, written first: audit/sift-mcp.jsonl, mints the audit_id
+    S->>K: Read the tool's knowledge entry
+    Note over S,K: Caveats and field meanings on every call.<br/>Advisories and corroboration on a tool's first 3 calls, then every 10th.
+    S-->>G: Response envelope: audit_id, data_provenance marker,<br/>knowledge enrichment, discipline reminder
+    G-->>C: Reply with the audit_id
+    Note over G,F: Other backends: a threatintel-mcp lookup_ioc or windows-triage-mcp check_* reply<br/>is also saved as extractions/audit-id/response.json. A call to an HTTP backend<br/>(wintools-mcp) gets its audit entry from the gateway, in audit/sift-gateway.jsonl.

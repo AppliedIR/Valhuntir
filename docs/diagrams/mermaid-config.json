@@ -13,5 +13,16 @@
     "edgeLabelBackground": "#FFFFFF",
     "tertiaryColor": "#F8FAFC"
   },
-  "flowchart": { "wrappingWidth": 320, "nodeSpacing": 40, "rankSpacing": 60 }
+  "flowchart": {
+    "wrappingWidth": 320,
+    "nodeSpacing": 40,
+    "rankSpacing": 60
+  },
+  "sequence": {
+    "mirrorActors": false,
+    "actorFontSize": 18,
+    "messageFontSize": 18,
+    "noteFontSize": 17,
+    "wrap": false
+  }
 }
