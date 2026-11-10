@@ -1,35 +1,57 @@
 flowchart TB
-    draft["The AI drafts a finding<br/>from tool output, citing each call's audit_id"]
-    skeptic["finding-skeptic, an isolated agent<br/>re-runs the cited tools and tries to refute it"]
-    outcome(["Challenge outcome<br/>stands, revised, contested or withdrawn"])
-    show["The AI shows the evidence to the examiner<br/>and asks before recording"]
-    record["record_finding on forensic-mcp<br/>checks the challenge, each audit_id<br/>and the evidence trail"]
-    refused["Refused, nothing staged<br/>no challenge result, an artifact without<br/>an audit_id, or no evidence trail"]
-    withdrawn["Withdrawn, not staged<br/>the skeptic's output contradicts the observation"]
-    staged[("DRAFT in findings.json")]
+    draft["The AI drafts a finding<br/>from tool output, citing each call's audit_id"]:::onbox
+    skeptic["finding-skeptic, an isolated agent<br/>re-runs the cited tools and tries to refute it"]:::onbox
+    outcome(["Challenge outcome<br/>stands, revised, contested or withdrawn"]):::onbox
+    show["The AI shows the evidence to the examiner<br/>and asks before recording"]:::onbox
+    record["record_finding on forensic-mcp<br/>checks the challenge, each audit_id<br/>and the evidence trail"]:::onbox
+    tl["record_timeline_event on forensic-mcp<br/>timeline events are staged the same way"]:::onbox
+    refused["Refused, nothing staged<br/>no challenge result, an artifact without<br/>an audit_id, or no evidence trail"]:::onbox
+    withdrawn["Withdrawn, not staged<br/>the skeptic's output contradicts the observation"]:::onbox
+    case[("Case folder<br/>findings.json and timeline.json")]:::store
 
     subgraph REVIEW["Examiner review: a human decides"]
         direction LR
-        portal["Examiner Portal<br/>stage approve or reject, then sign<br/>in the browser with the passphrase"]
-        cli["vhir approve or vhir reject<br/>passphrase asked on the terminal"]
+        examiner(["Examiner"]):::human
+        portal["Examiner Portal<br/>stage approve or reject, then sign<br/>in the browser with the passphrase"]:::onbox
+        cli["vhir approve or vhir reject<br/>passphrase asked on the terminal"]:::onbox
     end
 
-    ledger[("Signed decision ledger<br/>/var/lib/vhir/ledger/case-id.jsonl<br/>Ed25519 signature, chained lines")]
-    decided["Finding saved as APPROVED or REJECTED<br/>in the case files"]
-    report["report-mcp<br/>reports approved findings that verify,<br/>lists the others as not verified"]
+    ledger[("Signed decision ledger<br/>/var/lib/vhir/ledger/<br/>Ed25519 signature, chained lines")]:::store
+    report["report-mcp<br/>reports approved findings that verify,<br/>lists the others as not verified"]:::onbox
 
     draft --> skeptic
     skeptic --> outcome
-    draft -.->|"no skeptic can run:<br/>not_challenged, with the reason"| show
+    draft -.->|"no skeptic can run: not_challenged,<br/>shown to the examiner at approval"| show
     outcome --> show
     show --> record
     record -->|"a check fails"| refused
     record -->|"withdrawal citing the contradiction"| withdrawn
-    record -->|"accepted"| staged
-    staged --> portal
-    staged --> cli
+    record -->|"accepted: status DRAFT"| case
+    tl -->|"status DRAFT"| case
+    case -->|"DRAFT items"| examiner
+    examiner --> portal
+    examiner --> cli
     portal -->|"signed decisions"| ledger
     cli -->|"signed decisions"| ledger
-    ledger -->|"then the case files are saved"| decided
-    decided --> report
+    ledger -->|"then saved as APPROVED or REJECTED"| case
+    case -->|"approved items"| report
     ledger -->|"checked against"| report
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    report ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827

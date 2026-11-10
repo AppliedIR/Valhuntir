@@ -1,56 +1,76 @@
 flowchart TB
-    examiner(["Examiner"])
+    examiner(["Examiner"]):::human
 
     subgraph SIFT["SIFT workstation"]
-        direction LR
-        client["AI client<br/>Claude Code, Codex, LibreChat,<br/>Open WebUI or another MCP client"]
-        browser["Web browser"]
-        cli["vhir CLI"]
+        direction TB
+        client["AI client<br/>Claude Code, Codex, LibreChat,<br/>Open WebUI or another MCP client"]:::onbox
+        browser["Web browser"]:::onbox
+        cli["vhir CLI"]:::onbox
 
         subgraph GW["sift-gateway, port 4508"]
             direction TB
-            mcp["MCP endpoints<br/>/mcp and /mcp/backend-name"]
-            portal["Examiner Portal<br/>/portal/"]
+            mcp["MCP endpoints<br/>/mcp and /mcp/backend-name"]:::onbox
+            portal["Examiner Portal<br/>/portal/"]:::onbox
         end
 
         subgraph BK["Backends, started by the gateway"]
             direction TB
-            core["Always installed<br/>forensic-mcp, case-mcp,<br/>report-mcp, sift-mcp"]
-            opt["Optional<br/>windows-triage-mcp, forensic-rag-mcp,<br/>threatintel-mcp, opensearch-mcp"]
+            core["Always installed<br/>forensic-mcp, case-mcp,<br/>report-mcp, sift-mcp"]:::onbox
+            opt["Optional<br/>windows-triage-mcp, forensic-rag-mcp,<br/>threatintel-mcp, opensearch-mcp"]:::optional
         end
 
-        os[("OpenSearch, port 9200<br/>Docker, optional")]
-        case[("Case folder<br/>case records, evidence, audit/")]
+        os[("OpenSearch, port 9200<br/>Docker")]:::store
+        case[("Case folder<br/>case records, evidence, audit/")]:::store
+        ledger[("Signed decision ledger<br/>/var/lib/vhir/ledger/")]:::store
     end
 
-    subgraph WIN["Windows VM, optional"]
-        wt["wintools-mcp, port 4624"]
+    subgraph OTHER["Other hosts and services, optional"]
+        direction LR
+        wt["wintools-mcp, port 4624<br/>on a Windows VM"]:::otherhost
+        rx["remnux-mcp, port 3000<br/>on a REMnux VM"]:::otherhost
+        ti["OpenCTI and MISP"]:::otherhost
+        ref["Public reference<br/>MCP servers"]:::otherhost
     end
-
-    subgraph RX["REMnux VM, optional"]
-        rx["remnux-mcp, port 3000"]
-    end
-
-    ti["OpenCTI and MISP<br/>optional"]
-    ref["Public reference MCP servers<br/>optional"]
 
     examiner -->|"guides the investigation"| client
     examiner -->|"reviews, approves, rejects"| browser
     examiner -->|"commands"| cli
 
     client -->|"MCP Streamable HTTP, bearer token"| mcp
-    client -->|"MCP Streamable HTTP"| rx
-    client -->|"MCP Streamable HTTP"| ref
     browser -->|"HTTP or HTTPS"| portal
 
     mcp -->|"stdio"| core
     mcp -->|"stdio"| opt
-    mcp -->|"MCP over HTTP or HTTPS, once joined"| wt
-
-    opt -->|"opensearch-mcp: HTTPS"| os
-    opt -->|"threatintel-mcp: lookups"| ti
 
     core -->|"records and audit entries"| case
-    portal -->|"signed decisions"| case
+    opt -->|"opensearch-mcp: HTTPS"| os
+
+    portal -->|"signed decisions"| ledger
+    cli -->|"signed decisions"| ledger
+    portal -->|"decided findings"| case
     cli -->|"reads and writes"| case
+
+    mcp -->|"MCP over HTTP or HTTPS, once joined"| wt
     wt -->|"SMB, port 445"| case
+    client -->|"MCP Streamable HTTP"| rx
+    client -->|"MCP Streamable HTTP"| ref
+    opt -->|"threatintel-mcp: lookups"| ti
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    OTHER ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827
