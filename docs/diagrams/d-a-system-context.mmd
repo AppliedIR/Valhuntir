@@ -55,6 +55,7 @@ flowchart TB
     client -->|"MCP Streamable HTTP"| rx
     client -->|"MCP Streamable HTTP"| ref
     opt -->|"threatintel-mcp: lookups"| ti
+    client -.->|"Claude Code only: starts its own<br/>opensearch-mcp over stdio, when installed"| opt
 
     subgraph LEGEND["Legend"]
         direction LR
