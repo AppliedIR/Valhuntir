@@ -1,0 +1,43 @@
+flowchart TB
+    examiner(["Examiner on the SIFT workstation"]):::human
+
+    subgraph SETUP["setup-sift.sh, run by the quickstart one-liner"]
+        direction TB
+        s1["Check prerequisites<br/>create /var/lib/vhir for the ledger, keys and passwords<br/>set up the sandbox profile"]:::onbox
+        s2["Choose the parts<br/>quick: the core only<br/>recommended: adds knowledge search and Windows triage<br/>custom: asks for each, OpenCTI and OpenSearch included"]:::onbox
+        s3["Clone the repositories into ~/.vhir/src<br/>create ~/.vhir/venv and install the packages<br/>smoke-test each one"]:::onbox
+        s4["Download the data the chosen parts need<br/>knowledge index, triage databases"]:::optional
+        s5["Examiner identity and the gateway's bearer token<br/>with --remote: static IP and TLS certificates"]:::onbox
+        s6["Start the vhir-gateway user service"]:::onbox
+        s7["vhir setup client<br/>configures the chosen AI client and its controls"]:::onbox
+    end
+
+    cfg[("~/.vhir: gateway.yaml, manifest.json")]:::store
+    cases[("~/cases")]:::store
+    os[("OpenSearch in Docker")]:::store
+
+    examiner -->|"runs"| s1
+    s1 --> s2 --> s3 --> s4 --> s5
+    s5 -->|"writes"| cfg
+    s5 -->|"creates"| cases
+    s5 --> s6 --> s7
+    s3 -.->|"if chosen"| os
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    SETUP ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827

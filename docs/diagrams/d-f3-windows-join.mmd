@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    box rgb(253,231,200) People
+        actor E as Examiner
+    end
+    box rgb(219,234,254) SIFT workstation
+        participant V as vhir CLI
+        participant G as sift-gateway
+        participant S as Samba share
+    end
+    box rgb(243,244,246) Windows VM
+        participant P as setup-windows.ps1
+        participant W as wintools-mcp
+    end
+
+    E->>V: vhir setup join-code
+    V->>G: POST /api/v1/setup/join-code
+    G-->>V: Join code, valid for 2 hours by default (1 to 48)
+    V->>S: For a Windows machine: share the active case folder<br/>as vhir-cases, SMB password derived from the join code
+    V->>V: Firewall: gateway port 4508 and SMB port 445,<br/>open to that machine only
+    V-->>E: The command to run on Windows
+    E->>P: setup-windows.ps1 -JoinCode code
+    P->>G: POST /api/v1/setup/join
+    G->>G: Add wintools-mcp as an HTTP backend
+    G-->>P: Share name, SMB user and SIFT address
+    W->>S: Reads and writes the case folder over SMB
+    G->>W: Tool calls, MCP over HTTP or HTTPS

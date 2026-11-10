@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph MULTI["4. Several examiners"]
+        direction TB
+        m_a["Examiner 1's SIFT<br/>own gateway, CLI and case folder"]:::onbox
+        m_b["Examiner 2's SIFT<br/>own gateway, CLI and case folder"]:::onbox
+        m_a <-->|"export and merge, JSON bundles<br/>decided and locally recorded items are kept"| m_b
+    end
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    MULTI ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827

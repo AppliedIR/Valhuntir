@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph FULL["2. SIFT with a Windows VM and a REMnux VM"]
+        direction TB
+        f_client["AI client"]:::onbox
+        f_gw["sift-gateway, port 4508"]:::onbox
+        f_case[("Case folder")]:::store
+        f_wt["wintools-mcp, port 4624<br/>on a Windows VM"]:::otherhost
+        f_rx["remnux-mcp, port 3000<br/>on a REMnux VM"]:::otherhost
+        f_client -->|"MCP"| f_gw
+        f_client -->|"MCP, direct"| f_rx
+        f_gw -->|"MCP, once joined"| f_wt
+        f_gw --> f_case
+        f_wt -->|"SMB, port 445"| f_case
+    end
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    FULL ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827

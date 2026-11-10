@@ -1,0 +1,45 @@
+flowchart TB
+    examiner(["Examiner on the SIFT workstation"]):::human
+
+    subgraph UPDATE["vhir update"]
+        direction TB
+        u1["1. Preflight<br/>reads ~/.vhir/manifest.json"]:::onbox
+        u2["2. Fetch each repository and compare<br/>sift-mcp, vhir, and opensearch-mcp if installed"]:::onbox
+        u3["3. Record the current state, then pull"]:::onbox
+        u4["4. Reinstall the packages from the lock file"]:::onbox
+        u5["When the pull changed the updater:<br/>the rest runs in a new process, on the new code"]:::onbox
+        u6["5. Redeploy the controls for each client<br/>the manifest records"]:::onbox
+        u7["6. Update the manifest"]:::onbox
+        u8["7. Restart the gateway"]:::onbox
+        u9["8. Smoke test, 9. Summary"]:::onbox
+    end
+
+    cfg[("~/.vhir/manifest.json")]:::store
+    cases[("Case folders<br/>not changed by the update")]:::store
+    remote["Joined Windows machine and remote clients<br/>updated by their own setup scripts"]:::otherhost
+
+    examiner -->|"runs"| u1
+    cfg -->|"read"| u1
+    u1 --> u2 --> u3 --> u4 --> u5 --> u6 --> u7 --> u8 --> u9
+    u7 -->|"writes"| cfg
+    u9 ~~~ cases
+    u9 ~~~ remote
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    UPDATE ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827

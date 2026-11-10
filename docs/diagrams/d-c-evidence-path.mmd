@@ -1,0 +1,68 @@
+flowchart TB
+    evidence[("Evidence files<br/>their content is untrusted:<br/>it may hold text written to mislead the AI")]:::untrusted
+    examiner(["Examiner"]):::human
+    client["AI client"]:::onbox
+
+    subgraph REG["1. Register"]
+        direction LR
+        reg["case-mcp evidence_register, by the AI,<br/>or vhir evidence register, by the examiner<br/>records the SHA-256 in evidence.json"]:::onbox
+        lock["vhir evidence lock<br/>files read-only"]:::onbox
+    end
+
+    subgraph ING["2. Ingest with opensearch-mcp, optional"]
+        direction TB
+        start["idx_ingest and the other idx_ingest_* tools,<br/>or opensearch-ingest and vhir ingest"]:::optional
+        gate["Host confirmation<br/>the run writes nothing until the examiner<br/>confirms its hosts in the Portal's Hosts tab"]:::optional
+        parse["Parsers for EVTX, EZ tool CSV, memory,<br/>Plaso, JSON, delimited and web logs<br/>EVTX mapped to ECS fields"]:::optional
+        post["After an EVTX ingest: Hayabusa alerts, by default<br/>After an ingest: triage baseline enrichment,<br/>when its database is installed"]:::optional
+    end
+
+    os[("OpenSearch<br/>one index per case and artifact type")]:::store
+
+    subgraph QRY["3. Analyse"]
+        direction LR
+        query["Query tools<br/>idx_search, idx_aggregate,<br/>idx_timeline and others"]:::optional
+        direct["Without OpenSearch:<br/>sift-mcp run_command reads<br/>the evidence with forensic tools"]:::onbox
+    end
+
+    case[("Case folder<br/>evidence.json, audit/, extractions/")]:::store
+    trust["Trusted: the SIFT workstation and its local network.<br/>Untrusted: the content of the evidence."]:::untrusted
+
+    query -->|"results carry evidence text"| client
+    direct -->|"output carries evidence text"| client
+    evidence --> parse
+    evidence --> direct
+
+    evidence --> reg
+    reg -->|"SHA-256"| case
+    reg --> lock
+    client -->|"asks for an ingest"| start
+    start -->|"background worker"| gate
+    examiner -->|"confirms hosts"| gate
+    gate --> parse
+    parse --> os
+    post --> os
+    os --> query
+    query -->|"audit entry and the reply as returned"| case
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+        lg6["Untrusted input"]:::untrusted
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5 ~~~ lg6
+    QRY ~~~ LEGEND
+
+    linkStyle 0,1,2,3 stroke:#B91C1C,stroke-width:2.5px,color:#B91C1C
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827
