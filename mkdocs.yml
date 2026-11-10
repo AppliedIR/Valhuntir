@@ -5,6 +5,10 @@ repo_url: https://github.com/AppliedIR/Valhuntir
 repo_name: AppliedIR/Valhuntir
 edit_uri: edit/main/docs/
 
+# Diagram sources are included into pages; they aren't pages themselves
+exclude_docs: |
+  diagrams/
+
 theme:
   name: material
   palette:
@@ -49,7 +53,14 @@ nav:
 markdown_extensions:
   - admonition
   - pymdownx.details
-  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: [docs]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
   - pymdownx.highlight:
