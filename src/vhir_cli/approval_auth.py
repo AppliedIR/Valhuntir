@@ -18,13 +18,11 @@ lockout is kept here, shared by the CLI and the portal.
 from __future__ import annotations
 
 import codecs
-import getpass as getpass_mod
 import hashlib
 import json
 import os
 import re
 import secrets
-import subprocess
 import sys
 import tempfile
 import time
@@ -144,38 +142,6 @@ def _maybe_migrate(config_path: Path, passwords_dir: Path, analyst: str) -> None
             if not config[key]:
                 del config[key]
     _save_config(config_path, config)
-
-
-def _ensure_passwords_dir(passwords_dir: Path) -> None:
-    """Ensure the passwords directory exists, creating with sudo if needed."""
-    if passwords_dir.is_dir():
-        return
-    # Try normal mkdir first (works if parent is user-owned)
-    try:
-        passwords_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return
-    except OSError:
-        pass
-    # Parent is root-owned — use sudo with list args (no shell interpolation).
-    user = getpass_mod.getuser()
-    print(f"Creating {passwords_dir}/ (requires sudo)...")
-    for cmd in [
-        ["sudo", "mkdir", "-p", str(passwords_dir)],
-        ["sudo", "chown", f"{user}:{user}", str(passwords_dir)],
-        ["sudo", "chmod", "700", str(passwords_dir)],
-    ]:
-        result = subprocess.run(cmd, timeout=30)
-        if result.returncode != 0:
-            break
-    if result.returncode != 0:
-        print(
-            f"Could not create {passwords_dir}/. Create it manually:\n"
-            f"  sudo mkdir -p {passwords_dir} && "
-            f"sudo chown $USER:$USER {passwords_dir} && "
-            f"sudo chmod 700 {passwords_dir}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
 
 
 def require_tty_confirmation(prompt: str) -> bool:
