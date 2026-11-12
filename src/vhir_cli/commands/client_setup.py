@@ -584,7 +584,10 @@ def _resolve_examiner(args, identity: dict) -> str:
 def _wizard_client() -> str:
     print("\n=== Valhuntir Client Configuration ===")
     print("Which LLM client will connect to your Valhuntir endpoints?\n")
-    print("  1. Claude Code      CLI agent (writes .mcp.json + CLAUDE.md)")
+    print(
+        "  1. Claude Code      CLI agent (on SIFT: ~/.claude.json + ~/.claude/;"
+        " elsewhere: .mcp.json + CLAUDE.md)"
+    )
     print("  2. Codex            CLI agent (writes ~/.codex/valhuntir.config.toml)")
     print("  3. LibreChat        Web UI (writes librechat_mcp.yaml)")
 
@@ -3479,7 +3482,7 @@ def _write_openwebui(servers: dict, gateway: str | None = None) -> None:
         print(f"         {name:<22s}{entry['url']}")
     print("    3. Paste openwebui-system-prompt.md into the model's system prompt.")
     print("    4. Small local models: add only the backends you need, and use the")
-    print("       Function Name Filter List (see docs/open-webui-setup.md).")
+    print("       Function Name Filter List (see sift-mcp docs/open-webui-setup.md).")
 
 
 def _drop_deprecated_hooks(hooks_dir: Path, settings: Path) -> None:

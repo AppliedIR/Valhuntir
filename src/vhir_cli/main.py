@@ -293,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument(
         "--verify",
         action="store_true",
-        help="Verify every signed decision (with --findings); no passphrase needed",
+        help="Verify every signed decision; no passphrase needed",
     )
     p_review.add_argument(
         "--mine",
@@ -360,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # lock-evidence / unlock-evidence
     sub.add_parser(
-        "lock-evidence", help="Set evidence directory to read-only (bind mount)"
+        "lock-evidence", help="Set evidence files and folders read-only (444/555)"
     )
     sub.add_parser("unlock-evidence", help="Unlock evidence directory for new files")
 
