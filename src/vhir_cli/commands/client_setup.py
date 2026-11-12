@@ -256,8 +256,8 @@ def _setup_client(args, identity: dict) -> None:
 
     # 1. Resolve parameters from switches (or interactive wizard)
     client = _resolve_client(args, auto)
-    if client == "claude-desktop":
-        print(DESKTOP_DROPPED, file=sys.stderr)
+    if client in _DROPPED:
+        print(_DROPPED[client], file=sys.stderr)
         sys.exit(1)
     if client == "codex" and not _is_sift():
         print(CODEX_OFF_SIFT, file=sys.stderr)
@@ -581,17 +581,12 @@ def _wizard_client() -> str:
     print("  1. Claude Code      CLI agent (writes .mcp.json + CLAUDE.md)")
     print("  2. Codex            CLI agent (writes ~/.codex/valhuntir.config.toml)")
     print("  3. LibreChat        Web UI (writes librechat_mcp.yaml)")
-    print("  4. Open WebUI       Web UI (writes its lock profile and system prompt)")
-    print("  5. Other / manual   Raw JSON config for any MCP client")
 
-    choice = _prompt("\nChoose", "1")
-    return {
-        "1": "claude-code",
-        "2": "codex",
-        "3": "librechat",
-        "4": "open-webui",
-        "5": "other",
-    }.get(choice, "other")
+    clients = {"1": "claude-code", "2": "codex", "3": "librechat"}
+    choice = ""
+    while choice not in clients:  # an unknown answer is asked again
+        choice = _prompt("\nChoose", "1")
+    return clients[choice]
 
 
 def _prompt(message: str, default: str = "") -> str:
@@ -2216,6 +2211,16 @@ DESKTOP_DROPPED = (
     "on another machine with --remote (their shell commands there aren't in "
     "the case audit)."
 )
+_SUPPORTED = " Supported clients: Claude Code, Codex and LibreChat."
+OPENWEBUI_DROPPED = "Open WebUI is no longer supported as of 0.6.6.2." + _SUPPORTED
+OTHER_DROPPED = (
+    "Other / manual client setup is no longer supported as of 0.6.6.2." + _SUPPORTED
+)
+_DROPPED = {
+    "claude-desktop": DESKTOP_DROPPED,
+    "open-webui": OPENWEBUI_DROPPED,
+    "other": OTHER_DROPPED,
+}
 CODEX_OFF_SIFT = (
     "Codex is set up on the SIFT box itself. On another machine, run "
     "`vhir setup client --remote --client=codex`, or the client setup script."
@@ -3920,8 +3925,8 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
     """
     auto = getattr(args, "yes", False)
     client = _resolve_client(args, auto)
-    if client == "claude-desktop":
-        print(DESKTOP_DROPPED, file=sys.stderr)
+    if client in _DROPPED:
+        print(_DROPPED[client], file=sys.stderr)
         sys.exit(1)
     examiner = _resolve_examiner(args, identity)
 
