@@ -2320,6 +2320,8 @@ def _codex_profile_text(servers: dict, instructions: str, kept: list[str]) -> st
         # Codex's checklist tool; Codex doesn't offer it without this key. A
         # root key here: tables after the instructions are the client's own.
         "tools.update_plan.enabled = true\n"
+        # Codex's own system skills; off, so only Valhuntir's are listed.
+        "skills.bundled.enabled = false\n"
         f"developer_instructions = {body}\n"
     )
     sections = [_codex_server(n, e) for n, e in servers.items()] + kept
