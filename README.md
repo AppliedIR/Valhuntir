@@ -642,8 +642,8 @@ Every approval, rejection, and command execution is logged with examiner identit
 |----------|--------|---------|
 | 1 | `--examiner` flag | `vhir approve --examiner jane-doe F-jane-001` |
 | 2 | `VHIR_EXAMINER` env var | `export VHIR_EXAMINER=jane-doe` |
-| 3 | `~/.vhir/config.yaml` | `examiner: jane-doe` |
-| 4 | `VHIR_ANALYST` env var | Deprecated fallback |
+| 3 | `VHIR_ANALYST` env var | Deprecated alias of `VHIR_EXAMINER` |
+| 4 | `~/.vhir/config.yaml` | `examiner: jane-doe` |
 | 5 | OS username | Warns if unconfigured |
 
 ## Operator environment variables (opensearch-mcp ingest resilience)
