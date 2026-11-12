@@ -212,6 +212,7 @@ def test_the_profile_holds_every_backend_with_its_token_and_no_tool_prompt(box, 
             "url": f"http://127.0.0.1:4508/mcp/{name}",
             "http_headers": {"Authorization": f"Bearer {TOKEN}"},
             "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": 600,
         }
     # the internet services keep Codex's prompt
     assert "default_tools_approval_mode" not in p["mcp_servers"]["zeltser-ir-writing"]
@@ -437,6 +438,7 @@ def test_remote_codex_writes_the_profile_and_prints_the_limits(laptop, capsys):
         "url": "https://sift.example:4508/mcp/forensic-mcp",
         "http_headers": {"Authorization": f"Bearer {TOKEN}"},
         "default_tools_approval_mode": "approve",
+        "tool_timeout_sec": 600,
     }
     assert (
         p["developer_instructions"]

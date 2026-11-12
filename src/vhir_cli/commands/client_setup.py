@@ -2484,6 +2484,7 @@ def _codex_server(name: str, entry: dict) -> str:
         lines.append(f"args = [{args}]")
     if name not in _INTERNET_MCPS:  # Valhuntir's tools run without a prompt
         lines.append('default_tools_approval_mode = "approve"')
+        lines.append("tool_timeout_sec = 600")  # sift-mcp's limit; Codex stops at 300
     return "\n".join(lines) + "\n"
 
 

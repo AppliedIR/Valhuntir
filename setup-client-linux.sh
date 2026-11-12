@@ -672,6 +672,7 @@ if [[ "$CLIENT" == "codex" ]]; then
                     printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$backend" "$GATEWAY_URL/mcp/$backend"
                     printf 'http_headers = { Authorization = "Bearer %s" }\n' "$GATEWAY_TOKEN"
                     printf 'default_tools_approval_mode = "approve"\n'
+                    printf 'tool_timeout_sec = 600\n'
                 done <<< "$BACKENDS"
                 printf '\n[mcp_servers.zeltser-ir-writing]\nurl = "https://website-mcp.zeltser.com/mcp"\n'
                 printf '\n[mcp_servers.microsoft-learn]\nurl = "https://learn.microsoft.com/api/mcp"\n'

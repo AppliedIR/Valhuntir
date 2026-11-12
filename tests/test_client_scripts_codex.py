@@ -172,6 +172,7 @@ def test_the_script_writes_the_profile_as_the_cli_does(run, script):
         "url": "https://sift.example:4508/mcp/case-mcp",
         "http_headers": {"Authorization": f"Bearer {TOKEN}"},
         "default_tools_approval_mode": "approve",
+        "tool_timeout_sec": 600,
     }
     assert "default_tools_approval_mode" not in p["mcp_servers"]["microsoft-learn"]
     # the same instructions the CLI writes from the same files

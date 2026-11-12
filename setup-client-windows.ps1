@@ -493,7 +493,8 @@ if ($clientType -eq "codex") {
             $text += "$nl[mcp_servers.$b]$nl" +
                 "url = `"$gatewayUrl/mcp/$b`"$nl" +
                 "http_headers = { Authorization = `"Bearer $gatewayToken`" }$nl" +
-                'default_tools_approval_mode = "approve"' + $nl
+                'default_tools_approval_mode = "approve"' + $nl +
+                "tool_timeout_sec = 600$nl"
         }
         $text += "$nl[mcp_servers.zeltser-ir-writing]$nl" + 'url = "https://website-mcp.zeltser.com/mcp"' + $nl
         $text += "$nl[mcp_servers.microsoft-learn]$nl" + 'url = "https://learn.microsoft.com/api/mcp"' + $nl
