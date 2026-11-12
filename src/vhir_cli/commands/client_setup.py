@@ -262,6 +262,7 @@ def _setup_client(args, identity: dict) -> None:
     if client == "codex" and not _is_sift():
         print(CODEX_OFF_SIFT, file=sys.stderr)
         sys.exit(1)
+    _codex_provider(args, client, store=True)  # deploy_codex_assets reads it
     sift_url = _resolve_sift(args, auto)
     windows_url, windows_token = _resolve_windows(args, auto)
     remnux_url, remnux_token = _resolve_remnux(args, auto)
@@ -2227,6 +2228,55 @@ CODEX_OFF_SIFT = (
 )
 
 
+CODEX_PROVIDER = "valhuntir-local"
+# Codex speaks only the Responses API
+NO_RESPONSES = "  Codex needs the Responses API (/v1/responses); {} does not serve it."
+NEEDS_KEY = "  {} requires a key; Valhuntir 0.6.6.2 does not set one (docs/codex.md)."
+
+
+def _codex_provider(args, client: str, store: bool) -> dict | None:
+    """The open-weight server for Codex's profile: --provider-url and --model,
+    each over its stored value (store: kept in the manifest, so a flagless
+    rerun and vhir update write them again). Refused for another client
+    before anything is written or asked."""
+    url, models = getattr(args, "provider_url", None), getattr(args, "model", None)
+    if client != "codex":
+        flag = "--provider-url" if url else "--model" if models else None
+        if flag:
+            sys.exit(f"Error: {flag} is Codex only. Nothing was written.")
+        return None
+    stored = _manifest_get("codex_provider") if store else None
+    provider = dict(stored) if isinstance(stored, dict) else {}
+    if url:
+        provider["url"] = url.rstrip("/")
+    if models:
+        provider["models"] = list(models)
+    if not provider:
+        return None
+    if not provider.get("url") or not provider.get("models"):
+        sys.exit("Error: Codex's server needs --provider-url and --model.")
+    status = _provider_get(f"{provider['url']}/responses")  # one GET, no POST
+    if status in (401, 403, 404):  # a 405 (POST only) or another answer: it is there
+        print((NO_RESPONSES if status == 404 else NEEDS_KEY).format(provider["url"]))
+    if store:
+        _manifest_set("codex_provider", provider)
+    return provider
+
+
+def _provider_get(url: str) -> int | None:
+    """The status a GET of url answers, or None with no answer."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            return reply.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (OSError, ValueError):
+        return None
+
+
 def codex_profile_path() -> Path:
     """Valhuntir's Codex profile: `codex -p valhuntir` reads it."""
     return Path.home() / ".codex" / "valhuntir.config.toml"
@@ -2307,7 +2357,9 @@ def _codex_server(name: str, entry: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _codex_profile_text(servers: dict, instructions: str, kept: list[str]) -> str:
+def _codex_profile_text(
+    servers: dict, instructions: str, kept: list[str], provider: dict | None = None
+) -> str:
     quotes = "'" * 3  # a multi-line literal string, when the text allows one
     if quotes in instructions:
         body = _toml_str(instructions)
@@ -2327,8 +2379,17 @@ def _codex_profile_text(servers: dict, instructions: str, kept: list[str]) -> st
         "tools.update_plan.enabled = true\n"
         # Codex's own system skills; off, so only Valhuntir's are listed.
         "skills.bundled.enabled = false\n"
-        f"developer_instructions = {body}\n"
     )
+    if provider:  # an open-weight server (Responses API) as root dotted keys
+        p = f"model_providers.{CODEX_PROVIDER}"
+        head += (
+            f"model = {_toml_str(provider['models'][0])}\n"
+            f'model_provider = "{CODEX_PROVIDER}"\n'
+            f'{p}.name = "Valhuntir local server"\n'
+            f"{p}.base_url = {_toml_str(provider['url'])}\n"
+            f'{p}.wire_api = "responses"\n'
+        )
+    head += f"developer_instructions = {body}\n"
     sections = [_codex_server(n, e) for n, e in servers.items()] + kept
     return head + "".join("\n" + x for x in sections)
 
@@ -2574,7 +2635,10 @@ def _codex_config_conflicts() -> None:
 
 
 def deploy_codex_assets(
-    servers: dict | None = None, remote: bool = False, extra: dict | None = None
+    servers: dict | None = None,
+    remote: bool = False,
+    extra: dict | None = None,
+    provider: dict | None = None,
 ) -> str:
     """Write Valhuntir's Codex profile, and deploy the skills to
     ~/.agents/skills/ and the skeptic's agent to ~/.codex/agents/.
@@ -2590,9 +2654,14 @@ def deploy_codex_assets(
 
     extra: more server entries ({name: {"url": ..., "headers": {...}}} or
     {"command": ..., "args": [...]}), added to the profile or replacing the
-    same-named entry, e.g. a remnux-mcp added later."""
+    same-named entry, e.g. a remnux-mcp added later.
+
+    provider: the open-weight server's url and models; on this box the stored
+    one when not given, so a rerun or update writes it again."""
     hand_over_older_update()
     path = codex_profile_path()
+    if provider is None and not remote:
+        provider = _manifest_get("codex_provider")
     if remote:
         instructions = _fetch_codex_assets()
         if instructions is None or servers is None:
@@ -2603,7 +2672,7 @@ def deploy_codex_assets(
             return "missing"
         servers = {**servers, **(extra or {})}
         status = _write_codex_profile(
-            path, _codex_profile_text(servers, instructions, [])
+            path, _codex_profile_text(servers, instructions, [], provider)
         )
         _codex_config_conflicts()
         _codex_gateway_ca(servers, remote=True)
@@ -2633,7 +2702,7 @@ def deploy_codex_assets(
         return "missing"
     servers = {**servers, **(extra or {})}
     sections = [t for n, t in kept.items() if n not in servers]
-    text = _codex_profile_text(servers, instructions, sections)
+    text = _codex_profile_text(servers, instructions, sections, provider)
     status = _write_codex_profile(path, text)
     _codex_config_conflicts()
     _codex_gateway_ca(servers, remote=False)
@@ -2868,12 +2937,12 @@ def _fetch_codex_assets() -> str | None:
     return "\n\n".join(p.decode().strip() for p in parts) + "\n"
 
 
-def _setup_codex_remote(servers: dict) -> None:
+def _setup_codex_remote(servers: dict, provider: dict | None = None) -> None:
     """Remote Codex: the profile, skills and agent on this machine, with the
     instructions fetched from sift-mcp; Codex starts in ~/vhir."""
     start = Path.home() / "vhir"
     start.mkdir(exist_ok=True)
-    deploy_codex_assets(servers, remote=True)
+    deploy_codex_assets(servers, remote=True, provider=provider)
     _record_client("codex")
     print("")
     print("  Start Codex from ~/vhir with Valhuntir's profile:")
@@ -3928,6 +3997,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
     if client in _DROPPED:
         print(_DROPPED[client], file=sys.stderr)
         sys.exit(1)
+    provider = _codex_provider(args, client, store=False)  # remote: nothing kept
     examiner = _resolve_examiner(args, identity)
 
     # 1. Resolve gateway URL
@@ -4028,7 +4098,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
     # 7. Generate config
     try:
         if client == "codex":
-            _setup_codex_remote(servers)
+            _setup_codex_remote(servers, provider)
         else:
             _generate_config(client, servers, examiner, gateway_url)
     except OSError as e:

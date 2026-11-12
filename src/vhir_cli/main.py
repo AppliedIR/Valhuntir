@@ -486,6 +486,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_client.add_argument("--token", help="Bearer token for gateway authentication")
     p_client.add_argument(
+        "--provider-url", help="Codex only: an open-weight server's /v1 URL"
+    )
+    p_client.add_argument(
+        "--model",
+        action="append",
+        help="Codex only: a model the server serves (repeatable; the first is used)",
+    )
+    p_client.add_argument(
         "--uninstall",
         action="store_true",
         help="Remove Valhuntir forensic controls",
