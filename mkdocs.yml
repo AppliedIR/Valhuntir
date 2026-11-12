@@ -38,12 +38,11 @@ theme:
     repo: fontawesome/brands/github
 
 nav:
-  - Home: index.md
-  - Getting Started: getting-started.md
-  - User Guide: user-guide.md
+  - Overview:
+    - Home: index.md
+    - Capability Matrix: capability-matrix.md
+  - Concepts: concepts.md
   - Architecture: architecture.md
-  - Concepts and Glossary: concepts.md
-  - Capability Matrix: capability-matrix.md
   - Components:
     - Gateway: components/gateway.md
     - Examiner Portal: components/examiner-portal.md
@@ -58,13 +57,16 @@ nav:
     - windows-triage: components/windows-triage.md
     - threatintel-mcp: components/threatintel-mcp.md
     - forensic-knowledge: components/forensic-knowledge.md
+  - Guides:
+    - Getting Started: getting-started.md
+    - User Guide: user-guide.md
   - Reference:
     - CLI Commands: cli-reference.md
     - MCP Tools: mcp-reference.md
   - Operations:
     - Deployment: deployment.md
     - Updating: updating.md
-    - Security: security.md
+  - Security: security.md
 
 markdown_extensions:
   - admonition
