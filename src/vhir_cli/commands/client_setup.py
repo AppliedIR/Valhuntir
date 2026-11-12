@@ -2230,7 +2230,6 @@ CODEX_OFF_SIFT = (
 
 
 CODEX_PROVIDER = "valhuntir-local"
-# Codex speaks only the Responses API
 NO_RESPONSES = "  Codex needs the Responses API (/v1/responses); {} does not serve it."
 NEEDS_KEY = "  {} requires a key; Valhuntir 0.6.6.2 does not set one (docs/codex.md)."
 NO_WINDOW = (
@@ -2238,8 +2237,8 @@ NO_WINDOW = (
     "{0}=TOKENS (docs/codex.md, 'Measuring the context window')."
 )
 PROBE_SECONDS = 15  # a request's whole deadline, from connect to the last byte
-# the server's limit error: max_model_len=N, or max_model_len=max_total_tokens=N
-_LIMIT = re.compile(r"max_model_len=(?:max_total_tokens=)?(\d+)")
+_LIMIT = re.compile(r"max_model_len=(?:max_total_tokens=)?(\d+)")  # the limit error
+_SOURCE = {"probe": "measured from the server's limit error"}
 
 
 def _codex_provider(args, client: str, store: bool) -> dict | None:
@@ -2267,11 +2266,8 @@ def _codex_provider(args, client: str, store: bool) -> dict | None:
     if not provider.get("url") or not provider.get("models"):
         sys.exit("Error: Codex's server needs --provider-url and --model.")
     given = {m: int(n) for m, _, n in (s.rpartition("=") for s in sizes) if n.isdigit()}
-    if (
-        len(given) < len(sizes)
-        or not all(given.values())
-        or given.keys() - provider["models"]
-    ):
+    bad = len(given) < len(sizes) or not all(given.values())
+    if bad or given.keys() - provider["models"]:
         sys.exit("Error: --model-context-window takes MODEL=TOKENS, for a --model.")
     provider["windows"] = _context_windows(provider, given, setup=True)
     if store:
@@ -2282,13 +2278,11 @@ def _codex_provider(args, client: str, store: bool) -> dict | None:
 def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
     """Each model's context window: the listing's max_model_len, else the limit
     error to an over-long request, else the operator's (given; never above a
-    measured one). A stored operator value is kept. With none, setup stops
-    before anything is written; an old window that can't be checked is kept,
-    with one line."""
+    measured one; kept once stored). With none, setup stops before anything is
+    written; an old window that can't be checked is kept, with one line."""
     url, old = provider["url"], provider.get("windows") or {}
-    windows, unchecked = {}, False
+    windows, unchecked, listed = {}, False, None
     status, body = _http(f"{url}/models")
-    listed = None
     if status == 200:
         with contextlib.suppress(ValueError, KeyError, TypeError):
             listed = {e["id"]: e.get("max_model_len") for e in json.loads(body)["data"]}
@@ -2321,10 +2315,7 @@ def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
             n, source = given[m], "operator"
         if n:
             windows[m] = {"window": n, "source": source}
-            label = {"probe": "measured from the server's limit error"}.get(
-                source, source
-            )
-            print(f"  {m}: context window {n} ({label})")
+            print(f"  {m}: context window {n} ({_SOURCE.get(source, source)})")
         elif before:
             windows[m], unchecked = before, True
         elif setup:
@@ -2387,11 +2378,10 @@ CATALOG_INSTRUCTIONS = (
 
 
 def _write_codex_catalog(windows: dict) -> None:
-    """Per model, Codex 0.158's entry for a model it doesn't know
-    (model_info_from_slug, models-manager/src/model_info.rs:98-150; fields at
-    their serde default left out) with its window, the bundled entries' tokens
-    truncation and the skills instructions. Written when it changes, its
-    sha256 kept in the manifest."""
+    """Codex 0.158's entry for a model it doesn't know (model_info_from_slug,
+    models-manager/src/model_info.rs:98-150; serde defaults left out), with its
+    window, the bundled models' tokens truncation and the skills instructions.
+    Written when it changes; its sha256 goes in the manifest."""
     import hashlib
 
     entries = [
