@@ -44,7 +44,7 @@ for arg in "$@"; do
             echo "Usage: setup-client-linux.sh [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  --client=CLIENT    LLM client (claude-code, codex, librechat, other)"
+            echo "  --client=CLIENT    LLM client (claude-code, codex, librechat)"
             echo "  --examiner=NAME    Examiner identity"
             echo "  --sift=URL         Gateway URL (forces remote mode)"
             echo "  --code=CODE        Join code (remote mode)"
@@ -374,6 +374,12 @@ fi
 
 info "Remote mode — configuring LLM client to connect to SIFT gateway."
 
+case "$CLIENT" in  # a preset --client skips the menu: refuse a dropped one before the join
+    ""|claude-code|codex|librechat) ;;
+    open-webui) err "Open WebUI is no longer supported as of 0.6.6.2. Supported clients: Claude Code, Codex and LibreChat."; exit 1 ;;
+    *) err "Other / manual client setup is no longer supported as of 0.6.6.2. Supported clients: Claude Code, Codex and LibreChat."; exit 1 ;;
+esac
+
 # ---- Phase 1: Prerequisites ----
 
 if ! command -v curl &>/dev/null; then
@@ -526,15 +532,15 @@ if [[ -z "$CLIENT" ]]; then
     echo "  1. Claude Code"
     echo "  2. Codex"
     echo "  3. LibreChat"
-    echo "  4. Other"
     echo ""
-    CHOICE=$(prompt "Which LLM client?" "1")
-    case "$CHOICE" in
-        1) CLIENT="claude-code" ;;
-        2) CLIENT="codex" ;;
-        3) CLIENT="librechat" ;;
-        *) CLIENT="other" ;;
-    esac
+    while [[ -z "$CLIENT" ]]; do  # an unknown answer is asked again
+        CHOICE=$(prompt "Which LLM client?" "1")
+        case "$CHOICE" in
+            1) CLIENT="claude-code" ;;
+            2) CLIENT="codex" ;;
+            3) CLIENT="librechat" ;;
+        esac
+    done
 fi
 
 ok "Client: $CLIENT"

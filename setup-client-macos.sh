@@ -483,18 +483,19 @@ echo "  Which LLM client?"
 echo "  1. Claude Code"
 echo "  2. Codex"
 echo "  3. LibreChat"
-echo "  4. Other"
 echo ""
 echo "  (Claude Desktop isn't offered: its commands aren't audited. Use Claude Code"
 echo "  on the SIFT workstation, or Claude Code or Codex here.)"
 echo ""
-CHOICE=$(prompt "Choose" "1")
-case "$CHOICE" in
-    1) CLIENT="claude-code" ;;
-    2) CLIENT="codex" ;;
-    3) CLIENT="librechat" ;;
-    *) CLIENT="other" ;;
-esac
+CLIENT=""
+while [[ -z "$CLIENT" ]]; do  # an unknown answer is asked again
+    CHOICE=$(prompt "Choose" "1")
+    case "$CHOICE" in
+        1) CLIENT="claude-code" ;;
+        2) CLIENT="codex" ;;
+        3) CLIENT="librechat" ;;
+    esac
+done
 
 # ---- Write client-specific config ----
 

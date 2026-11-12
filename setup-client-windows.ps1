@@ -398,18 +398,19 @@ Write-Host "  Which LLM client?"
 Write-Host "  1. Claude Code"
 Write-Host "  2. Codex"
 Write-Host "  3. LibreChat"
-Write-Host "  4. Other"
 Write-Host ""
 Write-Host "  (Claude Desktop isn't offered: its commands aren't audited. Use Claude Code"
 Write-Host "  on the SIFT workstation, or Claude Code or Codex here.)"
 Write-Host ""
-$clientChoice = Read-Host "  Choose [1]"
-if (-not $clientChoice) { $clientChoice = "1" }
-$clientType = switch ($clientChoice) {
-    "1" { "claude-code" }
-    "2" { "codex" }
-    "3" { "librechat" }
-    default { "other" }
+$clientType = $null
+while (-not $clientType) {  # an unknown answer is asked again
+    $clientChoice = Read-Host "  Choose [1]"
+    if (-not $clientChoice) { $clientChoice = "1" }
+    $clientType = switch ($clientChoice) {
+        "1" { "claude-code" }
+        "2" { "codex" }
+        "3" { "librechat" }
+    }
 }
 
 # ---- Write client-specific config ----
