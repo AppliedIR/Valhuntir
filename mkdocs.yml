@@ -42,6 +42,7 @@ nav:
   - Getting Started: getting-started.md
   - User Guide: user-guide.md
   - Architecture: architecture.md
+  - Concepts and Glossary: concepts.md
   - Capability Matrix: capability-matrix.md
   - Components:
     - Gateway: components/gateway.md
