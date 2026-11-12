@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.installer_rig import cut, fn, run
+
 REPO = Path(__file__).parent.parent
 TEXT = {
     n: (REPO / f"setup-client-{n}").read_text()
@@ -21,12 +23,9 @@ MENUS = {  # where each menu block starts and ends
     "linux.sh": ("# ---- Phase 4: LLM Client Selection ----", 'ok "Client: $CLIENT"'),
     "macos.sh": ('echo "  Which LLM client?"', END),
 }
-READ = (  # counted; a read past the last answer stops the whole script
-    "TOP=$$; ASK_FD=0; AUTO_YES=false; BOLD=; NC=; CLIENT=\n"
-    'warn() { echo "WARN $*"; }; header() { :; }\nread() {\n'
-    '    local a=($ANSWERS) n; echo x >> "$COUNT"; n=$(wc -l < "$COUNT")\n'
-    '    (( n <= ${#a[@]} )) || { kill -TERM "$TOP"; exit 99; }\n'
-    '    printf -v "${!#}" "%s" "${a[n-1]}"\n}\n'
+STUBS = (
+    "ASK_FD=0; AUTO_YES=false; BOLD=; NC=; CLIENT=\n"
+    'warn() { echo "WARN $*"; }; header() { :; }\n'
 )
 WIN_READ = (
     "$script:reads = 0; $answers = @('4', '9', '2')\n"
@@ -34,11 +33,6 @@ WIN_READ = (
     "    if ($script:reads -gt $answers.Count) { throw 'stub exhausted' }\n"
     "    $answers[$script:reads - 1] }\n"
 )
-
-
-def _fn(text, head):
-    at = text.index(f"\n{head}") + 1
-    return text[at : text.index("\n}\n", at) + 3]
 
 
 @pytest.mark.parametrize("name", sorted(TEXT))
@@ -49,26 +43,21 @@ def test_no_script_offers_other(name):
 
 @pytest.mark.parametrize("name", sorted(MENUS))
 def test_the_menu_asks_again_on_a_dropped_or_unknown_answer(tmp_path, name):
-    text, (start, end) = TEXT[name], MENUS[name]
+    text = TEXT[name]
     no_tty = next(ln for ln in text.splitlines() if ln.startswith("no_tty() {"))
-    script = tmp_path / "menu.sh"
-    script.write_text(
-        READ + no_tty + "\n" + _fn(text, "prompt() {")
-        + text[text.index(start) : text.index(end)] + 'echo "CLIENT=$CLIENT"\n'
+    p, reads = run(
+        tmp_path,
+        STUBS + no_tty + "\n" + fn(text, "prompt() {") + cut(text, *MENUS[name])
+        + 'echo "CLIENT=$CLIENT"\n',
+        answers="4 9 2",
     )  # fmt: skip
-    p = subprocess.run(
-        ["/bin/bash", str(script)], capture_output=True, text=True, timeout=30,
-        env={"PATH": "/usr/bin:/bin", "ANSWERS": "4 9 2",
-             "COUNT": str(tmp_path / "count")},
-    )  # fmt: skip
-    reads = (tmp_path / "count").read_text().split()
-    assert "CLIENT=codex" in p.stdout and len(reads) == 3, p.stdout + p.stderr
+    assert "CLIENT=codex" in p.stdout and reads == 3, p.stdout + p.stderr
 
 
 @pytest.mark.skipif(not PWSH, reason="pwsh not installed")
 def test_the_windows_menu_asks_again_on_a_dropped_or_unknown_answer(tmp_path):
     text = TEXT["windows.ps1"]
-    block = text[text.index('Write-Host "  Which LLM client?"') : text.index(END)]
+    block = cut(text, 'Write-Host "  Which LLM client?"', END)
     script = tmp_path / "menu.ps1"
     script.write_text(
         WIN_READ + block + 'Write-Output "CLIENT=$clientType reads=$script:reads"\n'
