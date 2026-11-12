@@ -556,7 +556,10 @@ if [[ "$CLIENT" == "codex" ]]; then
                 echo "# gateway token, so only you can read it."
                 echo 'sandbox_mode = "workspace-write"'
                 echo 'approval_policy = "on-request"'
+                echo 'web_search = "disabled"'
                 echo 'project_doc_max_bytes = 0'
+                echo 'tools.update_plan.enabled = true'
+                echo 'skills.bundled.enabled = false'
                 printf "developer_instructions = '''\n%s\n'''\n" "$INSTRUCTIONS"
                 while IFS= read -r backend; do
                     [[ "$backend" =~ ^[A-Za-z0-9_-]+$ ]] || continue

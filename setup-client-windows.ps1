@@ -483,7 +483,10 @@ if ($clientType -eq "codex") {
             "# gateway token, so only you can read it.$nl" +
             'sandbox_mode = "workspace-write"' + $nl +
             'approval_policy = "on-request"' + $nl +
+            'web_search = "disabled"' + $nl +
             "project_doc_max_bytes = 0$nl" +
+            "tools.update_plan.enabled = true$nl" +
+            "skills.bundled.enabled = false$nl" +
             "developer_instructions = $quotes$nl" + ($parts -join "$nl$nl") + "$nl$quotes$nl"
         foreach ($b in $backends) {
             if ($b -notmatch '^[A-Za-z0-9_-]+$') { continue }
