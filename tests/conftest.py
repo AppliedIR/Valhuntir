@@ -166,6 +166,15 @@ def data_installed(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_codex_version_note(monkeypatch):
+    """No test runs the host's `codex --version`: client setup's version note
+    is a no-op. tests/test_codex_version_note.py restores it with a stand-in."""
+    from vhir_cli.commands import client_setup
+
+    monkeypatch.setattr(client_setup, "_codex_version_note", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def gateway_health(monkeypatch):
     """No test dials the gateway or sleeps for real while vhir waits for its
     /health: the gateway module gets the stand-in's transport and clock

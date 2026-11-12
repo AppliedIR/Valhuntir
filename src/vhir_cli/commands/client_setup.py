@@ -14,6 +14,8 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1050,6 +1052,7 @@ def _generate_config(client: str, servers: dict, examiner: str, gateway=None) ->
         deploy_codex_assets(servers)
         # -y installs the managed requirements (sudo may ask); otherwise asked
         deploy_codex_controls(consent=True if _APPLIED is not None else None)
+        _codex_version_note()
         print(f"  Examiner:  {examiner}")
         print("")
         print("  Start Codex in a case folder with Valhuntir's profile:")
@@ -2230,6 +2233,8 @@ CODEX_OFF_SIFT = (
     "Codex is set up on the SIFT box itself. On another machine, run "
     "`vhir setup client --remote --client=codex`, or the client setup script."
 )
+CODEX_MIN_TESTED = "0.158"  # the oldest Codex tested: a note, never a pin
+CODEX_VERSION_TIMEOUT = 10  # seconds; a placeholder until measured on a bed
 
 
 CODEX_PROVIDER = "valhuntir-local"
@@ -2768,6 +2773,31 @@ def _codex_config_conflicts() -> None:
                 f'  Note: {cfg} sets {m.group(1)} = "{m.group(2)}", which '
                 f"Valhuntir's managed Codex settings {what}. vhir doesn't edit that file."
             )
+
+
+def _codex_version_note() -> None:
+    """One line when the Codex on PATH is older than tested, unreadable or silent."""
+    said, m = "not", None  # no codex: "Codex not found; ..."
+    if exe := shutil.which("codex"):
+        proc = subprocess.Popen(  # its own group: a child holding the pipe ends too
+            [exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )  # fmt: skip
+        try:
+            said = proc.communicate(timeout=CODEX_VERSION_TIMEOUT)[0].strip()
+            m = re.search(r"[0-9]+(\.[0-9]+)*", said)
+        except subprocess.TimeoutExpired:  # never wait on the pipe again
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:  # Windows: the parent only
+                proc.kill()
+            proc.wait()
+            said = f"(no answer within {CODEX_VERSION_TIMEOUT} s)"
+    got = [*map(int, m[0].split(".")), *[0] * 9] if m else []  # 0.158 == 0.158.0
+    if not m or got < [*map(int, CODEX_MIN_TESTED.split(".")), *[0] * 9]:
+        print(
+            f"  Codex {said} found; Valhuntir is tested with Codex {CODEX_MIN_TESTED} or later"
+        )
 
 
 def deploy_codex_assets(
