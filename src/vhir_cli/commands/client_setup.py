@@ -379,6 +379,9 @@ def _setup_client(args, identity: dict) -> None:
         print("  Internet MCPs:")
         for name, url in internet_mcps:
             print(f"    {name:<25s}{url}")
+    # 6. The shell block, last: no step after it can fail
+    ca = _codex_gateway_ca(servers, remote=False) if client == "codex" else None
+    _write_shell_block(examiner, ca)
 
 
 # ---------------------------------------------------------------------------
@@ -2813,7 +2816,6 @@ def deploy_codex_assets(
             path, _codex_profile_text(servers, instructions, [], provider)
         )
         _codex_config_conflicts()
-        _codex_gateway_ca(servers, remote=True)
         return status
     deploy_skills(Path.home() / ".agents" / "skills")
     agents = _sift_root_dir("agents")
@@ -2822,7 +2824,8 @@ def deploy_codex_assets(
         Path.home() / ".codex" / "agents" / "finding-skeptic.toml",
     )
     kept: dict[str, str] = {}
-    if servers is None:
+    update = servers is None
+    if update:
         found = _codex_servers_from_box(path)
         if found is None:
             human_steps.add(
@@ -2843,7 +2846,8 @@ def deploy_codex_assets(
     text = _codex_profile_text(servers, instructions, sections, provider)
     status = _write_codex_profile(path, text)
     _codex_config_conflicts()
-    _codex_gateway_ca(servers, remote=False)
+    if update:  # vhir update: the shell block is its last step
+        _write_shell_block(None, _codex_gateway_ca(servers, remote=False))
     return status
 
 
@@ -2861,38 +2865,38 @@ def _gateway_uses_https(servers: dict) -> bool:
     )
 
 
-def _shell_rc() -> Path | None:
-    """The shell profile the installers edit: ~/.bashrc, else ~/.zshrc (on
-    macOS ~/.zshrc first, as setup-client-macos.sh), through a link."""
-    names = (".zshrc", ".bashrc") if sys.platform == "darwin" else (".bashrc", ".zshrc")
-    for name in names:
-        rc = Path.home() / name
-        if rc.is_file():
-            return rc.resolve()
-    return None
+# the block's markers, each a whole line; the remote installers carry the same text
+_BEGIN, _END = """
+# BEGIN Valhuntir managed block (vhir setup client)
+# END Valhuntir managed block
+""".splitlines()[1:]
+_RC_NAMES = (".bashrc", ".zshenv", ".zshrc")  # every file a vhir version wrote
+_OLD_RC = re.compile(  # an older install's lines, wherever they are
+    r"# Valhuntir Platform|# ValiHuntIR Platform|export VHIR_(EXAMINER|CASES_DIR)=[^$]*$"
+    r"|.*# vhir-(path|gateway-ca)\s*$"
+)
 
 
-def _codex_ca_ours(line: str) -> str | None:
-    """The CA path in vhir's `export CODEX_CA_CERTIFICATE=...  # vhir-gateway-ca`
-    line, or None for any other line."""
-    if not line.rstrip().endswith(_CODEX_CA_MARK):
-        return None
-    try:
-        words = shlex.split(line, comments=True)
-    except ValueError:
-        return None
-    if len(words) == 2 and words[0] == "export":
-        name, _, value = words[1].partition("=")
-        if name == "CODEX_CA_CERTIFICATE" and value:
-            return value
-    return None
+def _block_span(lines: list[str]) -> tuple[int, int]:
+    """The block's lines; a begin marker with no end marker is that line only."""
+    b = [x.rstrip("\r\n") for x in lines]
+    i = b.index(_BEGIN) if _BEGIN in b else len(b)
+    return i, (b.index(_END, i) + 1 if _END in b[i:] else min(i + 1, len(b)))
+
+
+def _our_ca(lines: list[str]) -> set[int]:
+    """vhir's CA lines: the block's, and an older install's (# vhir-gateway-ca)."""
+    i, j = _block_span(lines)
+    old = {k for k, x in enumerate(lines) if x.rstrip().endswith(_CODEX_CA_MARK)}
+    return old | {k for k in range(i, j) if lines[k].startswith("export CODEX_CA_")}
 
 
 def _rewrite_rc(rc: Path, lines: list[str]) -> None:
     """Replace rc with `lines`, keeping its mode."""
     tmp = rc.with_name(rc.name + ".vhir-new")
     tmp.write_bytes("".join(lines).encode("utf-8", "surrogateescape"))
-    shutil.copymode(rc, tmp)
+    if rc.exists():
+        shutil.copymode(rc, tmp)
     os.replace(tmp, rc)
 
 
@@ -2900,12 +2904,52 @@ def _rc_lines(rc: Path) -> list[str]:
     return rc.read_bytes().decode("utf-8", "surrogateescape").splitlines(True)
 
 
-def _codex_users_bundle(ca: str, ours: str | None) -> bool:
+def _write_shell_block(examiner: str | None, ca: str | None) -> None:
+    """Valhuntir's block, first in ~/.bashrc if bash is on PATH and ~/.zshenv if
+    zsh is: PATH and the values, single-quoted (None keeps one, "" drops it)."""
+    if sys.platform == "win32":
+        return
+    shells = (("bash", ".bashrc"), ("zsh", ".zshenv"))
+    files = [Path.home() / f for sh, f in shells if shutil.which(sh)]
+    if not files and ca:
+        print(
+            "  Note: neither bash nor zsh was found to set Codex's CA in. Start "
+            f"Codex with:\n    CODEX_CA_CERTIFICATE={shlex.quote(ca)} codex -p valhuntir"
+        )
+
+    def q(v: str) -> str:
+        return "'" + v.replace("'", "'\\''") + "'"
+
+    bin_dir = q(os.path.dirname(sys.executable))
+    path = f'case ":$PATH:" in *:{bin_dir}:*) ;; *) export PATH={bin_dir}":$PATH" ;; esac\n'
+    want = {
+        "VHIR_CASES_DIR": os.environ.get("VHIR_CASES_DIR"),
+        "VHIR_EXAMINER": examiner,
+        "CODEX_CA_CERTIFICATE": ca,
+    }
+    for rc in files:
+        rc = Path(os.path.realpath(rc))
+        try:
+            lines = _rc_lines(rc) if rc.exists() else []
+            i, j = _block_span(lines)
+            cur = {x[7:].partition("=")[0]: x for x in lines[i:j]}
+            body = [cur.get(n, "") if v is None else f"export {n}={q(v)}\n"
+                    for n, v in want.items() if v != ""]  # fmt: skip
+            rest = [x for x in lines[:i] + lines[j:] if not _OLD_RC.match(x)]
+            new = [f"{_BEGIN}\n", path, *body, f"{_END}\n", *rest]
+            if new != lines:
+                _rewrite_rc(rc, new)
+                print(f"  Shell:     {rc} has Valhuntir's block; open a new terminal.")
+        except OSError as e:
+            print(f"  Note: {rc} couldn't be changed ({e}).")
+
+
+def _codex_users_bundle(ca: str, ours: str) -> bool:
     """Whether Codex uses a CA bundle of the user's own (not ca or vhir's
     profile line, ours); if so, say to add ca to it."""
     for var in ("CODEX_CA_CERTIFICATE", "SSL_CERT_FILE"):
         value = os.environ.get(var)
-        if value and value not in (ca, ours):  # the user's own bundle
+        if value and value != ca and value not in ours:  # the user's own bundle
             print(
                 f"  Note: {var} is set to {value}, which Codex uses instead of "
                 f"the gateway's CA. Add {ca} to that bundle, or Codex can't "
@@ -2917,16 +2961,15 @@ def _codex_users_bundle(ca: str, ours: str | None) -> bool:
     return False
 
 
-def _codex_gateway_ca(servers: dict, remote: bool) -> None:
+def _codex_gateway_ca(servers: dict, remote: bool) -> str | None:
     """Codex trusts the gateway's self-signed CA only through its environment
     (CODEX_CA_CERTIFICATE, else SSL_CERT_FILE): its profile can't name one,
     and without it every gateway backend fails with "error sending request".
-    For a TLS gateway, export it from the shell profile, as the installers
-    do with PATH, unless the user points Codex at a CA bundle of their own."""
+    Returns it for the shell block ("" none, None keep the block's)."""
     from vhir_cli.gateway import find_ca_cert, local_gateway_ca_cert
 
     if not _gateway_uses_https(servers):
-        return
+        return ""
     ca = find_ca_cert() if remote else local_gateway_ca_cert()
     if not ca:
         if remote:
@@ -2935,10 +2978,10 @@ def _codex_gateway_ca(servers: dict, remote: bool) -> None:
                 "copy the SIFT's ~/.vhir/tls/ca-cert.pem to ~/.vhir/tls/ca-cert.pem "
                 "here and run this again: vhir then has Codex trust it."
             )
-        return
+        return ""
     if sys.platform == "win32":
-        if _codex_users_bundle(ca, None):
-            return
+        if _codex_users_bundle(ca, ""):
+            return None
         ps_ca = str(ca).replace("'", "''")  # a ' doubles inside PowerShell's '...'
         print(
             "  Note: Codex trusts the gateway only with CODEX_CA_CERTIFICATE set. "
@@ -2946,54 +2989,28 @@ def _codex_gateway_ca(servers: dict, remote: bool) -> None:
             f"    [Environment]::SetEnvironmentVariable('CODEX_CA_CERTIFICATE', "
             f"'{ps_ca}', 'User')"
         )
-        return
-    start = f"CODEX_CA_CERTIFICATE={shlex.quote(ca)} codex -p valhuntir"
-    rc = _shell_rc()
-    try:
-        lines = _rc_lines(rc) if rc else []
-    except OSError as e:
-        print(f"  Note: {rc} couldn't be read ({e}). Start Codex with:\n    {start}")
-        return
-    ours = next((v for v in map(_codex_ca_ours, lines) if v), None)
-    if _codex_users_bundle(ca, ours):
-        return
-    if rc is None:
-        print(
-            "  Note: no ~/.bashrc or ~/.zshrc to set Codex's CA in. "
-            f"Start Codex with:\n    {start}"
-        )
-        return
-    line = f"export CODEX_CA_CERTIFICATE={shlex.quote(ca)}  {_CODEX_CA_MARK}\n"
-    if ours == ca and line in lines:
-        return
-    kept = [x for x in lines if not _codex_ca_ours(x)]
-    if kept and not kept[-1].endswith("\n"):
-        kept[-1] += "\n"
-    try:
-        _rewrite_rc(rc, kept + [line])
-    except OSError as e:
-        print(f"  Note: {rc} couldn't be changed ({e}). Start Codex with:\n    {start}")
-        return
-    print(f"  Codex CA:  {rc} sets CODEX_CA_CERTIFICATE to {ca},")
-    print("             so Codex trusts the gateway. In a terminal opened before")
-    print(f"             now, run: export CODEX_CA_CERTIFICATE={shlex.quote(ca)}")
+        return None
+    ours = ""
+    for name in _RC_NAMES:  # what vhir's own lines set is not the user's bundle
+        with contextlib.suppress(OSError):
+            lines = _rc_lines(Path.home() / name)
+            ours += "".join(lines[k] for k in _our_ca(lines))
+    return None if _codex_users_bundle(ca, ours) else ca
 
 
 def _uninstall_codex_ca() -> None:
-    """Remove vhir's CODEX_CA_CERTIFICATE line from the shell profile."""
-    rc = _shell_rc()
-    try:
-        lines = _rc_lines(rc) if rc else []
-    except OSError:
-        return
-    if not any(_codex_ca_ours(x) for x in lines):
-        return
-    print(f"  {rc}: the line that has Codex trust the gateway ({_CODEX_CA_MARK})")
-    if not _prompt_yn_strict("  Remove it?"):
-        print("  Skipped.")
-        return
-    _rewrite_rc(rc, [x for x in lines if not _codex_ca_ours(x)])
-    print("  Removed.")
+    """Remove vhir's CODEX_CA_CERTIFICATE line from every shell file vhir wrote."""
+    for name in _RC_NAMES:
+        rc = Path(os.path.realpath(Path.home() / name))
+        lines = _rc_lines(rc) if rc.is_file() else []
+        if not (ours := _our_ca(lines)):
+            continue
+        print(f"  {rc}: the line that has Codex trust the gateway ({_CODEX_CA_MARK})")
+        if not _prompt_yn_strict("  Remove it?"):
+            print("  Skipped.")
+            continue
+        _rewrite_rc(rc, [x for k, x in enumerate(lines) if k not in ours])
+        print("  Removed.")
 
 
 # the installed tag: the assets match the release this vhir is
@@ -3087,6 +3104,7 @@ def _setup_codex_remote(servers: dict, provider: dict | None = None) -> None:
     print("    cd ~/vhir && codex -p valhuntir")
     print("  Not from your home folder: from there its shell could change ~/.vhir.")
     print(f"  {CODEX_REMOTE_LIMITS}")
+    _write_shell_block(None, _codex_gateway_ca(servers, remote=True))
 
 
 def _our_skills(root: Path) -> list[Path]:

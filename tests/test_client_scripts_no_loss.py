@@ -368,16 +368,17 @@ def test_uninstall_backs_up_the_desktop_config(tmp_path, script, rel):
 
 # --- The shell rc: install writes our export; uninstall keeps a user's lines ----
 
+BEGIN, END = (
+    "# BEGIN Valhuntir managed block (vhir setup client)",
+    "# END Valhuntir managed block",
+)
 RC_INSTALL = {
-    s: _between(
-        t,
-        "# Write VHIR_EXAMINER to shell profile",
-        'export VHIR_EXAMINER="$EXAMINER_NAME"',
-    )
+    s: _between(t, "vhir_block() {", "# Codex and Claude")
+    + 'vhir_block VHIR_EXAMINER "$EXAMINER_NAME"\n'
     for s, t in (("linux", LINUX), ("macos", MAC))
 }
 RC_UNINSTALL = {
-    s: _between(t, "    # Clean shell profile", "    # Remove empty ~/.vhir/")
+    s: _between(t, "    # Valhuntir's shell block and an older", "\n\n")
     for s, t in (("linux", LINUX), ("macos", MAC))
 }
 USER_EXAMINER = [
@@ -397,18 +398,10 @@ OLDER = '# Valhuntir Platform\nexport Valhuntir_EXAMINER="old"\n'  # what v0.5.4
 
 
 def _rc_bin(tmp_path, script):
-    """grep and sed for the rc blocks; on macOS a sed that reads BSD's `-i ''`."""
-    path = _bin(tmp_path, ["grep", "cat", "rmdir", "tail"])
-    if script == "linux":
-        _bin(tmp_path, ["sed", "readlink"])
-    else:
-        sed = Path(path) / "sed"
-        sed.write_text(
-            '#!/bin/bash\nif [[ "$1" == -i && "$2" == "" ]]; then shift 2; '
-            f'exec {shutil.which("sed")} -i "$@"; fi\nexec {shutil.which("sed")} "$@"\n'
-        )
-        sed.chmod(0o755)
-    return path
+    return _bin(
+        tmp_path,
+        ["grep", "cat", "rmdir", "tail", "sed", "awk", "mktemp", "cmp", "rm", "bash"],
+    )
 
 
 def _rc_step(tmp_path, script, step, examiner="alice"):
@@ -433,7 +426,7 @@ def test_install_keeps_a_users_examiner_lines_and_writes_ours(tmp_path, script):
     rc.write_text("\n".join(["# my stuff", *USER_EXAMINER]) + "\n")
     _rc_step(tmp_path, script, "install")
     lines = rc.read_text().splitlines()
-    assert _block_in(lines, USER_EXAMINER) and 'export VHIR_EXAMINER="alice"' in lines
+    assert _block_in(lines, USER_EXAMINER) and "export VHIR_EXAMINER='alice'" in lines
 
 
 @pytest.mark.parametrize("script", ["linux", "macos"])
@@ -465,21 +458,14 @@ def test_linux_keeps_a_symlinked_rc_a_symlink(tmp_path):
     _rc_step(tmp_path, "linux", "install")
     _rc_step(tmp_path, "linux", "install", examiner="bob")
     assert rc.is_symlink()
-    assert target.read_text() == '# my stuff\nexport VHIR_EXAMINER="bob"\n'
+    assert (
+        target.read_text()
+        == f"{BEGIN}\nexport VHIR_EXAMINER='bob'\n{END}\n# my stuff\n"
+    )
     # the cleanup runs only on an older install's lines
     target.write_text("# my stuff\n" + OLDER)
     _rc_step(tmp_path, "linux", "uninstall")
     assert rc.is_symlink() and target.read_text() == "# my stuff\n"
-
-
-@pytest.mark.parametrize("script", ["linux", "macos"])
-def test_anchor_install_appends_then_updates_in_place(tmp_path, script):
-    rc = tmp_path / ".bashrc"
-    rc.write_text("# my stuff\n")
-    _rc_step(tmp_path, script, "install")
-    assert rc.read_text() == '# my stuff\nexport VHIR_EXAMINER="alice"\n'
-    _rc_step(tmp_path, script, "install", examiner="bob")
-    assert rc.read_text() == '# my stuff\nexport VHIR_EXAMINER="bob"\n'
 
 
 @pytest.mark.parametrize("script", ["linux", "macos"])
@@ -492,7 +478,7 @@ def test_anchor_uninstall_with_nothing_of_ours_leaves_the_file(tmp_path, script)
     inode = rc.stat().st_ino
     out = _rc_step(tmp_path, script, "uninstall")
     assert rc.read_text() == content and rc.stat().st_ino == inode  # not even rewritten
-    assert "Removed Valhuntir lines" not in out
+    assert "Removed Valhuntir" not in out
 
 
 @pytest.mark.parametrize("script", ["linux", "macos"])
@@ -504,4 +490,17 @@ def test_install_starts_our_line_on_its_own_after_a_last_line_without_newline(
     last = "alias who-ir='echo \"$VHIR_EXAMINER\"'"
     rc.write_text("# my stuff\n" + last)
     _rc_step(tmp_path, script, "install")
-    assert rc.read_text() == f'# my stuff\n{last}\nexport VHIR_EXAMINER="alice"\n'
+    assert (
+        rc.read_text()
+        == f"{BEGIN}\nexport VHIR_EXAMINER='alice'\n{END}\n# my stuff\n{last}\n"
+    )
+
+
+@pytest.mark.parametrize("step", ["install", "uninstall"])
+@pytest.mark.parametrize("script", ["linux", "macos"])
+def test_a_users_own_line_stays_and_a_copied_old_line_goes(tmp_path, script, step):
+    rc, dup = tmp_path / ".bashrc", 'export VHIR_EXAMINER="old"'
+    rc.write_text("\n".join([dup, *USER_EXAMINER_COL0, dup]) + "\n")
+    _rc_step(tmp_path, script, step)
+    lines = rc.read_text().splitlines()
+    assert _block_in(lines, USER_EXAMINER_COL0) and dup not in lines

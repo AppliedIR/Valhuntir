@@ -77,43 +77,61 @@ replace_file() {
     cat "$1" > "$2"
     rm -f "$1"
 }
+# vhir_block NAME VALUE sets NAME to VALUE ("" removes it) in Valhuntir's block,
+# first in ~/.bashrc if bash is installed and ~/.zshenv if zsh is; false if neither.
+vhir_block() {
+    local l="" sh rc="" tmp
+    [[ -n "$2" ]] && l="export $1='$(printf %s "$2" | sed "s/'/'\\\\''/g")'"
+    for sh in bash:.bashrc zsh:.zshenv; do
+        command -v "${sh%:*}" > /dev/null || continue
+        rc="$HOME/${sh#*:}" tmp=$(mktemp)
+        [[ -e "$rc" ]] || : > "$rc"
+        VB_P="export $1=" VB_L="$l" awk 'NR == 1 { b = $0 } NR == 2 { e = $0 } NR < 3 { next }
+            $0 == b && !s { s = 1; next }
+            s == 1 && $0 == e { s = 2; next }
+            s == 1 { if (index($0, ENVIRON["VB_P"]) == 1) { $0 = ENVIRON["VB_L"]; d = 1 }
+                     if ($0 != "") k = k $0 "\n"; next }
+            !/  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$/ { r = r $0 "\n" }
+            END { if (!d && ENVIRON["VB_L"] != "") k = k ENVIRON["VB_L"] "\n"
+                  printf "%s\n%s%s\n%s", b, k, e, r }' - "$rc" > "$tmp" << 'EOF'
+# BEGIN Valhuntir managed block (vhir setup client)
+# END Valhuntir managed block
+EOF
+        cmp -s "$tmp" "$rc" || cat "$tmp" > "$rc"
+        rm -f "$tmp"
+    done
+    [[ -n "$rc" ]]
+}
 # Codex and Claude Code trust the gateway's self-signed CA only through their
 # environment. set_gateway_ca VAR WHO START [FALLBACK...] sets VAR to the CA in
 # the shell profile when the gateway uses https; WHO names the client, START its
 # start command, FALLBACK a variable the client reads when VAR is unset.
 set_gateway_ca() {
-    local var="$1" who="$2" start="$3" ca line ours="" user="" v val tmp
+    local var="$1" who="$2" start="$3" ca ours user="" v val
     shift 3
-    [[ "$GATEWAY_URL" == https://* ]] || return 0
+    [[ "$GATEWAY_URL" == https://* ]] || { vhir_block "$var" "" || true; return 0; }
     ca="${CA_CERT:-}"
     [[ -z "$ca" && -f "$HOME/.vhir/tls/ca-cert.pem" ]] && ca="$HOME/.vhir/tls/ca-cert.pem"
     [[ -n "$ca" && "$ca" != /* ]] && ca="$PWD/$ca"
-    line=$(printf 'export %s=%q  # vhir-gateway-ca' "$var" "$ca")
-    [[ -n "$SHELL_RC" ]] && ours=$(grep -E "^export $var=.*  # vhir-gateway-ca\$" "$SHELL_RC" 2>/dev/null | tail -n 1 || true)
+    ours=$(sed -n '/^# BEGIN Valhuntir managed/,/^# END Valhuntir managed/p;/  # vhir-gateway-ca$/p' \
+        "$HOME/.bashrc" "$HOME/.zshenv" "$HOME/.zshrc" 2> /dev/null || true)  # vhir's own lines
     for v in "$var" "$@"; do
         val="${!v:-}"
         [[ -z "$val" ]] && continue
-        if [[ "$val" != "$ca" && "$(printf 'export %s=%q  # vhir-gateway-ca' "$var" "$val")" != "$ours" ]]; then
+        if [[ "$val" != "$ca" && "$ours" != *"$val"* ]]; then
             user="$v=$val"
         fi
         break  # a fallback counts only when VAR is unset
     done
     if [[ -z "$ca" ]]; then
         warn "The gateway uses https. If $who can't connect to it, copy the SIFT's ~/.vhir/tls/ca-cert.pem to ~/.vhir/tls/ca-cert.pem here and re-run."
+        vhir_block "$var" "" || true
     elif [[ -n "$user" ]]; then
         warn "${user%%=*} is set to ${user#*=}, which $who uses instead of the gateway's CA. Add $ca to that bundle, or $who can't connect to the gateway."
-    elif [[ -z "$SHELL_RC" ]]; then
-        warn "No ~/.bashrc or ~/.zshrc to set $who's CA in. Start $who with: $var=$(printf %q "$ca") $start"
+    elif ! vhir_block "$var" "$ca"; then
+        warn "No bash or zsh to set $who's CA in. Start $who with: $var=$(printf %q "$ca") $start"
     else
-        if ! grep -qxF "$line" "$SHELL_RC"; then
-            tmp=$(mktemp)
-            { grep -vE "^export $var=.*  # vhir-gateway-ca\$" "$SHELL_RC" > "$tmp" || true; }
-            cat "$tmp" > "$SHELL_RC"
-            rm -f "$tmp"
-            [[ -s "$SHELL_RC" && -n "$(tail -c1 "$SHELL_RC")" ]] && echo >> "$SHELL_RC"
-            echo "$line" >> "$SHELL_RC"
-        fi
-        ok "$SHELL_RC sets $var to $ca, so $who trusts the gateway"
+        ok "Valhuntir's shell block sets $var to $ca, so $who trusts the gateway"
         info "In a terminal opened before now, run: export $var=$(printf %q "$ca")"
     fi
 }
@@ -227,15 +245,15 @@ if $UNINSTALL; then
         fi
         echo ""
     fi
-    # The gateway's CA lines (Codex's and Claude Code's), in either profile
-    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-        if [[ -f "$rc" ]] && grep -q '  # vhir-gateway-ca$' "$rc" 2>/dev/null; then
-            tmp=$(mktemp)
-            { grep -v '  # vhir-gateway-ca$' "$rc" > "$tmp" || true; }
-            cat "$tmp" > "$rc"
-            rm -f "$tmp"
-            ok "Removed the gateway's CA lines from $rc"
-        fi
+    # Valhuntir's shell block and an older install's lines, from every shell file
+    for rc in "$HOME/.bashrc" "$HOME/.zshenv" "$HOME/.zshrc"; do
+        [[ -f "$rc" ]] || continue
+        tmp=$(mktemp)
+        awk '/^# BEGIN Valhuntir managed block/ { s = 1 }
+            !s && !/  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$|# Valhuntir Platform|# vhir-path$|register-python-argcomplete vhir/
+            /^# END Valhuntir managed block/ { s = 0 }' "$rc" > "$tmp"
+        cmp -s "$tmp" "$rc" || { cat "$tmp" > "$rc"; ok "Removed Valhuntir's lines from $rc"; }
+        rm -f "$tmp"
     done
 
 
@@ -265,19 +283,6 @@ if $UNINSTALL; then
         done
         rm -f "$HOME/.vhir/config.yaml"
         ok "Config files removed. $DEPLOY_DIR/cases/ preserved."
-    fi
-
-    # Clean shell profile (Valhuntir_EXAMINER + marker)
-    SHELL_RC=""
-    if [[ -f "$HOME/.bashrc" ]]; then SHELL_RC="$HOME/.bashrc";
-    elif [[ -f "$HOME/.zshrc" ]]; then SHELL_RC="$HOME/.zshrc"; fi
-
-    if [[ -n "$SHELL_RC" ]] && grep -q "Valhuntir" "$SHELL_RC" 2>/dev/null; then
-        sed -i '' '/# Valhuntir Platform/d' "$SHELL_RC"
-        sed -i '' '/Valhuntir_EXAMINER/d' "$SHELL_RC"
-        sed -i '' '/# vhir-path/d' "$SHELL_RC"
-        sed -i '' '/register-python-argcomplete vhir/d' "$SHELL_RC"
-        ok "Removed Valhuntir lines from $SHELL_RC"
     fi
 
     # Remove empty ~/.vhir/ directory
@@ -400,21 +405,7 @@ ok "Examiner: $EXAMINER_NAME"
 
 echo "examiner: \"$EXAMINER_NAME\"" >> "$HOME/.vhir/config.yaml"
 
-# Write VHIR_EXAMINER to shell profile
-SHELL_RC=""
-if [[ -f "$HOME/.zshrc" ]]; then SHELL_RC="$HOME/.zshrc";
-elif [[ -f "$HOME/.bashrc" ]]; then SHELL_RC="$HOME/.bashrc"; fi
-
-if [[ -n "$SHELL_RC" ]]; then
-    # Clean up old naming from prior installs
-    sed -i '' '/^export Valhuntir_EXAMINER=/d' "$SHELL_RC" 2>/dev/null || true
-    if grep -q '^export VHIR_EXAMINER=' "$SHELL_RC" 2>/dev/null; then
-        sed -i '' "s/^export VHIR_EXAMINER=.*/export VHIR_EXAMINER=\"$EXAMINER_NAME\"/" "$SHELL_RC"
-    else
-        [[ -s "$SHELL_RC" && -n "$(tail -c1 "$SHELL_RC")" ]] && echo >> "$SHELL_RC"
-        echo "export VHIR_EXAMINER=\"$EXAMINER_NAME\"" >> "$SHELL_RC"
-    fi
-fi
+vhir_block VHIR_EXAMINER "$EXAMINER_NAME" || true  # the shell block
 export VHIR_EXAMINER="$EXAMINER_NAME"
 
 # =============================================================================

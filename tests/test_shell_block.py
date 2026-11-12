@@ -132,6 +132,17 @@ def test_an_old_install_moves_into_one_block_first(sh):  # 003d
     assert _src(sh) == _want(sh)
 
 
+COL0 = 'if [ -n "${SUDO_USER:-}" ]; then\nexport VHIR_EXAMINER="$SUDO_USER"\nfi\n'
+DUP = 'export VHIR_EXAMINER="old"\n'
+
+
+def test_a_users_own_line_stays_and_a_copied_old_line_goes(sh):  # 003d-own
+    sh.rc.write_text(SKEL + DUP + COL0 + DUP)
+    _setup(sift="https://127.0.0.1:4508")
+    rest = sh.rc.read_text().splitlines()[len(_block(sh.rc)) :]
+    assert "\n".join(rest) + "\n" == SKEL + COL0
+
+
 def test_a_rerun_with_nothing_new_does_not_touch_the_file(sh):  # 003e
     sh.rc.write_text(SKEL)
     _setup(sift="https://127.0.0.1:4508")

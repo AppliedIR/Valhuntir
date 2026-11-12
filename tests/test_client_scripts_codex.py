@@ -52,7 +52,7 @@ if [ -n "$out" ]; then cat "$src" > "$out"; else cat "$src"; fi
 """
 TOOLS = ["cat", "mkdir", "dirname", "mktemp", "rm", "cmp", "diff", "sed", "chmod",
          "grep", "date", "cp", "printf", "readlink", "tail", "awk", "tr", "head",
-         "whoami", "mv", "ln"]  # fmt: skip
+         "whoami", "mv", "ln", "bash"]  # fmt: skip
 PROLOGUE = (
     "set -euo pipefail\nRED=; GREEN=; YELLOW=; BLUE=; BOLD=; NC=\n"
     'info() { echo "INFO $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }\n'
@@ -86,10 +86,8 @@ def _claude_block(text):
 
 def _uninstall_block(text):
     start = text.index("    # Codex: Valhuntir's profile, skills and agent")
-    ca = text.find("    # The gateway's CA lines (Codex's and Claude Code's)", start)
-    if ca != -1:
-        return text[start : text.index("\n    done\n", ca) + 10]
-    return text[start : text.index("\n    fi\n\n", start) + 7]
+    rcs = text.index("    # Valhuntir's shell block and an older", start)
+    return text[start : text.index("\n    done\n", rcs) + 10]
 
 
 @pytest.fixture
@@ -252,7 +250,7 @@ def test_the_script_offers_codex_and_prints_the_start_folder_and_limits(script):
 
 # --- Codex's CA on a TLS gateway ----------------------------------------------
 
-MARK = "  # vhir-gateway-ca"
+MARK = "  # vhir-gateway-ca"  # an older install's
 
 
 def _ca(home):
@@ -263,7 +261,12 @@ def _ca(home):
 
 
 def _ca_lines(rc):
-    return [ln for ln in rc.read_text().splitlines() if ln.endswith(MARK)]
+    names = ("export CODEX_CA_CERTIFICATE=", "export NODE_EXTRA_CA_CERTS=")
+    return [ln for ln in rc.read_text().splitlines() if ln.startswith(names)]
+
+
+def _no_shell(run):
+    (run.home.parent / "bin" / "bash").unlink()
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -273,16 +276,16 @@ def test_an_https_gateway_has_codex_trust_its_ca_from_the_shell_profile(run, scr
     rc.write_text("alias ll='ls -l'")  # no final newline
     code, out = run.setup(script, rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == (
-        f"alias ll='ls -l'\nexport CODEX_CA_CERTIFICATE={ca}{MARK}\n"
-    )
+    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{ca}'"]
+    assert rc.read_text().endswith("\nalias ll='ls -l'\n")
     assert f"export CODEX_CA_CERTIFICATE={ca}" in out
     # a re-run keeps one line; a stale path is replaced
     run.setup(script, rc=str(rc))
-    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE={ca}{MARK}"]
+    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{ca}'"]
     rc.write_text(f"export CODEX_CA_CERTIFICATE=/old/ca.pem{MARK}\nalias x=y\n")
     run.setup(script, rc=str(rc))
-    assert rc.read_text() == f"alias x=y\nexport CODEX_CA_CERTIFICATE={ca}{MARK}\n"
+    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{ca}'"]
+    assert rc.read_text().endswith("\nalias x=y\n")
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -316,7 +319,7 @@ def test_linux_takes_the_join_s_ca_cert_and_makes_it_absolute(run):
     rc.write_text("")
     code, out = run.setup("linux", rc=str(rc), ca="sift-ca.pem")
     assert code == 0, out
-    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE={mine}{MARK}"]
+    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{mine}'"]
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -326,7 +329,7 @@ def test_an_http_gateway_leaves_the_profile_alone(run, script):
     rc.write_text("alias x=y\n")
     code, out = run.setup(script, url="http://sift.example:4508", rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n" and "CODEX_CA" not in out
+    assert _ca_lines(rc) == [] and "CODEX_CA" not in out
 
 
 @pytest.mark.parametrize("var", ["CODEX_CA_CERTIFICATE", "SSL_CERT_FILE"])
@@ -337,7 +340,7 @@ def test_a_bundle_the_user_set_is_named_and_not_overridden(run, script, var):
     rc.write_text("alias x=y\n")
     code, out = run.setup(script, rc=str(rc), extra={var: "/etc/corp-bundle.pem"})
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n"
+    assert _ca_lines(rc) == []
     assert f"WARN {var} is set to /etc/corp-bundle.pem" in out and str(ca) in out
 
 
@@ -350,7 +353,7 @@ def test_vhir_s_own_value_in_the_environment_still_updates_the_line(run, script)
         script, rc=str(rc), extra={"CODEX_CA_CERTIFICATE": "/old/ca.pem"}
     )
     assert code == 0, out
-    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE={ca}{MARK}"]
+    assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{ca}'"]
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -359,28 +362,17 @@ def test_without_the_ca_here_the_script_says_how_to_get_it(run, script):
     rc.write_text("alias x=y\n")
     code, out = run.setup(script, rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n"
+    assert _ca_lines(rc) == []
     assert "WARN The gateway uses https" in out and "ca-cert.pem" in out
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
 def test_without_a_shell_profile_the_script_prints_the_start_line(run, script):
     ca = _ca(run.home)
+    _no_shell(run)
     code, out = run.setup(script, rc="")
     assert code == 0, out
     assert f"CODEX_CA_CERTIFICATE={ca} codex -p valhuntir" in out
-
-
-@pytest.mark.parametrize("script", sorted(SCRIPTS))
-def test_uninstall_removes_the_ca_line_from_either_profile(run, script):
-    for name in (".bashrc", ".zshrc"):
-        (run.home / name).write_text(
-            f"alias x=y\nexport CODEX_CA_CERTIFICATE=/a/ca.pem{MARK}\nexport P=1\n"
-        )
-    code, out = run.uninstall(script)
-    assert code == 0, out
-    for name in (".bashrc", ".zshrc"):
-        assert (run.home / name).read_text() == "alias x=y\nexport P=1\n"
 
 
 # --- Claude Code's CA on a TLS gateway --------------------------------------------
@@ -395,10 +387,10 @@ def test_an_https_gateway_has_claude_code_trust_its_ca_from_the_shell_profile(
     rc.write_text("alias x=y\n")
     code, out = run.claude(script, rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == f"alias x=y\nexport NODE_EXTRA_CA_CERTS={ca}{MARK}\n"
+    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS='{ca}'"]
     assert f"export NODE_EXTRA_CA_CERTS={ca}" in out
     run.claude(script, rc=str(rc))
-    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS={ca}{MARK}"]
+    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS='{ca}'"]
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -410,8 +402,8 @@ def test_codex_s_and_claude_code_s_ca_lines_live_side_by_side(run, script):
     run.claude(script, rc=str(rc))
     run.setup(script, rc=str(rc))
     assert _ca_lines(rc) == [
-        f"export CODEX_CA_CERTIFICATE={ca}{MARK}",
-        f"export NODE_EXTRA_CA_CERTS={ca}{MARK}",
+        f"export CODEX_CA_CERTIFICATE='{ca}'",
+        f"export NODE_EXTRA_CA_CERTS='{ca}'",
     ]
 
 
@@ -423,7 +415,7 @@ def test_linux_gives_claude_code_the_join_s_ca_cert(run):
     rc.write_text("")
     code, out = run.claude("linux", rc=str(rc), ca="sift-ca.pem")
     assert code == 0, out
-    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS={mine}{MARK}"]
+    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS='{mine}'"]
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -433,7 +425,7 @@ def test_claude_code_on_an_http_gateway_leaves_the_profile_alone(run, script):
     rc.write_text("alias x=y\n")
     code, out = run.claude(script, url="http://sift.example:4508", rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n" and "NODE_EXTRA" not in out
+    assert _ca_lines(rc) == [] and "NODE_EXTRA" not in out
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -445,12 +437,12 @@ def test_claude_code_s_own_extra_ca_is_named_and_not_overridden(run, script):
         script, rc=str(rc), extra={"NODE_EXTRA_CA_CERTS": "/etc/corp.pem"}
     )
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n"
+    assert _ca_lines(rc) == []
     assert "WARN NODE_EXTRA_CA_CERTS is set to /etc/corp.pem" in out
     assert str(ca) in out and "Claude Code" in out
     # Codex's fallback is not Claude Code's
     code, out = run.claude(script, rc=str(rc), extra={"SSL_CERT_FILE": "/e/b.pem"})
-    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS={ca}{MARK}"]
+    assert _ca_lines(rc) == [f"export NODE_EXTRA_CA_CERTS='{ca}'"]
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
@@ -459,24 +451,13 @@ def test_claude_code_without_the_ca_or_a_profile_is_told_what_to_do(run, script)
     rc.write_text("alias x=y\n")
     code, out = run.claude(script, rc=str(rc))
     assert code == 0, out
-    assert rc.read_text() == "alias x=y\n"
+    assert _ca_lines(rc) == []
     assert "WARN The gateway uses https. If Claude Code can't connect" in out
     ca = _ca(run.home)
+    _no_shell(run)
     code, out = run.claude(script, rc="")
     assert code == 0, out
     assert f"NODE_EXTRA_CA_CERTS={ca} claude" in out
-
-
-@pytest.mark.parametrize("script", sorted(SCRIPTS))
-def test_uninstall_removes_both_clients_ca_lines(run, script):
-    rc = run.home / ".bashrc"
-    rc.write_text(
-        f"alias x=y\nexport CODEX_CA_CERTIFICATE=/a/ca.pem{MARK}\n"
-        f"export NODE_EXTRA_CA_CERTS=/a/ca.pem{MARK}\nexport P=1\n"
-    )
-    code, out = run.uninstall(script)
-    assert code == 0, out
-    assert rc.read_text() == "alias x=y\nexport P=1\n"
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))

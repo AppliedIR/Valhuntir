@@ -23,7 +23,7 @@ STUBS = 'header(){ :; }\nok(){ :; }\ninfo(){ :; }\nprompt(){ echo "$2"; }\n'
 def _config_block(script: str) -> str:
     text = (REPO / script).read_text()
     i = text.index("# Store token")
-    return text[i : text.index("# Write VHIR_EXAMINER to shell profile", i)]
+    return text[i : text.index("vhir_block VHIR_EXAMINER", i)]
 
 
 def _write(home: Path, script: str, name: str) -> Path:
