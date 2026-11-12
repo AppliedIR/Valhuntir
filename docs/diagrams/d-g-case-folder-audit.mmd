@@ -1,0 +1,61 @@
+flowchart TB
+    subgraph WRITERS["Writers"]
+        direction LR
+        fm["forensic-mcp"]:::onbox
+        cm["case-mcp"]:::onbox
+        mcps["Every backend<br/>and the gateway"]:::onbox
+        hook["Claude Code hook<br/>after each shell command"]:::onbox
+        portal["Examiner Portal"]:::onbox
+        cli["vhir CLI"]:::onbox
+    end
+
+    subgraph CASE["Case folder, ~/cases/case-id"]
+        direction TB
+        records[("Investigation records<br/>findings.json, timeline.json, iocs.json, todos.json<br/>findings, timeline and IOCs read-only between writes")]:::store
+        evid[("Evidence<br/>evidence/, evidence.json")]:::store
+        work[("Working files<br/>extractions/, reports/, CASE.yaml")]:::store
+        activity[("Activity logs<br/>actions.jsonl, evidence_access.jsonl,<br/>approvals.jsonl")]:::store
+        review[("Review<br/>pending-reviews.json")]:::store
+        audit[("audit/<br/>one JSONL file per backend,<br/>claude-code.jsonl, file-identity.jsonl")]:::store
+    end
+
+    subgraph SYS["Outside the case folder, on the SIFT workstation"]
+        direction TB
+        ledger[("Signed decision ledger<br/>/var/lib/vhir/ledger/")]:::store
+        keys[("Examiners' signing keys<br/>/var/lib/vhir/keys/")]:::store
+        active[("Active case pointer<br/>~/.vhir/active_case")]:::store
+    end
+
+    fm -->|"findings, timeline events,<br/>IOCs, TODOs: DRAFT"| records
+    fm --> activity
+    cm -->|"evidence_register"| evid
+    cm -->|"record_action"| activity
+    mcps -->|"an entry for every call,<br/>with its audit_id"| audit
+    mcps -->|"tool output"| work
+    hook --> audit
+    portal -->|"staged decisions"| review
+    portal -->|"signed decisions"| ledger
+    cli -->|"signed decisions"| ledger
+    cli -->|"evidence register, approve, reject"| activity
+    ledger -->|"then decided items are saved"| records
+    keys -->|"sign"| ledger
+    cli -->|"case activate"| active
+
+    subgraph LEGEND["Legend"]
+        direction LR
+        lg1(["Person"]):::human
+        lg2["Valhuntir component"]:::onbox
+        lg3["Optional component"]:::optional
+        lg4[("Data store")]:::store
+        lg5["Other host or service"]:::otherhost
+    end
+
+    lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
+    CASE ~~~ LEGEND
+
+    classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
+    classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
+    classDef optional fill:#F1F5F9,stroke:#1D4ED8,stroke-width:1.5px,stroke-dasharray:6 4,color:#111827
+    classDef store fill:#DCFCE7,stroke:#15803D,stroke-width:1.5px,color:#111827
+    classDef otherhost fill:#F3F4F6,stroke:#4B5563,stroke-width:1.5px,color:#111827
+    classDef untrusted fill:#FEE2E2,stroke:#B91C1C,stroke-width:2px,color:#111827
