@@ -52,8 +52,11 @@ def test_the_listing_field_gives_the_window_and_no_probe(box, server, capsys):  
     assert _stored(box)["windows"]["g"] == {"window": 256000, "source": "server field"}
     assert not [x for x in server.log if x.startswith("POST")]
     assert dict(_keys(box))["model_catalog_json"] == json.dumps(str(_catalog(box)))
-    # the 0.158 fallback entry, with the tokens truncation of the bundled models
-    assert g["truncation_policy"] == {"mode": "tokens", "limit": 10000}
+    # the 0.158 fallback entry, with the one tool-output limit
+    assert g["truncation_policy"] == {
+        "mode": "tokens",
+        "limit": cs.CODEX_TOOL_OUTPUT_TOKENS,
+    }
     assert g["include_skills_usage_instructions"] is True  # apps: the fallback false
     assert g["include_apps_usage_instructions"] is False
     assert (

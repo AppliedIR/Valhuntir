@@ -2370,12 +2370,13 @@ def codex_catalog_path() -> Path:
 # Codex 0.158 refuses a catalog entry with no base instructions
 # (protocol/src/openai_models.rs:925-934): its own fallback text, vendored (NOTICE)
 CATALOG_INSTRUCTIONS = Path(__file__).parents[1] / "data" / "codex" / "prompt.md"
+CODEX_TOOL_OUTPUT_TOKENS = 10000  # a placeholder until Claude Code's cap is measured
 
 
 def _write_codex_catalog(windows: dict) -> None:
     """Codex 0.158's entry for a model it doesn't know (model_info_from_slug,
     models-manager/src/model_info.rs:98-150; serde defaults left out), with its
-    window, the bundled models' tokens truncation and skills; written on change."""
+    window, a tokens truncation of CODEX_TOOL_OUTPUT_TOKENS and skills; written on change."""
     prompt = CATALOG_INSTRUCTIONS.read_text(encoding="utf-8")
     entries = [
         {
@@ -2391,7 +2392,7 @@ def _write_codex_catalog(windows: dict) -> None:
             "include_apps_usage_instructions": False,  # serde true, fallback false
             "support_verbosity": False,
             "apply_patch_tool_type": None,
-            "truncation_policy": {"mode": "tokens", "limit": 10000},
+            "truncation_policy": {"mode": "tokens", "limit": CODEX_TOOL_OUTPUT_TOKENS},
             "context_window": w["window"],
             "max_context_window": w["window"],
             "experimental_supported_tools": [],
