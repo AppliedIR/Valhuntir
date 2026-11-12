@@ -1,0 +1,335 @@
+# ruff: noqa: F401, F811 - the fixtures imported below
+"""One Valhuntir block at the top of each installed shell's startup file:
+~/.bashrc when bash is on PATH, ~/.zshenv when zsh is (never from $SHELL).
+It holds PATH, VHIR_CASES_DIR, VHIR_EXAMINER and Codex's CA, single-quoted,
+is written last and only when it changes, and replaces the old scattered
+lines. The CA-only remover cleans every candidate file. Under tmp_path."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from vhir_cli.commands import client_setup as cs
+
+from .test_codex_setup import _setup, box, tls_box
+
+BEGIN = "# BEGIN Valhuntir managed block (vhir setup client)"
+END = "# END Valhuntir managed block"
+SKEL = (
+    "# ~/.bashrc\ncase $- in\n    *i*) ;;\n      *) return;;\nesac\nalias ll='ls -l'\n"
+)
+ZSHRC = "export USER_ZSH_LINE=1\n"
+OLD = (
+    '\n# Valhuntir Platform\nexport VHIR_EXAMINER="old"\n'
+    'export PATH="/opt/old/bin:$PATH"  # vhir-path\nexport VHIR_CASES_DIR="/old/cases"\n'
+    'eval "$(register-python-argcomplete vhir)"\n'
+    "export CODEX_CA_CERTIFICATE=/old/ca.pem  # vhir-gateway-ca\n"
+)
+SHOW = 'command -v vhir; printf "%s|%s|%s" "$VHIR_CASES_DIR" "$VHIR_EXAMINER" "$CODEX_CA_CERTIFICATE"'
+ZSH = shutil.which(
+    "zsh"
+)  # a real zsh runs the zsh -c legs; without one they're NOT-RUN-HERE
+RUN = subprocess.run  # the box fixture fakes subprocess.run for setup's own git calls
+
+
+def _exe(path: Path, body="exit 0\n"):
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def sh(tls_box, tmp_path, monkeypatch):
+    """A TLS SIFT box with bash on the stub PATH, no shell file yet, and the
+    venv whose vhir runs setup; a decoy vhir for the env -i checks."""
+    b = tls_box
+    b.rc.unlink()
+    b.bin, b.venv, b.decoy = (tmp_path / d for d in ("stub-bin", "venv/bin", "decoy"))
+    for d in (b.bin, b.venv, b.decoy):
+        d.mkdir(parents=True)
+    for tool in ("bash", "git"):
+        (b.bin / tool).symlink_to(shutil.which(tool))
+    _exe(b.venv / "vhir")
+    _exe(b.decoy / "vhir")
+    monkeypatch.setattr(sys, "executable", str(b.venv / "python"))
+    monkeypatch.setenv("PATH", str(b.bin))
+    b.cases = str(tmp_path / "cases")
+    monkeypatch.setenv("VHIR_CASES_DIR", b.cases)
+    b.zshenv, b.zshrc = b.home / ".zshenv", b.home / ".zshrc"
+    return b
+
+
+def _zsh(b, bash=True):
+    """zsh installed (the real one when there is one); bash too unless not."""
+    (b.bin / "zsh").symlink_to(ZSH) if ZSH else _exe(b.bin / "zsh")
+    if not bash:
+        (b.bin / "bash").unlink()
+
+
+def _src(b, shell="/bin/bash", rc="~/.bashrc", show=SHOW):
+    r = RUN(
+        [shell, "-c", f". {rc}; {show}"],
+        env={"HOME": str(b.home), "PATH": f"{b.decoy}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return r.stdout
+
+
+def _block(path: Path) -> list[str]:
+    """The block, which must be the file's first lines and its only one."""
+    lines = path.read_text().splitlines()
+    assert lines[0] == BEGIN and lines.count(BEGIN) == 1 and END in lines
+    return lines[: lines.index(END) + 1]
+
+
+def _want(b, examiner="steve"):
+    return f"{b.venv}/vhir\n{b.cases}|{examiner}|{b.ca}"
+
+
+@pytest.mark.parametrize("on_path", [False, True], ids=["vhir", "setup-sift"])
+def test_a_non_interactive_bash_gets_every_value(sh, monkeypatch, on_path):  # 003a
+    sh.rc.write_text(SKEL)
+    if on_path:  # setup-sift.sh puts the venv first on PATH, then runs vhir
+        monkeypatch.setenv("PATH", f"{sh.venv}:{sh.bin}")
+    _setup(sift="https://127.0.0.1:4508")
+    assert _src(sh) == _want(sh)
+    assert sh.rc.read_text().endswith("\n" + SKEL) and not sh.zshenv.exists()
+
+
+def test_zsh_alone_gets_its_zshenv(sh):  # 003b
+    _zsh(sh, bash=False)
+    sh.zshrc.write_text(ZSHRC)
+    _setup(sift="https://127.0.0.1:4508")
+    assert f"export CODEX_CA_CERTIFICATE='{sh.ca}'" in _block(sh.zshenv)
+    assert not sh.rc.exists() and sh.zshrc.read_text() == ZSHRC
+    if ZSH:
+        show = 'command -v vhir; printf "%s" "$CODEX_CA_CERTIFICATE"'
+        assert _src(sh, ZSH, "/dev/null", show) == f"{sh.venv}/vhir\n{sh.ca}"
+
+
+@pytest.mark.parametrize("before", [None, ""], ids=["no-file", "empty"])
+def test_an_empty_or_missing_bashrc_becomes_the_block(sh, before):  # 003c
+    if before is not None:
+        sh.rc.write_text(before)
+    _setup(sift="https://127.0.0.1:4508")
+    assert sh.rc.read_text().splitlines() == _block(sh.rc)
+
+
+def test_an_old_install_moves_into_one_block_first(sh):  # 003d
+    sh.rc.write_text(SKEL + OLD)
+    _setup(sift="https://127.0.0.1:4508")
+    rest = sh.rc.read_text().splitlines()[len(_block(sh.rc)) :]
+    assert (
+        "\n".join(rest) + "\n"
+        == SKEL + '\neval "$(register-python-argcomplete vhir)"\n'
+    )
+    assert _src(sh) == _want(sh)
+
+
+def test_a_rerun_with_nothing_new_does_not_touch_the_file(sh):  # 003e
+    sh.rc.write_text(SKEL)
+    _setup(sift="https://127.0.0.1:4508")
+    st, text = sh.rc.stat(), sh.rc.read_bytes()
+    _setup(sift="https://127.0.0.1:4508")
+    again = sh.rc.stat()
+    assert sh.rc.read_bytes() == text and _block(sh.rc)
+    assert (again.st_ino, again.st_mtime_ns, again.st_ctime_ns) == (
+        st.st_ino,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_both_shells_get_the_same_block(sh, monkeypatch, platform):  # 003o
+    monkeypatch.setattr(cs.sys, "platform", platform)
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    sh.zshrc.write_text(ZSHRC)
+    _setup(sift="https://127.0.0.1:4508")
+    assert _block(sh.rc) == _block(sh.zshenv)
+    assert sh.zshrc.read_text() == ZSHRC and sh.zshenv.read_text().count("\n") == len(
+        _block(sh.zshenv)
+    )
+
+
+def _lines(b):
+    files = (b.rc, b.zshenv, b.zshrc)
+    return [x for f in files if f.exists() for x in f.read_text().splitlines()]
+
+
+def test_a_changed_value_rewrites_the_one_block(sh, monkeypatch):  # 003q
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    _setup(examiner="ex1")  # plain http: no CA
+    assert not [x for x in _lines(sh) if "CODEX_CA_CERTIFICATE" in x]
+    _setup(examiner="ex2", sift="https://127.0.0.1:4508")
+    monkeypatch.setenv("VHIR_CASES_DIR", sh.cases + "2")
+    _setup(examiner="ex2", sift="https://127.0.0.1:4508")
+    for f in (sh.rc, sh.zshenv):
+        block = _block(f)
+        assert "export VHIR_EXAMINER='ex2'" in block
+        assert f"export VHIR_CASES_DIR='{sh.cases}2'" in block
+        assert f"export CODEX_CA_CERTIFICATE='{sh.ca}'" in block
+    assert not [x for x in _lines(sh) if "ex1" in x or f"'{sh.cases}'" in x]
+    _setup(examiner="ex2")  # run 4: http again drops the CA
+    for f in (sh.rc, sh.zshenv):
+        _block(f)
+    assert not [
+        x for x in _lines(sh) if "CODEX_CA_CERTIFICATE" in x or "vhir-gateway-ca" in x
+    ]
+
+
+def test_linked_files_are_written_through_their_links(sh, monkeypatch):  # 003r
+    _zsh(sh)
+    dot = sh.home / "dot"
+    dot.mkdir()
+    for link, name, text in ((sh.rc, "bashrc", SKEL), (sh.zshenv, "zshenv", ZSHRC)):
+        (dot / name).write_text(text)
+        link.symlink_to(dot / name)
+    _setup(sift="https://127.0.0.1:4508")
+    for link, name in ((sh.rc, "bashrc"), (sh.zshenv, "zshenv")):
+        assert link.is_symlink() and link.resolve() == dot / name
+        _block(dot / name)
+    monkeypatch.setattr(cs, "_prompt_yn_strict", lambda *a, **k: True)
+    cs._uninstall_codex_ca()
+    assert sh.rc.is_symlink() and sh.zshenv.is_symlink()
+    assert not [x for x in _lines(sh) if "CODEX_CA_CERTIFICATE" in x]
+
+
+def test_special_characters_round_trip_and_never_run(sh, monkeypatch):  # 003s
+    cases = f"{sh.home}/a b$c'd\"e`touch {sh.home}/pwned`"
+    monkeypatch.setenv("VHIR_CASES_DIR", cases)
+    _zsh(sh)
+    _setup(examiner="o'brien $x", sift="https://127.0.0.1:4508")
+    show = 'printf "%s|%s" "$VHIR_CASES_DIR" "$VHIR_EXAMINER"'
+    assert _src(sh, show=show) == f"{cases}|o'brien $x"
+    if ZSH:
+        assert _src(sh, ZSH, "~/.zshenv", show) == f"{cases}|o'brien $x"
+    assert not (sh.home / "pwned").exists()
+    assert RUN(["/bin/bash", "-n", str(sh.rc)]).returncode == 0
+
+
+OLD_CA = "export VHIR_EXAMINER=ex1\nexport CODEX_CA_CERTIFICATE=/old/ca.pem  # vhir-gateway-ca\n"
+ORDERS = [
+    ("rc", "zshrc", "zshenv"),
+    ("zshrc", "zshenv", "rc"),
+    ("zshenv", "rc", "zshrc"),
+]
+
+
+@pytest.mark.parametrize(
+    "order,link", [(o, False) for o in ORDERS] + [(ORDERS[0], True)]
+)
+def test_the_ca_remover_cleans_every_file(sh, monkeypatch, order, link):  # 003p
+    _zsh(sh)
+    block = f"{BEGIN}\nexport VHIR_EXAMINER='ex1'\nexport CODEX_CA_CERTIFICATE='{sh.ca}'\n{END}\n"
+    for name in order:  # old lines with no "Valhuntir" text, and a block in ~/.zshenv
+        f = getattr(sh, name)
+        f.write_text((block if name == "zshenv" else "") + OLD_CA)
+    if link:
+        target = sh.home / "dot-zshrc"
+        sh.zshrc.rename(target)
+        sh.zshrc.symlink_to(target)
+    monkeypatch.setattr(cs, "_prompt_yn_strict", lambda *a, **k: True)
+    cs._uninstall_codex_ca()
+    lines = _lines(sh)
+    assert not [
+        x for x in lines if "CODEX_CA_CERTIFICATE" in x or "vhir-gateway-ca" in x
+    ]
+    assert lines.count("export VHIR_EXAMINER=ex1") == 3 and lines.count(BEGIN) == 1
+    assert sh.zshrc.is_symlink() == link
+
+
+# --- 003t: the block is the last thing setup writes ---------------------------
+
+STEPS = {
+    "codex": ["_generate_config", "deploy_codex_assets", "_deploy_copy", "_write_codex_profile",
+              "_codex_config_conflicts", "_codex_gateway_ca", "_record_client"],
+    "claude-code": ["_generate_config", "_merge_and_write", "_deploy_claude_code_assets",
+                    "_deploy_copy", "_record_client"],
+}  # fmt: skip
+NET = "  Internet MCPs"
+
+
+def _begun(b):
+    return BEGIN in _lines(b)
+
+
+@pytest.mark.parametrize("client", list(STEPS))
+def test_the_block_is_written_after_every_other_step(sh, monkeypatch, client):  # i-a
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    early = []
+
+    def spy(name, fn):
+        def w(*a, **k):
+            if _begun(sh) and (name != "print" or (a and str(a[0]).startswith(NET))):
+                early.append(name)
+            return fn(*a, **k)
+
+        return w
+
+    for name in {n for steps in STEPS.values() for n in steps}:
+        monkeypatch.setattr(cs, name, spy(name, getattr(cs, name)))
+    monkeypatch.setattr(cs, "print", spy("print", print), raising=False)
+    _setup(client=client, sift="https://127.0.0.1:4508")
+    assert _begun(sh) and early == []
+
+
+@pytest.mark.parametrize(
+    "client,step", [(c, s) for c, steps in STEPS.items() for s in steps]
+)
+def test_a_failed_step_leaves_no_block(sh, monkeypatch, client, step):  # i-b
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    raised = []
+
+    def fail(*a, **k):
+        raised.append(step)
+        raise OSError(f"forced: {step}")
+
+    monkeypatch.setattr(cs, step, fail)
+    with pytest.raises((SystemExit, OSError)) as e:
+        _setup(client=client, sift="https://127.0.0.1:4508")
+    assert raised and getattr(e.value, "code", 1) not in (0, None)
+    assert not _begun(sh)
+
+
+def test_a_missing_ca_still_gets_the_block(sh):  # i-c
+    sh.ca.unlink()
+    _setup(sift="https://127.0.0.1:4508")
+    assert not [x for x in _block(sh.rc) if "CODEX_CA_CERTIFICATE" in x]
+
+
+def test_a_kept_profile_still_gets_the_block(sh, monkeypatch):  # i-c
+    monkeypatch.setattr(cs, "_write_codex_profile", lambda *a, **k: "kept")
+    _setup(sift="https://127.0.0.1:4508")
+    _block(sh.rc)
+
+
+def test_no_endpoints_writes_no_block(sh, monkeypatch):  # i-c
+    sh.rc.write_text(SKEL)
+    monkeypatch.setattr(cs, "_resolve_sift", lambda *a: None)
+    monkeypatch.setattr(cs, "_resolve_internet_mcps", lambda *a: (False, False))
+    _setup(sift="https://127.0.0.1:4508")
+    assert sh.rc.read_text() == SKEL
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/vhir_cli/commands/client_setup.py",
+        "setup-client-linux.sh",
+        "setup-client-macos.sh",
+    ],
+)
+def test_the_markers_are_the_same_text_everywhere(path):  # 003n
+    lines = (Path(__file__).parent.parent / path).read_text().splitlines()
+    assert lines.count(BEGIN) >= 1 and lines.count(END) >= 1

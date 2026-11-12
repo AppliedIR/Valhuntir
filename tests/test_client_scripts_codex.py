@@ -51,7 +51,8 @@ src="$SERVE/${url#*/sift-mcp/main/}"
 if [ -n "$out" ]; then cat "$src" > "$out"; else cat "$src"; fi
 """
 TOOLS = ["cat", "mkdir", "dirname", "mktemp", "rm", "cmp", "diff", "sed", "chmod",
-         "grep", "date", "cp", "printf", "readlink", "tail"]  # fmt: skip
+         "grep", "date", "cp", "printf", "readlink", "tail", "awk", "tr", "head",
+         "whoami", "mv", "ln"]  # fmt: skip
 PROLOGUE = (
     "set -euo pipefail\nRED=; GREEN=; YELLOW=; BLUE=; BOLD=; NC=\n"
     'info() { echo "INFO $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }\n'
@@ -63,7 +64,9 @@ def _helpers(text):
     start = text.index("# A user's file is backed up")
     end = text.index("\n}\n", text.index("replace_file() {")) + 3
     parts = [text[start:end]]
-    for fn in ("fetch_skills() {", "set_gateway_ca() {"):
+    for fn in ("fetch_skills() {", "set_gateway_ca() {", "vhir_block() {"):
+        if fn not in text:  # vhir_block: the shell block writer
+            continue
         f = text.rindex("\n", 0, text.index(fn)) + 1
         parts.append(text[f : text.index("\n}\n", f) + 3])
     return "".join(parts)
@@ -143,7 +146,7 @@ def run(tmp_path):
         return go(script, _uninstall_block(SCRIPTS[script]))
 
     return types_ns(
-        home=home, serve=serve, setup=setup, claude=claude, uninstall=uninstall
+        home=home, serve=serve, go=go, setup=setup, claude=claude, uninstall=uninstall
     )
 
 
