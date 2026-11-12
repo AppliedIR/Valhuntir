@@ -101,18 +101,21 @@ def test_a_backend_that_doesn_t_answer_is_named(owui, capsys):
     assert "## case-mcp" not in (owui.dir / "openwebui-system-prompt.md").read_text()
 
 
-def test_the_cli_offers_open_webui(owui, monkeypatch, capsys):
+def test_the_cli_refuses_open_webui(owui, monkeypatch, capsys):
     from vhir_cli.main import build_parser
 
+    # still a choice, so the refusal line prints instead of argparse's usage error
     assert build_parser().parse_args(["setup", "client", "--client", "open-webui"])
     args = argparse.Namespace(
         client="open-webui", sift="http://127.0.0.1:9", windows=None,
         windows_token=None, remnux=None, remnux_token=None, examiner="t",
         no_mslearn=False, yes=True, uninstall=False,
     )  # fmt: skip
-    cs.cmd_setup_client(args, {"examiner": "t"})
-    assert (owui.dir / "openwebui-vhir.env").is_file()
-    assert (owui.dir / "openwebui-system-prompt.md").is_file()
+    with pytest.raises(SystemExit) as e:
+        cs.cmd_setup_client(args, {"examiner": "t"})
+    assert e.value.code == 1
+    assert "Open WebUI is no longer supported as of 0.6.6.2." in capsys.readouterr().err
+    assert not (owui.dir / "openwebui-vhir.env").exists()
 
 
 # --- reading the instructions from a real MCP endpoint ----------------------------

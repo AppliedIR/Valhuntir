@@ -1,5 +1,6 @@
 """Tests for vhir setup client command."""
 
+import io
 import json
 import re
 from pathlib import Path
@@ -27,6 +28,13 @@ from vhir_cli.commands.client_setup import (
     _write_user_file,
     cmd_setup_client,
 )
+
+SUPPORTED = " Supported clients: Claude Code, Codex and LibreChat."
+DROPPED = {
+    "open-webui": "Open WebUI is no longer supported as of 0.6.6.2." + SUPPORTED,
+    "other": "Other / manual client setup is no longer supported as of 0.6.6.2."
+    + SUPPORTED,
+}
 
 
 class TestNormaliseUrl:
@@ -467,16 +475,13 @@ class TestCmdSetupClient:
         assert "zeltser-ir-writing" in doc["mcpServers"]
         assert "Admin Panel" in capsys.readouterr().out
 
-    def test_other_prints_the_supported_shell_client_notice(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        from vhir_cli.commands.client_setup import OTHER_CLIENT_NOTICE
-
+    def test_other_is_refused(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
         self._isolate_home(monkeypatch, tmp_path)
-        cmd_setup_client(self._make_args(client="other"), {"examiner": "t"})
-        assert OTHER_CLIENT_NOTICE in capsys.readouterr().out
-        assert (tmp_path / "vhir-mcp-config.json").is_file()
+        with pytest.raises(SystemExit) as e:
+            cmd_setup_client(self._make_args(client="other"), {"examiner": "t"})
+        assert e.value.code == 1 and DROPPED["other"] in capsys.readouterr().err
+        assert not (tmp_path / "vhir-mcp-config.json").exists()
 
     def test_librechat_no_json_merge(self, tmp_path, monkeypatch):
         """LibreChat writes YAML, not JSON — no .mcp.json created."""
@@ -503,22 +508,38 @@ class TestCmdSetupClient:
         ]
 
 
+class _Exhausted(Exception):
+    pass
+
+
 class TestWizardClient:
     def test_choice_3_maps_to_librechat(self, monkeypatch):
         monkeypatch.setattr("builtins.input", lambda _: "3")
         assert _wizard_client() == "librechat"
 
-    def test_choice_4_maps_to_open_webui(self, monkeypatch):
-        monkeypatch.setattr("builtins.input", lambda _: "4")
-        assert _wizard_client() == "open-webui"
+    @staticmethod
+    def _feed(monkeypatch, answers):
+        # never EOFError when exhausted: _prompt turns that into its default "1"
+        reads = []
 
-    def test_choice_5_maps_to_other(self, monkeypatch):
-        monkeypatch.setattr("builtins.input", lambda _: "5")
-        assert _wizard_client() == "other"
+        def answer(_):
+            if len(reads) == len(answers):
+                raise _Exhausted
+            reads.append(answers[len(reads)])
+            return reads[-1]
 
-    def test_unrecognized_falls_back_to_other(self, monkeypatch):
-        monkeypatch.setattr("builtins.input", lambda _: "99")
-        assert _wizard_client() == "other"
+        monkeypatch.setattr("builtins.input", answer)
+        return reads
+
+    def test_dropped_and_unknown_answers_are_asked_again(self, monkeypatch):
+        reads = self._feed(monkeypatch, ["4", "5", "99", "1"])
+        assert _wizard_client() == "claude-code" and len(reads) == 4
+
+    @pytest.mark.parametrize("choice", ["4", "5", "99"])
+    def test_each_dropped_answer_alone_is_asked_again(self, monkeypatch, choice):
+        self._feed(monkeypatch, [choice])
+        with pytest.raises(_Exhausted):
+            _wizard_client()
 
     def test_empty_input_defaults_to_choice_1(self, monkeypatch):
         """Empty input uses prompt default '1', which maps to claude-code."""
@@ -640,6 +661,38 @@ class TestRemoteSetup:
         mock_save.assert_called_once_with(
             "https://sift.example.com:4508", "vhir_gw_abc123"
         )
+
+    @pytest.mark.parametrize("client", ["open-webui", "other", "claude-desktop"])
+    def test_remote_dropped_clients_are_refused_before_any_request(
+        self, client, tmp_path, monkeypatch, capsys
+    ):
+        import urllib.error
+        import urllib.request
+
+        calls = []
+
+        def gateway(req, **kw):  # answers like a gateway, so only a refusal stops it
+            url = getattr(req, "full_url", req)
+            calls.append(url)
+            body = {"/health": {"status": "ok"}, "/api/v1/services": {
+                "services": [{"name": "forensic-mcp", "started": True}]}}  # fmt: skip
+            for path, doc in body.items():
+                if url.endswith(path):
+                    resp = io.BytesIO(json.dumps(doc).encode())
+                    resp.status = 200
+                    return resp
+            raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+
+        monkeypatch.setattr(urllib.request, "urlopen", gateway)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        with pytest.raises(SystemExit) as e:
+            _cmd_setup_client_remote(self._make_args(client=client), {"examiner": "t"})
+        line = DROPPED.get(client, DESKTOP_DROPPED)
+        assert e.value.code == 1 and line in capsys.readouterr().err
+        assert calls == []
+        names = ("openwebui-vhir.env", "vhir-mcp-config.json")
+        assert not [p for p in tmp_path.rglob("*") if p.name in names]
 
     def test_remote_claude_desktop_is_refused(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
