@@ -244,6 +244,8 @@ api_keys:
 | `VHIR_CASES_DIR` | (none) | Root directory containing all cases |
 | `VHIR_EXAMINER` | (none) | Examiner identity |
 
+`vhir setup client` writes `PATH`, `VHIR_CASES_DIR`, `VHIR_EXAMINER` and, for Codex on a TLS gateway, `CODEX_CA_CERTIFICATE` in one Valhuntir block at the top of `~/.bashrc` if bash is installed and `~/.zshenv` if zsh is, whichever is the login shell. Uninstall removes it from every file that holds it. cron, systemd, `tmux new-session 'cmd'` and some IDEs read no shell file: set these variables in that launcher.
+
 ### wintools-mcp Environment Variables
 
 | Variable | Default | Description |
