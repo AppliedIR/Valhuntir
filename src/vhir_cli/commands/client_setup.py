@@ -2289,6 +2289,7 @@ def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
         status = _http(f"{url}/responses")[0]  # one GET, no POST
     if status in (401, 403, 404):  # a 405 (POST only) or another answer: it is there
         print((NO_RESPONSES if status == 404 else NEEDS_KEY).format(url))
+        listed = listed if status == 404 else None  # a key wanted: unreachable
     kept = f"  Kept:      {codex_catalog_path()}: "
     for m in provider["models"]:
         before = old.get(m)
@@ -2377,10 +2378,7 @@ CATALOG_INSTRUCTIONS = Path(__file__).parents[1] / "data" / "codex" / "prompt.md
 def _write_codex_catalog(windows: dict) -> None:
     """Codex 0.158's entry for a model it doesn't know (model_info_from_slug,
     models-manager/src/model_info.rs:98-150; serde defaults left out), with its
-    window, the bundled models' tokens truncation and the skills instructions.
-    Written when it changes; its sha256 goes in the manifest."""
-    import hashlib
-
+    window, the bundled models' tokens truncation and skills; written on change."""
     prompt = CATALOG_INSTRUCTIONS.read_text(encoding="utf-8")
     entries = [
         {
@@ -2393,6 +2391,7 @@ def _write_codex_catalog(windows: dict) -> None:
             "priority": 99,
             "model_messages": {"instructions_template": prompt},
             "include_skills_usage_instructions": True,
+            "include_apps_usage_instructions": False,  # serde true, fallback false
             "support_verbosity": False,
             "apply_patch_tool_type": None,
             "truncation_policy": {"mode": "tokens", "limit": 10000},
@@ -2407,7 +2406,6 @@ def _write_codex_catalog(windows: dict) -> None:
         if path.read_text() == text:
             return
     _replace_bytes(path, text.encode(), 0o600)
-    _manifest_set("codex_catalog_sha256", hashlib.sha256(text.encode()).hexdigest())
     print(f"  Deployed:  {path}")
 
 
