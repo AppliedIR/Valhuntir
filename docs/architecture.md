@@ -65,7 +65,7 @@ The gateway aggregates all SIFT-local MCPs behind one HTTP endpoint. It starts e
 | `/mcp` | Aggregate endpoint (all tools from all backends) |
 | `/mcp/{backend-name}` | Per-backend endpoints |
 | `/api/v1/tools` | REST tool listing |
-| `/api/v1/health` | Health check (no auth required) |
+| `/health` | Health check (no auth required) |
 | `/portal/` | Examiner Portal (static + API) |
 
 Per-backend endpoints:
@@ -108,7 +108,7 @@ Forensic tool execution on Windows, with catalog-gated execution — only tools 
 
 ### opensearch-mcp
 
-Evidence indexing, structured querying, and programmatic enrichment. Connects to a local or remote OpenSearch instance. 15 parsers cover the forensic evidence spectrum. Can run as a stdio MCP server (via gateway), HTTP server (standalone), CLI (`opensearch-ingest`), or vhir plugin (`vhir ingest`).
+Evidence indexing, structured querying, and programmatic enrichment. Connects to a local or remote OpenSearch instance. 16 parsers cover the forensic evidence spectrum. Can run as a stdio MCP server (via gateway), HTTP server (standalone), CLI (`opensearch-ingest`), or vhir plugin (`vhir ingest`).
 
 Hayabusa auto-detection runs after EVTX ingest, applying 3,700+ Sigma rules and indexing alerts. Two post-ingest enrichment pipelines (triage baseline and threat intelligence) run programmatically with zero LLM token cost.
 
@@ -122,7 +122,7 @@ Offline Windows baseline validation against 2.6 million known-good records. Data
 
 ### threatintel-mcp
 
-Read-only threat intelligence. `lookup_ioc` asks each configured platform (OpenCTI, MISP) and returns each one's own records with MATCH, NO_MATCH or UNAVAILABLE, not a verdict; the other tools search OpenCTI. The backend is named `opencti-mcp` in configurations from before; a gateway configured with `threatintel-mcp` also serves `/mcp/opencti-mcp`, and its audit file stays `opencti-mcp.jsonl`. Its tools have rate limiting (configurable, default 60 calls/minute) and circuit breaker (opens after 5 consecutive failures, recovers after 60 seconds). Label-based retry handles transient label creation failures.
+Read-only threat intelligence. `lookup_ioc` asks each configured platform (OpenCTI, MISP) and returns each one's own records with MATCH, NO_MATCH or UNAVAILABLE, not a verdict; the other tools search OpenCTI. The backend is named `opencti-mcp` in configurations from before; a gateway configured with `threatintel-mcp` also serves `/mcp/opencti-mcp`, and its audit file stays `opencti-mcp.jsonl`. Its tools have rate limiting (configurable, default 600 queries a minute) and circuit breaker (opens after 5 consecutive failures, recovers after 60 seconds). Label-based retry handles transient label creation failures.
 
 ### case-dashboard (Examiner Portal)
 
@@ -135,7 +135,7 @@ Shared YAML data package with no runtime state. Three data directories:
 | Directory | Content | Entries |
 |-----------|---------|---------|
 | `data/tools/` | Tool catalogs with forensic context (caveats, corroboration, field meanings, investigation patterns) | Catalogued forensic tools, by category |
-| `data/artifacts/` | Artifact descriptions with interpretation guidance | 53 artifacts (Windows + Linux) |
+| `data/artifacts/` | Artifact descriptions with interpretation guidance | 70 artifacts (45 Windows, 8 Linux, 17 macOS) |
 | `data/discipline/` | Forensic discipline rules and reminders | Rules, anti-patterns, checkpoints |
 
 Used by forensic-mcp (discipline and tool guidance), sift-mcp (response enrichment), and wintools-mcp (response enrichment).
