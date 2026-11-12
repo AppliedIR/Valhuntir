@@ -1,10 +1,6 @@
-"""Open WebUI and Other / manual are gone from the client scripts.
-
-Each menu asks again on a dropped or unknown answer, and Linux's remote mode
-refuses a preset --client=other or open-webui before the join. Only the menu
-blocks run, over a read that counts its answers, or the whole Linux script in a
-scratch HOME with a curl that logs its calls. Every value is synthetic.
-"""
+"""The client scripts drop Other: each menu asks again on a dropped answer
+(counted reads), and Linux remote mode refuses a dropped --client before the
+join (whole script, scratch HOME, logging stubs). All values synthetic."""
 
 from __future__ import annotations
 

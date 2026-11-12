@@ -1,14 +1,10 @@
 # ruff: noqa: F401, F811 - `laptop` is the fixture imported below
-"""`vhir setup client --remote --client=codex` fetches its assets from
-sift-mcp at the installed version's tag, never from main.
-
-A recorder stands in for urllib.request.urlopen: it serves the files under
-the tag and answers 404 for everything else. Everything is under tmp_path;
-nothing is fetched from the network.
-"""
+"""Remote Codex setup fetches its assets at the installed version's tag, never
+main. A recorder stands in for urlopen (the tag's files, else 404)."""
 
 from __future__ import annotations
 
+import io
 import urllib.error
 import urllib.request
 from importlib.metadata import version
@@ -23,22 +19,6 @@ TAG = f"https://raw.githubusercontent.com/AppliedIR/sift-mcp/v{version('vhir-cli
 REAL_FETCH = cs._fetch_raw
 
 
-class _Reply:
-    status = 200
-
-    def __init__(self, data: bytes):
-        self._data = data
-
-    def read(self) -> bytes:
-        return self._data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
 @pytest.fixture
 def recorder(laptop, monkeypatch):
     monkeypatch.setattr(cs, "_fetch_raw", REAL_FETCH)
@@ -48,7 +28,9 @@ def recorder(laptop, monkeypatch):
         laptop.urls.append(url)
         rel = url[len(TAG) :] if url.startswith(TAG) else None
         if rel in laptop.served:
-            return _Reply(laptop.served[rel].encode())
+            reply = io.BytesIO(laptop.served[rel].encode())
+            reply.status = 200
+            return reply
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)

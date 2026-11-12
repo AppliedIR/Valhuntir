@@ -535,12 +535,6 @@ class TestWizardClient:
         reads = self._feed(monkeypatch, ["4", "5", "99", "1"])
         assert _wizard_client() == "claude-code" and len(reads) == 4
 
-    @pytest.mark.parametrize("choice", ["4", "5", "99"])
-    def test_each_dropped_answer_alone_is_asked_again(self, monkeypatch, choice):
-        self._feed(monkeypatch, [choice])
-        with pytest.raises(_Exhausted):
-            _wizard_client()
-
     def test_empty_input_defaults_to_choice_1(self, monkeypatch):
         """Empty input uses prompt default '1', which maps to claude-code."""
         monkeypatch.setattr("builtins.input", lambda _: "")
