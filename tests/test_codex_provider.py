@@ -103,9 +103,11 @@ def test_remote_writes_the_keys_and_stores_nothing(laptop, server):  # 001f
 
 def test_a_server_wanting_a_key_is_named(box, server, capsys):  # 001g
     server.status.update(models=401, responses=401)
-    _local("--provider-url", server.url + "/v1", "--model", "m")
+    with pytest.raises(SystemExit) as e:  # 002: no window from it, so no catalog
+        _local("--provider-url", server.url + "/v1", "--model", "m")
+    assert "--model-context-window m=TOKENS" in str(e.value.code)
     out = capsys.readouterr().out
-    assert f"{server.url}/v1 requires a key; Valhuntir 0.6.6.2 does not set one" in out
+    assert out.count(f"{server.url}/v1 requires a key; Valhuntir 0.6.6.2 does not") == 1
     assert "needs the Responses API" not in out
 
 
