@@ -2370,11 +2370,8 @@ def codex_catalog_path() -> Path:
 
 
 # Codex 0.158 refuses a catalog entry with no base instructions
-# (protocol/src/openai_models.rs:925-934); a placeholder until the text is chosen
-CATALOG_INSTRUCTIONS = (
-    "You are Codex, a coding agent in the user's terminal. Follow the developer "
-    "instructions, use the tools you are given, and tell the user what you did.\n"
-)
+# (protocol/src/openai_models.rs:925-934): its own fallback text, vendored (NOTICE)
+CATALOG_INSTRUCTIONS = Path(__file__).parents[1] / "data" / "codex" / "prompt.md"
 
 
 def _write_codex_catalog(windows: dict) -> None:
@@ -2384,6 +2381,7 @@ def _write_codex_catalog(windows: dict) -> None:
     Written when it changes; its sha256 goes in the manifest."""
     import hashlib
 
+    prompt = CATALOG_INSTRUCTIONS.read_text(encoding="utf-8")
     entries = [
         {
             "slug": m,
@@ -2393,7 +2391,7 @@ def _write_codex_catalog(windows: dict) -> None:
             "visibility": "none",
             "supported_in_api": True,
             "priority": 99,
-            "model_messages": {"instructions_template": CATALOG_INSTRUCTIONS},
+            "model_messages": {"instructions_template": prompt},
             "include_skills_usage_instructions": True,
             "support_verbosity": False,
             "apply_patch_tool_type": None,

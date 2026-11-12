@@ -5,6 +5,7 @@ else --model-context-window; never a guessed number. Against a fake server."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 
@@ -16,6 +17,8 @@ from .model_server import BODY_1M, BODY_256K, BODY_INCOMPLETE, server
 from .test_codex_profile_keeps import box
 from .test_codex_provider import _keys, _local, _stored
 
+# Codex rust-v0.158.0 codex-rs/models-manager/prompt.md, vendored unmodified
+PROMPT_0158 = "ac8ae107a0d72fe3476b430afb161ea4e67da2e446d778aefc44828160559807"
 LINE = "rerun with --model-context-window {}=TOKENS (docs/codex.md, 'Measuring the context window')"
 
 
@@ -55,7 +58,8 @@ def test_the_listing_field_gives_the_window_and_no_probe(box, server, capsys):  
     assert (
         g["apply_patch_tool_type"] is None and g["experimental_supported_tools"] == []
     )
-    assert g["model_messages"]["instructions_template"].strip()
+    template = g["model_messages"]["instructions_template"].encode()
+    assert hashlib.sha256(template).hexdigest() == PROMPT_0158
     required = {"slug", "display_name", "supported_reasoning_levels", "shell_type",
                 "visibility", "supported_in_api", "priority", "support_verbosity",
                 "truncation_policy"}  # fmt: skip

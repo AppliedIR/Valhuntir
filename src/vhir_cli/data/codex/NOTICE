@@ -1,0 +1,10 @@
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
+
+Valhuntir ships prompt.md here unmodified: codex-rs/models-manager/prompt.md from
+https://github.com/openai/codex at tag rust-v0.158.0 (commit 064c6b8c737f5b41d171fdda80bd9ef10ad06eb3),
+under the Apache License 2.0 in LICENSE beside it. The rest of Valhuntir is MIT.
