@@ -8,6 +8,7 @@ conftest's no-op note; these rows ask for the real one.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import time
 
 import pytest
@@ -18,11 +19,16 @@ from vhir_cli.commands import client_setup as cs
 box = tcs.box  # the fixture: a SIFT box with a stubbed gateway
 TESTED = "found; Valhuntir is tested with Codex 0.158 or later"
 REAL = cs._codex_version_note  # read at import, before conftest's stub
+RUN = subprocess.run  # likewise, before box's sudo stand-in
 
 
 @pytest.fixture
 def real(monkeypatch):
     monkeypatch.setattr(cs, "_codex_version_note", REAL)
+    sudo = subprocess.run  # box's stand-in keeps the sudo rows; codex runs for real
+    monkeypatch.setattr(
+        subprocess, "run", lambda c, **kw: (sudo if c[0] == "sudo" else RUN)(c, **kw)
+    )
 
 
 def _codex(box, monkeypatch, body):
