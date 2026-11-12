@@ -177,7 +177,9 @@ def audit_summary_data(case_dir) -> dict:
         case_dir: Path to the active case directory.
 
     Returns:
-        Dict with total_entries, audit_ids count, by_mcp, by_tool.
+        Dict with total_entries, audit_ids count, by_mcp, by_tool and
+        requested_entries. A Codex call's "requested" line (written before it
+        runs) counts only in by_tool and requested_entries, so no call counts twice.
     """
     from pathlib import Path
 
@@ -187,16 +189,21 @@ def audit_summary_data(case_dir) -> dict:
     mcp_counts: dict[str, int] = {}
     tool_counts: dict[str, dict[str, int]] = {}
     audit_ids: set[str] = set()
+    requested = 0
 
     for e in entries:
         mcp = e.get("mcp", "unknown")
-        if e.get("source") == "claude-code-hook":  # a command a client hook logged
+        if e.get("source") == "claude-code-hook" and e.get("event") == "requested":
+            tool = "Codex (hook, requested)"
+            requested += 1
+        elif e.get("source") == "claude-code-hook":  # a command a client hook logged
             tool = "Codex (hook)" if e.get("client") == "codex" else "Bash (hook)"
         else:
             tool = e.get("tool", "unknown")
         eid = e.get("audit_id", "")
 
-        mcp_counts[mcp] = mcp_counts.get(mcp, 0) + 1
+        if tool != "Codex (hook, requested)":
+            mcp_counts[mcp] = mcp_counts.get(mcp, 0) + 1
 
         if mcp not in tool_counts:
             tool_counts[mcp] = {}
@@ -206,10 +213,11 @@ def audit_summary_data(case_dir) -> dict:
             audit_ids.add(eid)
 
     return {
-        "total_entries": len(entries),
+        "total_entries": len(entries) - requested,
         "audit_ids": len(audit_ids),
         "by_mcp": mcp_counts,
         "by_tool": tool_counts,
+        "requested_entries": requested,
     }
 
 
