@@ -156,7 +156,7 @@ The AI cannot approve its own work. All findings and timeline events stage as DR
 
 ### Evidence IDs
 
-Every tool execution generates a unique evidence ID: `{backend}-{examiner}-{YYYYMMDD}-{NNN}`. These IDs link findings to the specific tool executions that produced them.
+Every tool execution generates a unique evidence ID: `{backend}-{examiner}-{YYYYMMDD}-{ULID}`, ending in a 26-character ULID. These IDs link findings to the specific tool executions that produced them.
 
 ### Provenance Tiers
 
@@ -166,5 +166,6 @@ Findings are classified by where the audit trail recorded their tool executions:
 |------|--------|---------|
 | MCP | MCP audit log | Evidence from an MCP tool (system-witnessed) |
 | HOOK | Claude Code hook log | Evidence from Bash with hook capture (framework-witnessed) |
-| SHELL | `supporting_commands` parameter | Evidence from direct shell (self-reported) |
 | NONE | No audit record | No evidence trail — finding is rejected |
+
+`supporting_commands` are self-reported: each is recorded in forensic-mcp's audit log with a `shell-` ID, and that ID passes the gate as a recorded entry.

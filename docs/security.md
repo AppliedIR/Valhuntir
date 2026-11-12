@@ -37,7 +37,7 @@ Bearer token authentication with `vhir_wt_` prefix. Generated during installatio
 
 ### sift-mcp (Linux)
 
-- **Denylist**: Blocks destructive system commands (mkfs, dd, fdisk, shutdown, etc.). When Claude Code is the client, additional case-file-specific deny rules are deployed (see L3 below).
+- **Denylist**: Blocks destructive system commands (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). When Claude Code is the client, additional case-file-specific deny rules are deployed (see L3 below).
 - **subprocess.run(shell=False)**: No shell, no arbitrary command chains
 - **Argument sanitization**: Shell metacharacters blocked
 - **Path validation**: Kernel interfaces (/proc, /sys, /dev) blocked for input
@@ -159,8 +159,9 @@ unsandboxed.
 |------|--------|-------------|
 | MCP | MCP audit log | System-witnessed |
 | HOOK | Claude Code hook log | Framework-witnessed |
-| SHELL | `supporting_commands` parameter | Self-reported |
 | NONE | No audit record | Rejected |
+
+`supporting_commands` are self-reported: each is recorded in forensic-mcp's audit log with a `shell-` ID, and that ID passes the gate as a recorded entry.
 
 ### Claude Code Controls
 

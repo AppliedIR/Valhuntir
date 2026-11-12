@@ -17,7 +17,7 @@ The recommended workflow uses OpenSearch for evidence indexing. Without OpenSear
 2. Register evidence         → evidence_register() or vhir evidence register
 3. Ingest and index          → idx_ingest() to parse evidence into OpenSearch
 4. Scope the investigation   → idx_case_summary() for hosts, artifacts, time ranges
-5. Check for detections      → idx_list_detections() for Hayabusa detection alerts (count and query)
+5. Check for detections      → idx_list_detections() for detections (the Hayabusa alert count and a query for them where Security Analytics is unavailable)
 6. Enrich programmatically   → idx_enrich_triage() + idx_enrich_intel()
 7. Search and analyze        → idx_search(), idx_aggregate(), idx_timeline()
 8. Deep analysis             → run_command() with SIFT tools, run_windows_command()
@@ -214,7 +214,7 @@ Both enrichments are programmatic — zero LLM tokens consumed. After enrichment
 
 ### SIFT Tools (via sift-mcp)
 
-sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist blocks destructive binaries (mkfs, shutdown, kill, nc/ncat). All other tools can execute. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
+sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist blocks destructive binaries (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). All other tools can execute. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
 
 Examples of what you can ask the LLM:
 
@@ -372,7 +372,7 @@ Example:
       "extraction": "EvtxECmd -f Security.evtx --csv /tmp/out",
       "content": "2026-01-24 15:00:41,4688,SERVER01\\admin,cmd.exe,...",
       "content_type": "csv_row",
-      "audit_id": "sift-steve-20260124-042"
+      "audit_id": "sift-alice-20260124-01kfqr4m2k7c4x9v3n6t8r2w5y"
     }
   ]
 }
@@ -388,6 +388,8 @@ When a finding is recorded, `record_finding()` classifies its provenance by scan
 | **HOOK** | Claude Code hook log (`claude-code.jsonl`) | Framework-witnessed |
 | **SHELL** | In an audit file no backend writes (a `hook-` id: any file but `claude-code.jsonl`), or via `supporting_commands` | Self-reported |
 | **NONE** | Not found anywhere | **Rejected** by hard gate |
+
+`supporting_commands` are self-reported: each is recorded in forensic-mcp's audit log with a `shell-` ID, and that ID passes the gate as a recorded entry.
 
 The tier is a gate, not stored on the finding: findings with NONE provenance and no supporting commands are automatically rejected.
 
@@ -474,11 +476,11 @@ vhir reject F-steve-004 --reason "Insufficient evidence, timestamp inconsistency
 vhir review                              # Case summary
 vhir review --findings                   # Findings table
 vhir review --findings --detail          # Full finding details
-vhir review --findings --status DRAFT    # Filter by status
 vhir review --timeline                   # Timeline events
+vhir review --timeline --status DRAFT    # Filter events by status
 vhir review --todos --open               # Open TODOs
 vhir review --evidence                   # Evidence integrity
-vhir review --iocs                       # IOCs from findings
+vhir review --iocs                       # IOC records by status
 vhir review --audit                      # Audit trail
 ```
 
@@ -572,7 +574,7 @@ The LLM can export and import bundles through case-mcp. The CLI is not required.
 
 ## Audit Trail
 
-Every MCP tool call is logged to a per-backend JSONL file in the case `audit/` directory with a unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{NNN}`).
+Every MCP tool call is logged to a per-backend JSONL file in the case `audit/` directory with a unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{ULID}`).
 
 ```bash
 vhir audit log                       # Recent audit entries

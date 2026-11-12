@@ -346,7 +346,7 @@ IDs include the examiner name for multi-examiner uniqueness: `F-alice-001`, `T-b
 
 Every MCP tool call is logged to a per-backend JSONL file in the case `audit/` directory. Each entry includes:
 
-- Unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{NNN}`)
+- Unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{ULID}`)
 - Tool name and arguments
 - Timestamp
 - Examiner identity
@@ -361,8 +361,9 @@ Findings recorded via `record_finding()` are classified by provenance tier based
 |------|--------|-------------|
 | MCP | MCP audit log | System-witnessed (highest) |
 | HOOK | Claude Code hook log | Framework-witnessed |
-| SHELL | `supporting_commands` parameter | Self-reported |
 | NONE | No audit record | Rejected by hard gate |
+
+`supporting_commands` are self-reported: each is recorded in forensic-mcp's audit log with a `shell-` ID, and that ID passes the gate as a recorded entry.
 
 ## Execution Pipeline
 
@@ -370,7 +371,7 @@ Every tool call on sift-mcp and wintools-mcp follows the same pipeline:
 
 ```text
 MCP tool call
-    → Denylist check (sift: ~10 binaries; wintools: 20+)
+    → Denylist check (sift: 17 binaries; wintools: 20+)
     → Catalog check (sift: optional enrichment; wintools: required allowlist)
     → Argument sanitization (shell metacharacters, dangerous flags)
     → subprocess.run(shell=False)

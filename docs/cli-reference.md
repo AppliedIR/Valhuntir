@@ -1,13 +1,13 @@
 # CLI Reference
 
-The `vhir` CLI handles all human-only operations: case management, approval, reporting, evidence handling, and configuration. It is not callable by the AI.
+The `vhir` CLI is the examiner's tool for case management, approval, reporting, evidence handling, and configuration. `vhir approve` and `vhir reject` need the examiner at a terminal, and the Claude Code deny rules block them from the AI's shell; the other commands are not blocked.
 
 ## Global Options
 
 | Option | Description |
 |--------|-------------|
 | `--version` | Show version and exit |
-| `--case PATH` | Override active case directory (most commands) |
+| `--case ID` | A case ID under the cases root (`$VHIR_CASES_DIR` or `~/cases`), overriding the active case (most commands). A path is refused; for a case folder elsewhere, set `VHIR_CASE_DIR` |
 
 ## Case Management
 
@@ -27,6 +27,7 @@ vhir case init "Phishing Campaign" --description "CEO spearphish, Feb 2026"
 | `name` | Case name (optional — interactive prompts if omitted on TTY) |
 | `--case-id` | Override auto-generated case ID |
 | `--description` | Case description |
+| `--cases-dir` | Cases root directory (default: `$VHIR_CASES_DIR` or `~/cases`) |
 
 ### `vhir case activate`
 
@@ -35,6 +36,11 @@ Set the active case for the session.
 ```bash
 vhir case activate INC-2026-0225
 ```
+
+| Argument/Option | Description |
+|-----------------|-------------|
+| `case_id` | Case ID to activate |
+| `--cases-dir` | Cases root directory (default: `$VHIR_CASES_DIR` or `~/cases`) |
 
 ### `vhir case list`
 
@@ -125,18 +131,19 @@ Display case information, findings, timeline, evidence, and audit logs.
 vhir review                              # Case summary
 vhir review --findings                   # Findings table
 vhir review --findings --detail          # Full finding details
-vhir review --findings --status DRAFT    # Filter by status
 vhir review --timeline                   # Timeline events
+vhir review --timeline --status DRAFT    # Filter events by status
 vhir review --timeline --type lateral    # Filter by event type
 vhir review --timeline --start 2026-02-20T00:00 --end 2026-02-22T23:59
 vhir review --todos                      # All TODOs
 vhir review --todos --open               # Open TODOs only
 vhir review --audit                      # Audit trail
 vhir review --evidence                   # Evidence integrity
-vhir review --iocs                       # IOCs from findings
-vhir review --findings --verify          # Verify every signed decision (no passphrase)
-vhir review --findings --verify --expect-key alice=SHA256:… --expect-head 41:…   # Anchored
-vhir review --findings --verify --mine   # Show only your items
+vhir review --iocs                       # IOC records by status
+vhir review --withdrawn                  # Findings withdrawn after challenge
+vhir review --verify                     # Verify every signed decision (no passphrase)
+vhir review --verify --expect-key alice=SHA256:… --expect-head 41:…   # Anchored
+vhir review --verify --mine              # Show only your items
 ```
 
 | Option | Description |
@@ -148,15 +155,16 @@ vhir review --findings --verify --mine   # Show only your items
 | `--open` | Show only open TODOs (with --todos) |
 | `--audit` | Show audit log |
 | `--evidence` | Show evidence integrity |
-| `--iocs` | Extract IOCs from findings grouped by status |
-| `--verify` | Verify every signed decision against the case (with `--findings`). No passphrase or terminal needed. Exit 0: every approved item verifies (or was approved before 0.6.4), with no failure; 2: a failure; 5: a usage error. Prints every signing key with its full fingerprint and each chain's head, and "anchored" or "Not anchored" |
+| `--iocs` | Show the case's IOC records grouped by their status, then values named in findings that no IOC record holds |
+| `--withdrawn` | Show candidate findings withdrawn after challenge, with the evidence |
+| `--verify` | Verify every signed decision against the case (no other option needed). No passphrase or terminal needed. Exit 0: every approved item verifies (or was approved before 0.6.4), with no failure; 2: a failure; 5: a usage error. Prints every signing key with its full fingerprint and each chain's head, and "anchored" or "Not anchored" |
 | `--expect-key` | `NAME=SHA256:<fingerprint>[:FROM-TO]`: a fingerprint you kept off this machine (repeatable) |
 | `--expect-head` | `[CHAIN@]SEQ:HASH`: a head you kept off this machine (repeatable) |
 | `--ledger` | Verify against this chain copy instead of the box's ledger and the case's copies (repeatable) |
 | `--mine` | With `--verify`, show only your items (the exit code still covers the case) |
-| `--status` | Filter by status: DRAFT, APPROVED, REJECTED |
-| `--start` | Start date filter (ISO format) |
-| `--end` | End date filter (ISO format) |
+| `--status` | Filter timeline events by status: DRAFT, APPROVED, REJECTED (with --timeline) |
+| `--start` | Start date filter (ISO format, with --timeline) |
+| `--end` | End date filter (ISO format, with --timeline) |
 | `--type` | Filter by event type (with --timeline) |
 | `--limit N` | Limit entries shown (default: 50) |
 
@@ -164,7 +172,7 @@ vhir review --findings --verify --mine   # Show only your items
 
 ### `vhir approve`
 
-Approve staged findings and/or timeline events. Every item, and each item decided with it ("cascade from F-…"), is shown first; then your passphrase signs exactly those decisions. A 0.6 passphrase is upgraded to a signing key at the first signed decision.
+Approve staged findings, timeline events and IOCs (`IOC-` IDs). Every item, and each item decided with it ("cascade from F-…"), is shown first; then your passphrase signs exactly those decisions. A 0.6 passphrase is upgraded to a signing key at the first signed decision.
 
 ```bash
 vhir approve                                    # Interactive review
@@ -181,20 +189,22 @@ vhir approve F-alice-006 --show-signed          # Also print the full signed vie
 
 | Option | Description |
 |--------|-------------|
-| `ids` | Finding/event IDs to approve (omit for interactive) |
-| `--note` | Add examiner note |
-| `--edit` | Open in $EDITOR before approving |
-| `--interpretation` | Override interpretation field |
+| `ids` | Finding, event or IOC IDs to approve (omit for interactive) |
+| `--examiner` | Override examiner identity (`--analyst` is the deprecated form) |
+| `--note` | Add examiner note (not on an IOC) |
+| `--edit` | Open in $EDITOR before approving (not on an IOC) |
+| `--interpretation` | Override interpretation field (not on an IOC) |
 | `--by` | Filter items by creator examiner |
 | `--findings-only` | Review only findings |
 | `--timeline-only` | Review only timeline events |
 | `--review` | Sign the reviews staged in the Examiner Portal (`pending-reviews.json`). Your own entries are selected; another examiner's are shown and included only if you say so |
 | `--reattest` | Sign a fresh approval of APPROVED items with no signed line (approved before 0.6.4), dated now; the original record is unchanged |
+| `--all` | With `--reattest`: every item it applies to |
 | `--show-signed` | Also print each item's full signed view |
 
 ### `vhir reject`
 
-Reject findings or timeline events (an APPROVED one too). A rejection is signed like an approval.
+Reject findings, timeline events or IOCs (an APPROVED one too). A rejection is signed like an approval.
 
 ```bash
 vhir reject F-alice-004 --reason "Insufficient evidence"
@@ -203,9 +213,11 @@ vhir reject T-alice-007 --reason "Timestamp unreliable"
 
 | Option | Description |
 |--------|-------------|
-| `ids` | Finding/event IDs to reject (required) |
+| `ids` | Finding, event or IOC IDs to reject (omit with `--review`; the two can't be combined) |
 | `--reason` | Reason for rejection |
 | `--review` | Walk through DRAFT items interactively |
+| `--examiner` | Override examiner identity (`--analyst` is the deprecated form) |
+| `--show-signed` | Also print each item's full signed view |
 
 ## Evidence
 
@@ -216,6 +228,12 @@ Register an evidence file (computes and records SHA-256 hash).
 ```bash
 vhir evidence register /path/to/disk.E01 --description "Workstation image"
 ```
+
+| Argument/Option | Description |
+|-----------------|-------------|
+| `path` | Path to the evidence file |
+| `--description` | Description of the evidence |
+| `--force-reregister` | Re-register a file whose hash changed; the prior hash is kept |
 
 ### `vhir evidence list`
 
@@ -246,7 +264,7 @@ vhir evidence log --path disk.E01    # Filter by path substring
 
 ### `vhir evidence lock` / `vhir evidence unlock`
 
-Set evidence directory to read-only (bind mount) or restore write access.
+`lock` sets the files in the case's `evidence/` folder to mode 444 and its folders to 555. `unlock` makes the folders writable again so new files can be added; the files stay read-only.
 
 ```bash
 vhir evidence lock
@@ -337,7 +355,7 @@ Options: `path` (access log file or directory), `--hostname` (required), `--inde
 
 ### `vhir enrich-intel`
 
-Enrich the case's indexed data with OpenCTI threat intel.
+Enrich the case's indexed data with threat intel: each IOC is looked up with `lookup_ioc` in every configured platform (OpenCTI, MISP), and each document is stamped with the outcome and the platforms' records. No verdict is computed.
 
 ```bash
 vhir enrich-intel --dry-run      # Extract IOCs and show counts without lookup
@@ -370,7 +388,7 @@ vhir report --findings F-alice-001,F-alice-002
 | `--full` | Full case report (JSON) |
 | `--executive-summary` | Executive summary |
 | `--timeline` | Timeline report |
-| `--ioc` | IOC report from approved findings |
+| `--ioc` | IOC report: the approved IOC records by type, then values in approved findings that no IOC record holds |
 | `--findings IDS` | Specific finding IDs (comma-separated) |
 | `--status-brief` | Quick status counts |
 | `--from` | Start date filter (ISO) |
@@ -378,6 +396,16 @@ vhir report --findings F-alice-001,F-alice-002
 | `--save FILE` | Save output to file (relative paths use case_dir/reports/) |
 
 ## TODOs
+
+### `vhir todo`
+
+List open TODOs.
+
+```bash
+vhir todo                      # Open TODOs
+vhir todo --all                # Include completed TODOs
+vhir todo --assignee bob       # Filter by assignee
+```
 
 ### `vhir todo add`
 
@@ -464,10 +492,12 @@ vhir backup --verify /path/to/backup/INC-2026-0225/  # Verify backup integrity
 | Argument/Option | Description |
 |-----------------|-------------|
 | `destination` | Backup destination directory |
+| `--case` | Case ID (default: active case) |
 | `--include-evidence` | Include evidence files |
 | `--include-extractions` | Include extraction files |
 | `--include-opensearch` | Include OpenSearch index snapshot (local Docker only) |
 | `--all` | Include evidence + extractions + OpenSearch (if available) |
+| `--skip-unreadable` | Leave out paths that can't be read and files that aren't regular (a named pipe, socket or device), and list them in the manifest. Without it, any of these stops the backup |
 | `--verify BACKUP_PATH` | Verify an existing backup's integrity |
 
 Creates a timestamped directory with all case metadata, findings, timeline, audit trails, and a `backup-manifest.json` with SHA-256 hashes. The case's copies of its signed history (`ledger/`: its chains, its 0.6 records and the public signing keys) are written first and carried; no passphrase verifier or signing-key file is. The printout lists every signing key with its full fingerprint and each chain's head. The `--verify` option re-hashes every file and reports mismatches or missing files.
@@ -524,12 +554,17 @@ vhir setup client --remote --token=vhir_gw_...       # Remote with auth
 | `--client` | Target client: claude-code, codex, librechat (claude-desktop, open-webui and other are refused) |
 | `--sift` | SIFT gateway URL |
 | `--windows` | Windows wintools-mcp endpoint |
+| `--windows-token` | Bearer token for wintools-mcp |
 | `--remnux` | REMnux endpoint |
+| `--remnux-token` | Bearer token for REMnux |
+| `--add-remnux` | Add or update only the remnux-mcp entry in an existing config |
 | `--examiner` | Examiner identity |
 | `--no-mslearn` | Exclude Microsoft Learn MCP |
 | `-y` / `--yes` | Accept defaults |
+| `--ask-user-files` | With `-y`, still ask (on a terminal) before changing your own Claude settings, rules or commands |
 | `--remote` | Remote setup (gateway on another host) |
 | `--token` | Bearer token for gateway auth |
+| `--uninstall` | Remove the Valhuntir forensic controls |
 
 ### `vhir setup test`
 
@@ -546,6 +581,7 @@ Generate a join code for remote machines.
 ```bash
 vhir setup join-code --expires 2
 vhir setup join-code --name lab2   # A code that joins as lab2 only, ending lab2's earlier gateway tokens
+vhir setup join-code --revoke      # End every unused join code, and do nothing else
 ```
 
 A code bound with `--name` lets a LAN examiner re-join under their own name; their passphrase, signing key and ledger lines are unchanged. It can't take the box owner's own name.
@@ -578,7 +614,15 @@ Manage backend services through the gateway API.
 vhir service start forensic-mcp
 vhir service stop threatintel-mcp
 vhir service restart                   # All backends
+vhir service --token vhir_gw_... status    # Token given on the command line
 ```
+
+| Option | Description |
+|--------|-------------|
+| `--gateway` | Gateway URL (overrides the config) |
+| `--token` | Bearer token (overrides the config) |
+
+Both go before the action (`status`, `start`, `stop`, `restart`).
 
 ## Updating
 
@@ -622,10 +666,19 @@ vhir config --upgrade-key              # Signing key for a 0.6 passphrase (print
 Join a SIFT gateway from a remote machine using a join code.
 
 ```bash
-vhir join --sift 10.0.0.5 --code ABC123
-vhir join --sift 10.0.0.5:4508 --code ABC123 --ca-cert ca-cert.pem
-vhir join --sift 10.0.0.5 --code ABC123 --name lab2   # Join under a chosen examiner name
+vhir join --sift 10.0.0.5 --code K7QM-4XRT
+vhir join --sift 10.0.0.5:4508 --code K7QM-4XRT --ca-cert ca-cert.pem
+vhir join --sift 10.0.0.5 --code K7QM-4XRT --name lab2   # Join under a chosen examiner name
 ```
+
+| Option | Description |
+|--------|-------------|
+| `--sift` | SIFT gateway address, with or without the port (required) |
+| `--code` | Join code from `vhir setup join-code`: eight characters as `XXXX-XXXX` (required) |
+| `--ca-cert` | Path to the CA certificate for TLS verification |
+| `--name` | Examiner name to join as (default: this machine's host name) |
+| `--wintools` | This is a wintools machine |
+| `--skip-setup` | Skip client config generation |
 
 The gateway names the joining examiner after this machine's host name (lower case, the part before the first dot, at most 20 characters), or `--name`. A name another token or an enrolled examiner already holds is refused. The join prints the name it got and the command to enrol it for approvals, which the person named runs once at the SIFT terminal:
 

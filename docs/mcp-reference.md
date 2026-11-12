@@ -6,25 +6,26 @@ The tool lists below are per backend. opensearch-mcp and wintools-mcp add theirs
 
 ## forensic-mcp
 
-The investigation state machine. Manages findings, timeline events, evidence listing, TODOs, and forensic discipline methodology. Provides core tools plus discipline entries. The discipline entries are exposed as MCP resources by default; when `reference_mode="tools"` is set, they become tools instead (for clients without resource support). Either way, the server provides the same set of callable endpoints.
+The investigation state machine. Manages findings, timeline events, TODOs, and forensic discipline methodology (evidence listing is case-mcp's `evidence_list`). Provides core tools plus discipline entries. The discipline entries are exposed as MCP resources by default; with the server flag `--deferred-tools` they become tools instead (for clients without resource support). The gateway config written by `setup-sift.sh` passes `--deferred-tools`, so an installed system exposes them as tools. The resources only return reference data: the `validation-schema` resource lists the validation rules, and checking a finding needs the `validate_finding` tool.
 
 ### Core Tools
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
-| `record_finding` | `finding` (dict), `artifacts` (list), `supporting_commands` (list), `analyst_override` | Stage a finding as DRAFT with evidence provenance | After analyzing evidence and getting examiner approval — records the substantive finding |
+| `record_finding` | `finding` (dict), `artifacts` (list), `supporting_commands` (list), `analyst_override` | Stage a finding as DRAFT with evidence provenance. The finding must include `challenged` (the skeptic's outcome, or `not_challenged` with a reason), or it is rejected. At most 10 artifacts, each with an `audit_id` | After analyzing evidence and getting examiner approval — records the substantive finding |
 | `record_timeline_event` | `event` (dict), `analyst_override` | Stage a timeline event as DRAFT | When a timestamp is significant to the incident narrative |
 | `get_findings` | `status`, `limit` (20), `offset` | Retrieve findings, optionally filtered | To review what's been recorded, check for duplicates |
 | `get_timeline` | `status`, `limit`, `offset`, `start_date`, `end_date`, `event_type`, `source`, `examiner` | Retrieve timeline events with filters | To review the incident timeline, check chronology |
-| `get_actions` | `limit` (50) | Return recent actions from the audit trail | To review what tools have been run |
+| `get_actions` | `limit` (50) | Return recent entries from the case's actions log (`actions.jsonl`, written by `record_action`) | To review the actions recorded |
 | `add_todo` | `description`, `assignee`, `priority` ("medium"), `related_findings`, `analyst_override` | Create an investigation TODO | When follow-up analysis is needed |
 | `list_todos` | `status` ("open"), `assignee` | List TODO items | To check what's outstanding |
 | `update_todo` | `todo_id`, `status`, `note`, `assignee`, `priority`, `analyst_override` | Update a TODO | To add notes, reassign, or change status |
 | `complete_todo` | `todo_id`, `analyst_override` | Mark a TODO as completed | When follow-up is done |
+| `get_procedure` | `name`, `file` | The investigation procedures (skills), for a client that can't load skills. No name: each procedure's name and description; a name: its `SKILL.md` and other files; a name and a file: that file | When the client has no skills support |
 
 ### Discipline Tools
 
-Available as MCP resources by default. Exposed as tools when `reference_mode="tools"`.
+Available as MCP resources by default. Exposed as tools with the server flag `--deferred-tools`, which the gateway config written by `setup-sift.sh` passes.
 
 | Tool / Resource | Parameters | Description | When the LLM uses it |
 |----------------|-----------|-------------|---------------------|
@@ -50,7 +51,7 @@ Available as MCP resources by default. Exposed as tools when `reference_mode="to
 | `forensic-mcp://investigation-framework` | `get_investigation_framework` |
 | `forensic-mcp://rules` | `get_rules` |
 | `forensic-mcp://checkpoint/{action_type}` | `get_checkpoint_requirements` |
-| `forensic-mcp://validation-schema` | `validate_finding` |
+| `forensic-mcp://validation-schema` | `validate_finding` (the resource lists the rules; only the tool checks a finding) |
 | `forensic-mcp://evidence-standards` | `get_evidence_standards` |
 | `forensic-mcp://confidence-definitions` | `get_confidence_definitions` |
 | `forensic-mcp://anti-patterns` | `get_anti_patterns` |
@@ -80,21 +81,21 @@ Case lifecycle management, evidence operations, export/import, backup, and audit
 | `case_activate` | CONFIRM | `case_id`, `cases_dir` | Switch active case pointer | When switching between cases |
 | `case_list` | SAFE | — | List all cases with status | To see available cases |
 | `case_status` | SAFE | `case_id` | Detailed case status with finding counts, platform capabilities | To check investigation progress |
-| `evidence_register` | CONFIRM | `path`, `description` | Register evidence file with SHA-256 hash | After receiving evidence files |
+| `evidence_register` | CONFIRM | `path`, `description` | Register an evidence file or folder with SHA-256 hashes. A folder registers as one root with a manifest of its files (while large files hash in the background, the reply is `hashing` and nothing is registered yet: call again). Outputs the case recorded and files under `extractions/` are refused | After receiving evidence files |
 | `evidence_list` | SAFE | — | List registered evidence files | To see what evidence is available |
 | `evidence_verify` | SAFE | — | Re-hash and verify evidence integrity | To confirm evidence hasn't been modified |
 | `export_bundle` | SAFE | `since` | Export findings/timeline as JSON bundle | For multi-examiner collaboration |
-| `import_bundle` | CONFIRM | `bundle_path` | Import findings/timeline from JSON | To merge another examiner's work |
+| `import_bundle` | CONFIRM | `bundle_path` | Import findings/timeline from JSON. The bundle must be in the case folder or `/tmp`; imported items arrive as DRAFT; APPROVED and REJECTED items and items recorded in this case are never replaced | To merge another examiner's work |
 | `audit_summary` | SAFE | — | Audit trail statistics per backend and tool | To review investigation activity |
 | `record_action` | AUTO | `description`, `tool`, `command`, `analyst_override` | Record an investigative action | To log significant actions |
 | `log_reasoning` | AUTO | `text`, `analyst_override` | Record analytical reasoning to audit trail | At decision points — choosing direction, forming hypotheses |
-| `log_external_action` | AUTO | `command`, `output_summary`, `purpose`, `analyst_override` | Record non-MCP tool execution | After running Bash commands outside MCP |
-| `backup_case` | CONFIRM | `destination`, `purpose` | Back up case data files with SHA-256 manifest | At investigation checkpoints |
+| `log_external_action` | AUTO | `command`, `output_summary`, `purpose`, `analyst_override`, `hook_audit_id`, `input_files`, `output_files` | Record non-MCP tool execution | After running Bash commands outside MCP |
+| `backup_case` | CONFIRM | `destination`, `purpose`, `skip_unreadable` (false) | Back up case data files with SHA-256 manifest | At investigation checkpoints |
 | `open_case_dashboard` | SAFE | — | Open the Examiner Portal in the browser | When the examiner wants to review in the browser |
 | `prepare_host_list` | SAFE | `text`, `source` | Store a draft host list for the examiner to review and upload in the Hosts tab. Changes no host state | When the examiner gives an inventory of the machines in scope |
 
 **Safety tiers:**
-- **SAFE**: Read-only, no side effects
+- **SAFE**: Changes no findings, timeline, evidence or host state. Some have side effects: `export_bundle` refreshes the case's ledger copies, `prepare_host_list` writes a draft host list, and `open_case_dashboard` opens a browser
 - **CONFIRM**: Modifies state, tool description advises the LLM to confirm with the examiner
 - **AUTO**: Logging tools, always permitted
 
@@ -104,12 +105,12 @@ Case lifecycle management, evidence operations, export/import, backup, and audit
 
 ## report-mcp
 
-Report generation with data-driven profiles and Zeltser IR Writing integration. Only APPROVED findings appear in reports.
+Report generation with data-driven profiles and Zeltser IR Writing integration. Only approved, verified findings and timeline events appear in reports; the summary also counts every finding (any status), and open TODOs are included.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
-| `generate_report` | `profile` ("full"), `case_id` | Generate report data for a profile | When the examiner asks for a report |
-| `set_case_metadata` | `field`, `value` | Set metadata in CASE.yaml (incident_type, severity, dates, scope, team) | To populate report headers |
+| `generate_report` | `profile` ("full"), `case_id`, `finding_ids` (findings profile), `start_date`, `end_date` (timeline profile) | Generate report data for a profile | When the examiner asks for a report |
+| `set_case_metadata` | `field`, `value` | Set metadata in CASE.yaml. Accepted fields: incident_type, severity, tlp, the `*_at` dates (detected_at, occurred_at, reported_at, contained_at, eradicated_at, recovered_at), affected_systems, affected_accounts, distribution_list, tags, related_cases, lead_examiner, client, point_of_contact, impact_summary; other fields are rejected | To populate report headers |
 | `get_case_metadata` | `field` | Retrieve case metadata | To check what metadata is set |
 | `list_profiles` | — | List available report profiles with descriptions | To show the examiner what report types are available |
 | `save_report` | `filename`, `content`, `profile` | Save rendered report to case reports/ directory | After the LLM has rendered the report narrative |
@@ -132,7 +133,7 @@ Report generation with data-driven profiles and Zeltser IR Writing integration. 
 
 ## sift-mcp
 
-Forensic tool execution on Linux/SIFT. A denylist blocks destructive system commands (mkfs, shutdown, kill, nc/ncat). All other binaries can execute. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
+Forensic tool execution on Linux/SIFT. A denylist blocks destructive system commands (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). All other binaries can execute. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
@@ -189,7 +190,7 @@ Accuracy content (caveats, field_meanings) is always delivered — these prevent
 - Path validation — `/proc`, `/sys`, `/dev` blocked for input
 - `rm` protection — case directories protected from deletion
 - Flag restrictions — `find` blocks `-exec`/`-delete`, `sed` blocks `-i`, `tar` blocks extraction/creation, `awk` blocks `system()`/pipes
-- Output truncation — large output capped; use `save_output=True` for large results
+- Output limits — capture stops at the output limit; in a case, every output is saved under `extractions/` whatever `save_output` says, and the reply carries a preview of large output; `save_output` matters only without an active case
 
 ## forensic-rag-mcp
 
@@ -336,13 +337,13 @@ Evidence indexing, structured querying, and programmatic enrichment. Connects to
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
 | `idx_enrich_triage` | `case_id` | Baseline enrichment via windows-triage-mcp | After ingest — stamps EXPECTED/SUSPICIOUS verdicts |
-| `idx_enrich_intel` | `case_id`, `dry_run` (true), `force` | Threat intel enrichment via OpenCTI | After ingest — stamps MALICIOUS/CLEAN verdicts |
+| `idx_enrich_intel` | `case_id`, `dry_run` (true), `force`, `include_filesystem` (false) | Threat intel enrichment: looks up each IOC with `lookup_ioc` (each configured platform) through the gateway. `include_filesystem` also looks up bulk filesystem hashes (bodyfile) | After ingest — stamps `threat_intel.iocs` with each lookup's outcome (MATCH, NO_MATCH, UNAVAILABLE) and the platforms' records; no verdict is computed |
 
 ### Detection Tool
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
-| `idx_list_detections` | `severity`, `detector_type`, `limit` (50), `offset` | Hayabusa detection alerts (count and query) | To review automated detections |
+| `idx_list_detections` | `severity`, `detector_type`, `limit` (50), `offset` | Security Analytics findings, or, where those are unavailable (OpenSearch 3.5), the Hayabusa alert count and a query for them | To review automated detections |
 
 ### Host Tools
 
@@ -415,6 +416,7 @@ Forensic tool execution on Windows. Catalog-gated — only tools defined in YAML
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
 | `run_windows_command` | `command` (list), `purpose`, `timeout`, `save_output`, `input_files` | Execute a cataloged forensic tool | Core tool — every Windows forensic analysis action |
+| `get_windows_run` | `run_id`, `wait` (30) | The result of a long `run_windows_command` or `batch_scan` (the `run_id` its reply named), or whether it is still queued or running | When a run's reply says it is still running |
 
 ### Tool Catalog
 
@@ -435,7 +437,7 @@ Tool call → Hardcoded Denylist (20+ binaries) → YAML Catalog Allowlist → A
 
 **Denylist** (unconditionally blocked): cmd, powershell, pwsh, wscript, cscript, mshta, rundll32, regsvr32, certutil, bitsadmin, msiexec, bash, wsl, sh, msbuild, installutil, regasm, regsvcs, cmstp, control (including .exe variants).
 
-**Argument sanitization** blocks: shell metacharacters (`;`, `&&`, `||`, `` ` ``), response-file syntax (`@filename`), dangerous flags (`-e`, `--exec`, `-enc`), output redirect flags.
+**Argument sanitization** blocks: shell metacharacters (`;`, `&&`, `||`, `` ` ``), response-file syntax (`@filename`), and dangerous flags (`--exec`, `--command`, `-enc`, `-encodedcommand`, `--script`, `--invoke`).
 
 ## Response Envelope
 
@@ -447,8 +449,8 @@ Every forensic tool response (from sift-mcp and wintools-mcp) is wrapped in a st
   "tool": "run_command",
   "data": {"output": {"rows": ["..."], "total_rows": 42}},
   "data_provenance": "tool_output_may_contain_untrusted_evidence",
-  "audit_id": "sift-steve-20260220-001",
-  "examiner": "steve",
+  "audit_id": "sift-alice-20260220-01khz4m2k7c4x9v3n6t8r2w5yb",
+  "examiner": "alice",
   "caveats": ["Amcache entries indicate file presence, not execution"],
   "advisories": ["Cross-reference with Prefetch for execution confirmation"],
   "corroboration": {
@@ -462,7 +464,7 @@ Every forensic tool response (from sift-mcp and wintools-mcp) is wrapped in a st
 
 | Field | Source | Description |
 |-------|--------|-------------|
-| `audit_id` | Audit system | Unique ID for referencing in findings (`{backend}-{examiner}-YYYYMMDD-NNN`) |
+| `audit_id` | Audit system | Unique ID for referencing in findings (`{backend}-{examiner}-YYYYMMDD-{ULID}`, the ULID being 26 characters) |
 | `data_provenance` | Built-in | Marks tool output as potentially containing untrusted evidence (adversarial content defense) |
 | `caveats` | forensic-knowledge | Artifact-specific limitations and interpretation warnings |
 | `advisories` | forensic-knowledge | What the artifact does NOT prove, common misinterpretations |
