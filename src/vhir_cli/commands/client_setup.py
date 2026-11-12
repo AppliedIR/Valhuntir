@@ -2540,7 +2540,7 @@ _SERVER_HEADER = r"\[mcp_servers\.(\"[^\"]*\"|[A-Za-z0-9_-]+)\]\s*$"
 # line of text isn't one
 _TOML_KEY = r"""(?:[A-Za-z0-9_-]+|"(?:[^"\\\n]|\\.)*"|'[^'\n]*')"""
 _TABLE_HEADER = (
-    rf"\[\[?[ \t]*{_TOML_KEY}(?:[ \t]*\.[ \t]*{_TOML_KEY})*[ \t]*\]\]?[ \t]*(?:#.*)?$"
+    rf"\[\[?[ \t]*({_TOML_KEY}(?:[ \t]*\.[ \t]*{_TOML_KEY})*)[ \t]*\]\]?[ \t]*(?:#.*)?$"
 )
 _MCP_TABLE = r"""\[\[?[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*[.\]]"""
 
@@ -2700,7 +2700,9 @@ def _write_codex_profile(path: Path, text: str) -> str:
     manifest); anything else is the user's, changed only with consent. A table
     a client added after the instructions (Codex's [tui]) is carried into the
     new text and left out of both checks, so it never makes the profile the
-    user's; the sha256 recorded is of vhir's part."""
+    user's; the sha256 recorded is of vhir's part. A kept table that redefines
+    a key the head sets ([tools] beside tools.update_plan.enabled) would make
+    the file invalid TOML, so then nothing is written."""
     import hashlib
 
     def record():
@@ -2723,6 +2725,24 @@ def _write_codex_profile(path: Path, text: str) -> str:
     except UnicodeDecodeError:
         ours, tables = current, []
     full = text + "".join("\n" + t for t in tables)
+    head = text.split("\ndeveloper_instructions")[0] + "\ndeveloper_instructions ="
+    keys = [k.split(".") for k in re.findall(r"^([\w.-]+)[ \t]*=", head, re.M)]
+    owner = {tuple(k[: i + 1]): ".".join(k) for k in keys[::-1] for i in range(len(k))}
+    for table in tables:  # its header's keys, however spelled, quoted ones unquoted
+        found = re.findall(_TOML_KEY, re.match(_TABLE_HEADER, table, re.M)[1])
+        key = tuple(
+            k[1:-1].encode().decode("unicode_escape", "replace")
+            if k[0] == '"'
+            else k.strip("'")
+            for k in found
+        )
+        if key in owner:
+            print(
+                f"  {path}: your [{'.'.join(key)}] table redefines {owner[key]}, which"
+                " Valhuntir's profile sets; the profile was not updated. Move those"
+                f" settings out of [{'.'.join(key)}] (docs/codex.md)."
+            )
+            return "kept"
     if ours == text.encode():
         record()
         return "unchanged"
