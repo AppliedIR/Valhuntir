@@ -1120,6 +1120,11 @@ def load_audit_index(case_dir: Path, wanted: set[str] | None = None) -> dict[str
                         entry = json.loads(line)
                         eid = entry.get("audit_id", "")
                         if eid and (wanted is None or eid in wanted):
+                            # a hook's id keeps its line in the hook's own file
+                            kept = index.get(eid, {}).get("_source_file")
+                            hook = str(eid).startswith("hook-")
+                            if hook and kept == "claude-code.jsonl":
+                                continue
                             entry["_source_file"] = jsonl_file.name
                             index[eid] = entry
                     except json.JSONDecodeError:

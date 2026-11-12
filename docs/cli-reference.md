@@ -142,7 +142,7 @@ vhir review --findings --verify --mine   # Show only your items
 | Option | Description |
 |--------|-------------|
 | `--findings` | Show findings summary table |
-| `--detail` | Show full detail (with --findings or --timeline) |
+| `--detail` | Show full detail (with --findings or --timeline); each cited audit id is labelled [MCP], [HOOK], [SHELL], [NONE], or [LOG] when sift-common isn't installed to check a backend's file |
 | `--timeline` | Show timeline events |
 | `--todos` | Show TODO items |
 | `--open` | Show only open TODOs (with --todos) |

@@ -386,7 +386,7 @@ When a finding is recorded, `record_finding()` classifies its provenance by scan
 |------|------------------------------|-------------|
 | **MCP** | MCP backend audit log | System-witnessed (highest) |
 | **HOOK** | Claude Code hook log (`claude-code.jsonl`) | Framework-witnessed |
-| **SHELL** | Not in audit trail — provided via `supporting_commands` | Self-reported |
+| **SHELL** | In an audit file no backend writes (a `hook-` id: any file but `claude-code.jsonl`), or via `supporting_commands` | Self-reported |
 | **NONE** | Not found anywhere | **Rejected** by hard gate |
 
 The tier is a gate, not stored on the finding: findings with NONE provenance and no supporting commands are automatically rejected.

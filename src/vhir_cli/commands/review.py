@@ -14,6 +14,7 @@ Supports multiple view modes:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
@@ -178,22 +179,45 @@ def _show_findings_table(case_dir: Path) -> None:
         print(f"{title:<40} {confidence:<12} {provenance:<12} {status:<10}")
 
 
+def _backend_audit_file():
+    """sift-common's is_backend_audit_file at call time, or None without it."""
+    if importlib.util.find_spec("sift_common") is None:
+        return None
+    try:
+        from sift_common import provenance
+    except ImportError:
+        return None
+    return getattr(provenance, "is_backend_audit_file", None)
+
+
 def _print_evidence_chain(audit_ids: list, audit_index: dict) -> None:
     """One line per audit id: where it came from, and the tool or command. An
-    id that isn't text has no audit record."""
+    id that isn't text has no audit record. [MCP] only for a backend's audit
+    file, as sift-common names them; [LOG] when that can't be checked."""
+    check = _backend_audit_file()
     for raw_eid in audit_ids:
         entry = audit_index.get(raw_eid) if isinstance(raw_eid, str) else None
         eid = one_line(raw_eid)
         if entry:
+            name = entry.get("_source_file", "")
+            fid = name == "file-identity.jsonl" and raw_eid.startswith("fileidentity-")
             entry = display_safe(entry)  # for printing inline
             source_file = entry.get("_source_file", "")
             ts = entry.get("ts", "")[:19]
             if source_file == "claude-code.jsonl":
                 cmd = entry.get("command", "?")
                 print(f'    [HOOK]  {eid} {_EM_DASH} "{cmd}" @ {ts}')
+            elif raw_eid.startswith("hook-"):  # only the hooks mint these
+                where = f"recorded in audit/{source_file}, not the hook's file"
+                print(f"    [SHELL] {eid} {_EM_DASH} {where}")
             elif raw_eid.startswith("shell-"):
                 cmd = entry.get("params", {}).get("command", "?")
                 print(f'    [SHELL] {eid} {_EM_DASH} "{cmd}"')
+            elif check is None:
+                print(f"    [LOG]   {eid} {_EM_DASH} audit/{source_file}")
+            elif not (check(name) or fid):
+                where = f"recorded in audit/{source_file}, not a backend's audit file"
+                print(f"    [SHELL] {eid} {_EM_DASH} {where}")
             else:
                 tool = entry.get("tool", "?")
                 params = entry.get("params", {})
