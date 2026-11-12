@@ -14,7 +14,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -2799,19 +2798,13 @@ def _codex_version_note() -> None:
     """One line when the Codex on PATH is older than tested, unreadable or silent."""
     said, m = "not", None  # no codex: "Codex not found; ..."
     if exe := shutil.which("codex"):
-        proc = subprocess.Popen(  # its own group: a child holding the pipe ends too
-            [exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, start_new_session=True,
-        )  # fmt: skip
         try:
-            said = proc.communicate(timeout=CODEX_VERSION_TIMEOUT)[0].strip()
+            said = subprocess.run(
+                [exe, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, timeout=CODEX_VERSION_TIMEOUT,
+            ).stdout.strip()  # fmt: skip
             m = re.search(r"[0-9]+(\.[0-9]+)*", said)
-        except subprocess.TimeoutExpired:  # never wait on the pipe again
-            if hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:  # Windows: the parent only
-                proc.kill()
-            proc.wait()
+        except subprocess.TimeoutExpired:
             said = f"(no answer within {CODEX_VERSION_TIMEOUT} s)"
     got = [*map(int, m[0].split(".")), *[0] * 9] if m else []  # 0.158 == 0.158.0
     if not m or got < [*map(int, CODEX_MIN_TESTED.split(".")), *[0] * 9]:
