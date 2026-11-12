@@ -16,7 +16,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from vhir_cli import human_steps
+from vhir_cli import __version__, human_steps
 from vhir_cli.setup.config_gen import _write_600
 from vhir_cli.update_handover import hand_over_older_update
 
@@ -2580,7 +2580,8 @@ def deploy_codex_assets(
     status: created, updated, unchanged, written, kept or missing.
 
     remote (another machine): the skills, agent and instructions are fetched
-    from sift-mcp's main branch, with the remote overlay.
+    from sift-mcp at the installed tag (v<vhir version>), with the remote
+    overlay; never from main.
 
     extra: more server entries ({name: {"url": ..., "headers": {...}}} or
     {"command": ..., "args": [...]}), added to the profile or replacing the
@@ -2783,7 +2784,8 @@ def _uninstall_codex_ca() -> None:
     print("  Removed.")
 
 
-_GITHUB_RAW = "https://raw.githubusercontent.com/AppliedIR/sift-mcp/main"
+# the installed tag: the assets match the release this vhir is
+_GITHUB_RAW = f"https://raw.githubusercontent.com/AppliedIR/sift-mcp/v{__version__}"
 _SKILL_PATH = r"[A-Za-z0-9._/-]+"
 CODEX_REMOTE_LIMITS = (
     "Limits on this machine: Codex's shell commands here aren't in the case "
@@ -2793,7 +2795,7 @@ CODEX_REMOTE_LIMITS = (
 
 
 def _fetch_raw(rel: str) -> bytes | None:
-    """A file from sift-mcp's main branch on GitHub, or None."""
+    """A file from sift-mcp at the installed tag on GitHub, or None."""
     import urllib.request
 
     try:
@@ -2820,7 +2822,7 @@ def _deploy_fetched(dst: Path, data: bytes) -> str:
 
 def _fetch_codex_assets() -> str | None:
     """Fetch the skills to ~/.agents/skills/ and the skeptic's agent to
-    ~/.codex/agents/, as sift-mcp's main branch has them. Returns the remote
+    ~/.codex/agents/, as sift-mcp's installed tag has them. Returns the remote
     developer_instructions, or None if a part couldn't be fetched."""
     import re
 
