@@ -494,6 +494,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Codex only: a model the server serves (repeatable; the first is used)",
     )
     p_client.add_argument(
+        "--model-context-window",
+        action="append",
+        metavar="MODEL=TOKENS",
+        help="Codex only: a model's context window, when the server gives none",
+    )
+    p_client.add_argument(
         "--uninstall",
         action="store_true",
         help="Remove Valhuntir forensic controls",

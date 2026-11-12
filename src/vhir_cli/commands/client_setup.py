@@ -8,6 +8,7 @@ gateway / wintools / REMnux endpoints wherever they are.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -2232,22 +2233,32 @@ CODEX_PROVIDER = "valhuntir-local"
 # Codex speaks only the Responses API
 NO_RESPONSES = "  Codex needs the Responses API (/v1/responses); {} does not serve it."
 NEEDS_KEY = "  {} requires a key; Valhuntir 0.6.6.2 does not set one (docs/codex.md)."
+NO_WINDOW = (
+    "No context window for {0} from {1}: rerun with --model-context-window "
+    "{0}=TOKENS (docs/codex.md, 'Measuring the context window')."
+)
+PROBE_SECONDS = 15  # a request's whole deadline, from connect to the last byte
+# the server's limit error: max_model_len=N, or max_model_len=max_total_tokens=N
+_LIMIT = re.compile(r"max_model_len=(?:max_total_tokens=)?(\d+)")
 
 
 def _codex_provider(args, client: str, store: bool) -> dict | None:
     """The open-weight server for Codex's profile: --provider-url and --model,
     each over its stored value (store: kept in the manifest, so a flagless
-    rerun and vhir update write them again). Refused for another client
-    before anything is written or asked."""
+    rerun and vhir update write them again), with each model's context window.
+    Refused for another client before anything is written or asked."""
     url, models = getattr(args, "provider_url", None), getattr(args, "model", None)
+    sizes = getattr(args, "model_context_window", None) or []
     if client != "codex":
         flag = "--provider-url" if url else "--model" if models else None
+        flag = flag or ("--model-context-window" if sizes else None)
         if flag:
             sys.exit(f"Error: {flag} is Codex only. Nothing was written.")
         return None
     stored = _manifest_get("codex_provider") if store else None
     provider = dict(stored) if isinstance(stored, dict) else {}
-    if url:
+    if url and url.rstrip("/") != provider.get("url"):
+        provider.pop("windows", None)  # measured on another server
         provider["url"] = url.rstrip("/")
     if models:
         provider["models"] = list(models)
@@ -2255,26 +2266,161 @@ def _codex_provider(args, client: str, store: bool) -> dict | None:
         return None
     if not provider.get("url") or not provider.get("models"):
         sys.exit("Error: Codex's server needs --provider-url and --model.")
-    status = _provider_get(f"{provider['url']}/responses")  # one GET, no POST
-    if status in (401, 403, 404):  # a 405 (POST only) or another answer: it is there
-        print((NO_RESPONSES if status == 404 else NEEDS_KEY).format(provider["url"]))
+    given = {m: int(n) for m, _, n in (s.rpartition("=") for s in sizes) if n.isdigit()}
+    if (
+        len(given) < len(sizes)
+        or not all(given.values())
+        or given.keys() - provider["models"]
+    ):
+        sys.exit("Error: --model-context-window takes MODEL=TOKENS, for a --model.")
+    provider["windows"] = _context_windows(provider, given, setup=True)
     if store:
         _manifest_set("codex_provider", provider)
     return provider
 
 
-def _provider_get(url: str) -> int | None:
-    """The status a GET of url answers, or None with no answer."""
+def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
+    """Each model's context window: the listing's max_model_len, else the limit
+    error to an over-long request, else the operator's (given; never above a
+    measured one). A stored operator value is kept. With none, setup stops
+    before anything is written; an old window that can't be checked is kept,
+    with one line."""
+    url, old = provider["url"], provider.get("windows") or {}
+    windows, unchecked = {}, False
+    status, body = _http(f"{url}/models")
+    listed = None
+    if status == 200:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            listed = {e["id"]: e.get("max_model_len") for e in json.loads(body)["data"]}
+        status = _http(f"{url}/responses")[0]  # one GET, no POST
+    if status in (401, 403, 404):  # a 405 (POST only) or another answer: it is there
+        print((NO_RESPONSES if status == 404 else NEEDS_KEY).format(url))
+    kept = f"  Kept:      {codex_catalog_path()}: "
+    for m in provider["models"]:
+        before = old.get(m)
+        if before and before["source"] == "operator" and m not in given:
+            windows[m] = before
+            continue
+        if listed is not None and m not in listed:
+            if setup:
+                sys.exit(
+                    f"Error: {m} is not served by {url}; served: {', '.join(listed)}."
+                )
+            if before:
+                windows[m] = before
+                print(kept + f"{m} is no longer listed by {url}.")
+            continue
+        n, source = (listed or {}).get(m), "server field"
+        if listed is not None and not (isinstance(n, int) and n > 0):
+            n, source = _probe(url, m), "probe"
+        if m in given and n and given[m] > n:
+            sys.exit(
+                f"Error: --model-context-window {m}={given[m]} is above the {n} {url} reports."
+            )
+        if m in given:
+            n, source = given[m], "operator"
+        if n:
+            windows[m] = {"window": n, "source": source}
+            label = {"probe": "measured from the server's limit error"}.get(
+                source, source
+            )
+            print(f"  {m}: context window {n} ({label})")
+        elif before:
+            windows[m], unchecked = before, True
+        elif setup:
+            sys.exit("Error: " + NO_WINDOW.format(m, url))
+        else:
+            print("  Note: " + NO_WINDOW.format(m, url))
+    if unchecked:
+        print(kept + f"{url} gave no context window to check.")
+    return windows
+
+
+def _probe(url: str, model: str) -> int | None:
+    """The window in the server's limit error to max_output_tokens 100000000."""
+    ask = json.dumps({"model": model, "input": "hi", "max_output_tokens": 100000000})
+    status, body = _http(f"{url}/responses", ask.encode())
+    with contextlib.suppress(ValueError, KeyError, TypeError):
+        found = _LIMIT.search(json.loads(body)["error"]["message"])
+        return int(found.group(1)) if status == 400 and found else None
+    return None
+
+
+def _http(url: str, data: bytes | None = None) -> tuple[int | None, bytes]:
+    """A GET of url (a JSON POST with data): its status and body, or None with
+    no whole reply within PROBE_SECONDS. urlopen's timeout restarts with each
+    byte, so the deadline is a thread's."""
+    import http.client
+    import threading
     import urllib.error
     import urllib.request
 
-    try:
-        with urllib.request.urlopen(url, timeout=10) as reply:
-            return reply.status
-    except urllib.error.HTTPError as e:
-        return e.code
-    except (OSError, ValueError):
-        return None
+    reply: list = [None, b""]
+    request = urllib.request.Request(url, data, {"Content-Type": "application/json"})
+
+    def ask():
+        with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
+            try:
+                with urllib.request.urlopen(request, timeout=PROBE_SECONDS) as r:
+                    reply[:] = r.status, r.read()
+            except urllib.error.HTTPError as e:
+                reply[0] = e.code
+                reply[1] = e.read()
+
+    asker = threading.Thread(target=ask, daemon=True)
+    asker.start()
+    asker.join(PROBE_SECONDS)
+    return (None, b"") if asker.is_alive() else (reply[0], reply[1])
+
+
+def codex_catalog_path() -> Path:
+    """The model catalog the profile's model_catalog_json names."""
+    return Path.home() / ".codex" / "valhuntir-models.json"
+
+
+# Codex 0.158 refuses a catalog entry with no base instructions
+# (protocol/src/openai_models.rs:925-934); a placeholder until the text is chosen
+CATALOG_INSTRUCTIONS = (
+    "You are Codex, a coding agent in the user's terminal. Follow the developer "
+    "instructions, use the tools you are given, and tell the user what you did.\n"
+)
+
+
+def _write_codex_catalog(windows: dict) -> None:
+    """Per model, Codex 0.158's entry for a model it doesn't know
+    (model_info_from_slug, models-manager/src/model_info.rs:98-150; fields at
+    their serde default left out) with its window, the bundled entries' tokens
+    truncation and the skills instructions. Written when it changes, its
+    sha256 kept in the manifest."""
+    import hashlib
+
+    entries = [
+        {
+            "slug": m,
+            "display_name": m,
+            "supported_reasoning_levels": [],
+            "shell_type": "unified_exec",
+            "visibility": "none",
+            "supported_in_api": True,
+            "priority": 99,
+            "model_messages": {"instructions_template": CATALOG_INSTRUCTIONS},
+            "include_skills_usage_instructions": True,
+            "support_verbosity": False,
+            "apply_patch_tool_type": None,
+            "truncation_policy": {"mode": "tokens", "limit": 10000},
+            "context_window": w["window"],
+            "max_context_window": w["window"],
+            "experimental_supported_tools": [],
+        }
+        for m, w in windows.items()
+    ]
+    path, text = codex_catalog_path(), json.dumps({"models": entries}, indent=2) + "\n"
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if path.read_text() == text:
+            return
+    _replace_bytes(path, text.encode(), 0o600)
+    _manifest_set("codex_catalog_sha256", hashlib.sha256(text.encode()).hexdigest())
+    print(f"  Deployed:  {path}")
 
 
 def codex_profile_path() -> Path:
@@ -2388,6 +2534,7 @@ def _codex_profile_text(
             f'{p}.name = "Valhuntir local server"\n'
             f"{p}.base_url = {_toml_str(provider['url'])}\n"
             f'{p}.wire_api = "responses"\n'
+            f"model_catalog_json = {_toml_str(str(codex_catalog_path()))}\n"
         )
     head += f"developer_instructions = {body}\n"
     sections = [_codex_server(n, e) for n, e in servers.items()] + kept
@@ -2662,6 +2809,11 @@ def deploy_codex_assets(
     path = codex_profile_path()
     if provider is None and not remote:
         provider = _manifest_get("codex_provider")
+        if provider and servers is None:  # vhir update: the windows checked again
+            provider["windows"] = _context_windows(provider, {}, setup=False)
+            _manifest_set("codex_provider", provider)
+    if provider and provider.get("windows"):  # Codex refuses an empty catalog
+        _write_codex_catalog(provider["windows"])
     if remote:
         instructions = _fetch_codex_assets()
         if instructions is None or servers is None:
@@ -2982,11 +3134,11 @@ def _remove_listed(heading: str, found: list[Path]) -> None:
 
 
 def _uninstall_codex() -> None:
-    """Remove Valhuntir's Codex profile, its skills and the skeptic's agent;
+    """Remove Valhuntir's Codex profile, model catalog, skills and skeptic agent;
     ~/.codex/config.toml and the user's own skills are left alone."""
     profile = codex_profile_path()
     agent = Path.home() / ".codex" / "agents" / "finding-skeptic.toml"
-    found = [p for p in (profile, agent) if p.is_file()]
+    found = [p for p in (profile, agent, codex_catalog_path()) if p.is_file()]
     _remove_listed(
         "Codex files to remove", found + _our_skills(Path.home() / ".agents" / "skills")
     )
