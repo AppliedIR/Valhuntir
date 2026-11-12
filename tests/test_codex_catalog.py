@@ -54,7 +54,8 @@ def test_the_listing_field_gives_the_window_and_no_probe(box, server, capsys):  
     assert dict(_keys(box))["model_catalog_json"] == json.dumps(str(_catalog(box)))
     # the 0.158 fallback entry, with the tokens truncation of the bundled models
     assert g["truncation_policy"] == {"mode": "tokens", "limit": 10000}
-    assert g["include_skills_usage_instructions"] is True
+    assert g["include_skills_usage_instructions"] is True  # apps: the fallback false
+    assert g["include_apps_usage_instructions"] is False
     assert (
         g["apply_patch_tool_type"] is None and g["experimental_supported_tools"] == []
     )

@@ -101,8 +101,11 @@ def test_remote_writes_the_keys_and_stores_nothing(laptop, server):  # 001f
     assert _stored(laptop) is None
 
 
-def test_a_server_wanting_a_key_is_named(box, server, capsys):  # 001g
-    server.status.update(models=401, responses=401)
+@pytest.mark.parametrize(
+    "status", [{"models": 401}, {"responses": 401}, {"responses": 403}]
+)
+def test_a_server_wanting_a_key_is_named(box, server, capsys, status):  # 001g
+    server.status.update(status)  # on either route: unreachable for the window
     with pytest.raises(SystemExit) as e:  # 002: no window from it, so no catalog
         _local("--provider-url", server.url + "/v1", "--model", "m")
     assert "--model-context-window m=TOKENS" in str(e.value.code)
