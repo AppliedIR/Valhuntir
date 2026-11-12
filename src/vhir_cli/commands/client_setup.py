@@ -2243,7 +2243,7 @@ NO_WINDOW = (
     "No context window for {0} from {1}: rerun with --model-context-window "
     "{0}=TOKENS (docs/codex.md, 'Measuring the context window')."
 )
-PROBE_SECONDS = 15  # a request's whole deadline, from connect to the last byte
+PROBE_SECONDS = 15  # each socket operation's timeout: the connect and each read
 _LIMIT = re.compile(r"max_model_len=(?:max_total_tokens=)?(\d+)")  # the limit error
 _SOURCE = {"probe": "measured from the server's limit error"}
 
@@ -2346,30 +2346,20 @@ def _probe(url: str, model: str) -> int | None:
 
 
 def _http(url: str, data: bytes | None = None) -> tuple[int | None, bytes]:
-    """A GET of url (a JSON POST with data): its status and body, or None with
-    no whole reply within PROBE_SECONDS. urlopen's timeout restarts with each
-    byte, so the deadline is a thread's."""
+    """A GET of url (a JSON POST with data): its status and body, or None when
+    it fails or a socket operation waits over PROBE_SECONDS."""
     import http.client
-    import threading
     import urllib.error
     import urllib.request
 
-    reply: list = [None, b""]
     request = urllib.request.Request(url, data, {"Content-Type": "application/json"})
-
-    def ask():
-        with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
-            try:
-                with urllib.request.urlopen(request, timeout=PROBE_SECONDS) as r:
-                    reply[:] = r.status, r.read()
-            except urllib.error.HTTPError as e:
-                reply[0] = e.code
-                reply[1] = e.read()
-
-    asker = threading.Thread(target=ask, daemon=True)
-    asker.start()
-    asker.join(PROBE_SECONDS)
-    return (None, b"") if asker.is_alive() else (reply[0], reply[1])
+    with contextlib.suppress(OSError, ValueError, http.client.HTTPException):
+        try:
+            with urllib.request.urlopen(request, timeout=PROBE_SECONDS) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    return None, b""
 
 
 def codex_catalog_path() -> Path:

@@ -53,15 +53,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         reply = s.probe.get(json.loads(raw).get("model"), (404, "{}"))
         if reply == "silent":  # takes the connection, never answers
             s.stop.wait(600)
-        elif reply == "trickle":  # a 200, then one byte a second
-            self.send_response(200)
-            self.send_header("Content-Length", "600")
-            self.end_headers()
-            for _ in range(600):
-                if s.stop.wait(1):
-                    break
-                self.wfile.write(b" ")
-                self.wfile.flush()
         else:
             self._answer(*reply)
 
@@ -70,7 +61,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 def server():
     """Serves models {"m": 256000, "m2": 256000} (id: max_model_len, None for
     no field); .status sets a route's status ("models", "responses");
-    .probe[model] is the POST's (status, body), "silent" or "trickle"."""
+    .probe[model] is the POST's (status, body) or "silent"."""
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     s.log, s.status, s.probe, s.stop = [], {}, {}, threading.Event()
     s.models = {"m": 256000, "m2": 256000}

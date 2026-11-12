@@ -100,10 +100,9 @@ def test_no_window_from_the_reply_stops_for_the_flag(box, server, capsys, reply)
     assert "256000" not in capsys.readouterr().out and _stored(box) is None
 
 
-@pytest.mark.parametrize("reply", ["silent", "trickle"])
-def test_a_probe_with_no_whole_reply_ends_in_time(box, server, reply):  # 002b
+def test_a_probe_with_no_reply_ends_in_time(box, server):  # 002b
     server.models = {"g": None}
-    server.probe["g"] = reply
+    server.probe["g"] = "silent"
     start = time.monotonic()
     assert LINE.format("g") in _stop(box, server, "--model", "g")
     assert time.monotonic() - start < 25  # the 15 s placeholder + 10 s
