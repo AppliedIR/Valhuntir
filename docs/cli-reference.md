@@ -521,7 +521,7 @@ vhir setup client --remote --token=vhir_gw_...       # Remote with auth
 
 | Option | Description |
 |--------|-------------|
-| `--client` | Target client: claude-code, codex, librechat, other (claude-desktop is refused) |
+| `--client` | Target client: claude-code, codex, librechat (claude-desktop, open-webui and other are refused) |
 | `--sift` | SIFT gateway URL |
 | `--windows` | Windows wintools-mcp endpoint |
 | `--remnux` | REMnux endpoint |

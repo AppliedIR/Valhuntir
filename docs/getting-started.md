@@ -30,7 +30,7 @@ The installer prompts for:
 
 - **Installation tier**: Quick (core only), Recommended (core + RAG + triage), or Custom
 - **Examiner identity**: Your name slug (e.g., `alice`)
-- **Client type**: Claude Code, Codex, LibreChat, or Other
+- **Client type**: Claude Code, Codex, LibreChat
 - **Remote access**: Whether to enable TLS and bearer token auth
 
 ### Windows Forensic Workstation (Optional)
