@@ -1,0 +1,72 @@
+# sift-mcp
+
+## Purpose
+
+- sift-mcp runs forensic command-line tools on the SIFT workstation for the AI client, one tool per call through `run_command`.
+- Tools in its catalog get replies enriched with [forensic-knowledge](forensic-knowledge.md): caveats, advisories, corroboration suggestions and field notes. Tools not in the catalog still run, with a basic reply.
+- The catalog holds how to run each tool (binary, flags, tested command lines by version); forensic-knowledge holds how to read its output.
+
+## Where it runs
+
+- On the SIFT workstation, as a subprocess the [gateway](gateway.md) starts and talks to over stdio.
+- Clients reach it through the gateway at `/mcp/sift-mcp`.
+- It starts as `python -m sift_mcp`; it has no console script.
+- Commands run one at a time.
+
+## Interfaces
+
+Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
+
+- MCP tools: `run_command`, `list_available_tools`, `get_tool_help`, `check_tools`, `suggest_tools`.
+- No HTTP routes of its own.
+
+## What it reads and writes
+
+- It reads the tool catalog and its security policy, `security.yaml`, from its `data/catalog/` folder.
+- In a case, each `run_command` runs in its own new folder, `extractions/<audit ID>/`, and its standard output and error are always saved there, with their SHA-256. Outside a case, output is saved only when asked.
+- It records as inputs each existing file or folder the command names, and as outputs every file the run writes in its folder or under an output option, each hashed.
+- For mount tools, it records the mount made; output of an acquisition tool (dc3dd, ewfacquire) is recorded as acquired evidence.
+- It writes an audit entry for each `run_command`, `get_tool_help` and `suggest_tools` call to `audit/sift-mcp.jsonl` in the case. `list_available_tools` and `check_tools` are logged to `~/.vhir/logs/lookups.jsonl` instead.
+- `suggest_tools` reads `~/.vhir/gateway.yaml` only to see whether wintools-mcp is configured.
+
+## Data it owns
+
+- The tool catalog: 9 YAML files listing 66 tools, by category (analysis, file analysis, malware, network, The Sleuth Kit, timeline, Volatility, Zimmerman tools and others).
+- The security policy, `security.yaml`: blocked programs, dangerous options, and per-tool allowed, blocked and output options.
+- The saved output and audit entries of its runs.
+
+## Dependencies
+
+- [forensic-knowledge](forensic-knowledge.md), for the knowledge added to replies.
+- sift-common, for audit, server instructions and case handling.
+- The forensic tools themselves, installed by the SIFT workstation or by hand. Zimmerman tools run under `dotnet` from `/opt/zimmermantools` when present.
+- The `mcp` Python SDK, packaging and PyYAML.
+
+## Configuration
+
+- `SIFT_TIMEOUT`: the default command timeout, 600 seconds; a call can set its own.
+- `SIFT_MAX_OUTPUT`: the most output captured from a command, 50 MB.
+- `SIFT_RESPONSE_BUDGET`: the most tool output returned in the reply, 10 KB; longer output is returned as a preview, and saved in full.
+- `SIFT_CATALOG_DIR`: a different catalog folder.
+- `VHIR_CASES_DIR`: the cases folder, which `rm` may not delete.
+
+## Security controls
+
+- Commands run from an argument list, never through a shell.
+- Some programs are always refused, whatever the path given: mkfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat.
+- Arguments that chain commands (`;`, `&&`, `||`, backticks, `$(`, `${`) are refused, and so are options that run code (`--exec`, `--script` and similar) except for the tools that need them for other purposes.
+- Tool-specific options that write, delete or execute are refused, such as `find -exec` and `-delete`, `sed -i`, and `tar` extraction; `awk` programs that run commands or write files are refused.
+- Input paths in system folders (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/vhir`) and in credential folders (`~/.vhir`, `~/.ssh`, the AI clients' own folders) are refused; `/dev` is allowed only for disk tools.
+- Output must go inside the active case; with no case, only `/tmp` and the working folder.
+- `rm` is refused on `/`, the cases folder and the active case. Commands that would delete or overwrite the case's records, its `audit/` folder or its evidence are refused.
+- A command is stopped at its timeout or output limit, and the audit entry says which.
+- Every reply is marked as tool output that may contain untrusted evidence, and carries a rotating discipline reminder.
+- It won't start without its security policy.
+
+## Limits and known gaps
+
+- The project's README says the path checks are defence in depth only: VM or container isolation is the security boundary, not command filtering.
+- Not checked: text inside `bash -c` and `python -c`, `dd`, a tool's own output options, recursive reads of a parent folder, and a symlinked home or client folder.
+- When parallel runs share an output folder, new files there are recorded for both runs.
+- A command that names no existing file records no inputs, and the reply says so.
+- Without wintools-mcp, `suggest_tools` notes what the SIFT workstation can't do well alone, such as checking Authenticode signatures.

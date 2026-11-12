@@ -42,6 +42,20 @@ nav:
   - Getting Started: getting-started.md
   - User Guide: user-guide.md
   - Architecture: architecture.md
+  - Components:
+    - Gateway: components/gateway.md
+    - Examiner Portal: components/examiner-portal.md
+    - vhir CLI: components/vhir-cli.md
+    - forensic-mcp: components/forensic-mcp.md
+    - case-mcp: components/case-mcp.md
+    - report-mcp: components/report-mcp.md
+    - sift-mcp: components/sift-mcp.md
+    - wintools-mcp: components/wintools-mcp.md
+    - opensearch-mcp: components/opensearch-mcp.md
+    - forensic-rag: components/forensic-rag.md
+    - windows-triage: components/windows-triage.md
+    - threatintel-mcp: components/threatintel-mcp.md
+    - forensic-knowledge: components/forensic-knowledge.md
   - Reference:
     - CLI Commands: cli-reference.md
     - MCP Tools: mcp-reference.md
