@@ -191,6 +191,8 @@ def test_the_instructions_request_trusts_only_the_servers_own_check(
     monkeypatch.chdir(home)
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    # the CLI refuses open-webui; this test calls the kept writer behind it
+    monkeypatch.delitem(cs._DROPPED, "open-webui")
     # a contextless urlopen reuses one opener whose TLS context was made at
     # its first use; drop it, so such a request would trust this row's store
     urllib.request.install_opener(None)
