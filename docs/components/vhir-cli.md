@@ -52,8 +52,8 @@ Per-command detail is in the [CLI reference](../cli-reference.md).
 ## Configuration
 
 - `VHIR_CASES_DIR`: the cases folder; default `~/cases`. `VHIR_CASE_DIR` overrides the active case.
-- Examiner identity, in order: `--examiner`, `VHIR_EXAMINER`, `examiner` in `~/.vhir/config.yaml`, `VHIR_ANALYST`, then the operating-system user name.
-- For `service`, the gateway address and token come from `--gateway` and `--token`, else `VHIR_GATEWAY_URL` and `VHIR_GATEWAY_TOKEN`, else `~/.vhir/config.yaml`, else `~/.vhir/gateway.yaml`.
+- Examiner identity, in order: `--examiner`, `VHIR_EXAMINER`, `VHIR_ANALYST` (deprecated), `examiner` in `~/.vhir/config.yaml`, then the operating-system user name.
+- For `service`, the gateway address comes from `--gateway`, else `VHIR_GATEWAY_URL`, else the local gateway's settings; the token from `--token`, else `VHIR_GATEWAY_TOKEN`, else `~/.vhir/gateway.yaml`, else `~/.vhir/config.yaml`.
 - A join code expires after 2 hours unless `--expires` says otherwise.
 
 ## Security controls

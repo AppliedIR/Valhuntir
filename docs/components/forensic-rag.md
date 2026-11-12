@@ -44,13 +44,13 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-rag-mcp).
 ## Configuration
 
 - `RAG_INDEX_DIR`: the index folder. `RAG_KNOWLEDGE_DIR`: the examiner's documents folder.
-- `RAG_MODEL_NAME`: the embedding model, one of three BGE models.
+- `RAG_MODEL_NAME`: the embedding model, one of five allowed: three BGE models and two sentence-transformers models.
 - `RAG_MAX_TOP_K`: the most results a search can return, 50 by default.
 - `GITHUB_TOKEN`: sent to GitHub when set, for building and downloading.
 
 ## Security controls
 
-- Only the three BGE embedding models are accepted, and a model that differs from the index's is refused before anything is written.
+- Only the five allowed embedding models are accepted, and a model that differs from the index's is refused before anything is written.
 - A query is at most 1,000 characters; filters have their own limits.
 - Fetching is limited to a fixed list of hosts, over HTTPS, with a size limit and a timeout; a host given as an IP address is refused.
 - A downloaded index is checked against its SHA-256 checksums before it is unpacked, and only plain files and folders inside the target are extracted.
