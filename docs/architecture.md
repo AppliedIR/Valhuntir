@@ -8,27 +8,11 @@ Valhuntir uses MCP (Model Context Protocol) to connect LLM clients to forensic t
 2. **MCP backends** — Specialized servers for different forensic functions (stdio subprocesses)
 3. **Tool layer** — Forensic tool execution, knowledge databases, evidence indexing
 
-```text
-LLM Client
-    │
-    │  MCP Streamable HTTP (POST /mcp, SSE responses)
-    │
-    ▼
-sift-gateway :4508                     wintools-mcp :4624
-    │                                      │
-    │  stdio (subprocess)                  │  subprocess.run(shell=False)
-    │                                      │
-    ▼                                      ▼
-forensic-mcp ── findings, timeline     Windows forensic tools
-case-mcp ── case lifecycle, audit      (Zimmerman, Hayabusa, Sysinternals)
-report-mcp ── reports
-sift-mcp ── SIFT forensic tools
-forensic-rag-mcp ── knowledge search
-windows-triage-mcp ── baseline DB
-threatintel-mcp ── threat intel
-opensearch-mcp ── evidence indexing    OpenSearch :9200
-case-dashboard ── Examiner Portal
+```mermaid
+--8<-- "diagrams/d-a-system-context.mmd"
 ```
+
+The AI client sends MCP over Streamable HTTP (POST `/mcp`, with SSE responses). wintools-mcp runs the Windows forensic tools (Zimmerman tools, Hayabusa, Sysinternals) without a shell. Each backend's role is under [Component Details](#component-details).
 
 ## Invariants
 
@@ -144,38 +128,18 @@ Used by forensic-mcp (discipline and tool guidance), sift-mcp (response enrichme
 
 ### Solo Analyst
 
-One SIFT workstation. LLM client, vhir CLI, gateway, and all MCPs run on the same machine.
+One SIFT workstation. LLM client, vhir CLI, gateway, and all MCPs run on the same machine, with OpenSearch on port 9200 in Docker when it is installed.
 
-```text
-┌────────────────────────── SIFT Workstation ──────────────────────────┐
-│                                                                      │
-│  LLM Client ──streamable-http──► sift-gateway :4508 ──stdio──► MCPs │
-│  Browser ──http──► sift-gateway :4508 /portal/                       │
-│  vhir CLI ──filesystem──► Case Directory                             │
-│                                                                      │
-│  OpenSearch :9200 (Docker, optional)                                 │
-└──────────────────────────────────────────────────────────────────────┘
+```mermaid
+--8<-- "diagrams/d-e1-solo.mmd"
 ```
 
 ### SIFT + Windows + REMnux
 
-Typical full deployment with three VMs on a single host.
+Typical full deployment with three VMs on a single host. The SIFT VM runs the same pieces as the solo setup; the REMnux VM (malware analysis tools) and the Windows VM (cataloged Windows tools) are optional.
 
-```text
-┌────────────────────────── SIFT VM ───────────────────────────────────┐
-│  LLM Client ──streamable-http──► sift-gateway :4508 ──stdio──► MCPs │
-│  Browser ──http──► sift-gateway :4508 /portal/                       │
-│  vhir CLI ──filesystem──► Case Directory                             │
-│  OpenSearch :9200 (Docker, optional)                                 │
-└──────────────────────────────────────────────────────────────────────┘
-        │                           │
-        │ streamable-http           │ HTTPS (proxied by gateway)
-        ▼                           ▼
-┌── REMnux VM (optional) ─┐  ┌── Windows VM (optional) ──────────────┐
-│  remnux-mcp :3000        │  │  wintools-mcp :4624                   │
-│  Malware analysis tools  │  │  Cataloged tools                      │
-└──────────────────────────┘  │  SMB ──► Case Directory (on SIFT)     │
-                              └───────────────────────────────────────┘
+```mermaid
+--8<-- "diagrams/d-e2-sift-windows-remnux.mmd"
 ```
 
 The LLM client connects to remnux-mcp directly (not through the gateway). The gateway proxies wintools-mcp requests.
@@ -184,11 +148,8 @@ The LLM client connects to remnux-mcp directly (not through the gateway). The ga
 
 The LLM client runs on a separate machine (analyst laptop). Requires TLS and bearer token auth. Install with `--remote` to enable TLS.
 
-```text
-┌── Analyst Laptop ──────────┐     ┌── SIFT VM ───────────────┐
-│  LLM Client                │────►│  sift-gateway :4508 (TLS)│
-│  Browser (Portal)          │     │  MCPs, OpenSearch         │
-└────────────────────────────┘     └───────────────────────────┘
+```mermaid
+--8<-- "diagrams/d-e3-remote-client.mmd"
 ```
 
 The examiner uses SSH to SIFT for CLI-exclusive operations (evidence registration, command execution). Finding approval is available through the Examiner Portal in the browser — SSH is not required for the review workflow.
@@ -197,18 +158,8 @@ The examiner uses SSH to SIFT for CLI-exclusive operations (evidence registratio
 
 Each examiner runs their own full stack on their own SIFT workstation. Collaboration is merge-based using JSON export/import.
 
-```text
-┌─ Examiner 1 — SIFT ──────────┐
-│ LLM Client + vhir CLI          │
-│ sift-gateway :4508 ──► MCPs    │
-│ Case Directory (local)          │
-└─────────────┬───────────────────┘
-              │ export / merge (JSON)
-┌─ Examiner 2 — SIFT ──────────┐
-│ LLM Client + vhir CLI          │
-│ sift-gateway :4508 ──► MCPs    │
-│ Case Directory (local)          │
-└─────────────────────────────────┘
+```mermaid
+--8<-- "diagrams/d-e4-multi-examiner.mmd"
 ```
 
 Finding and timeline IDs include the examiner name (`F-alice-001`, `T-bob-003`) for global uniqueness. Merge uses last-write-wins by `modified_at` timestamp. APPROVED findings are protected from overwrite.

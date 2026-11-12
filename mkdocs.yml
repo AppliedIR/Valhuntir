@@ -72,7 +72,7 @@ markdown_extensions:
   - admonition
   - pymdownx.details
   - pymdownx.snippets:
-      base_path: [docs]
+      base_path: [!relative $config_dir/docs]
       check_paths: true
   - pymdownx.superfences:
       custom_fences:
