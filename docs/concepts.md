@@ -38,7 +38,7 @@ An MCP server behind the gateway. Most run on the SIFT workstation as programs t
 
 The case's `audit/` folder: one JSONL file per backend, with an entry for every tool call. Each entry has a unique audit ID of the form `<backend>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
 
-## Verification ledger
+## Signed decision ledger
 
 The signed record of every examiner decision, kept for each case in `/var/lib/vhir/ledger/`, outside the case folder. Each decision to approve, reject, edit or re-attest is signed with the examiner's Ed25519 key and chained to the one before. `vhir review --verify` checks every decision without a passphrase. See the [vhir CLI](components/vhir-cli.md).
 
