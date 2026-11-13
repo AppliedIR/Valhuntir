@@ -2961,11 +2961,18 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
     }
     blocks = [Path(os.path.realpath(rc)) for rc in files]
     zshrc = Path(os.path.realpath(Path.home() / ".zshrc"))  # old lines only
-    for rc in blocks + [zshrc] * (zshrc.exists() and zshrc not in blocks):
+    rcs = blocks + [zshrc] * (zshrc.exists() and zshrc not in blocks)
+    keep = {}  # an older install's cases folder line: the env may lack it
+    for rc in rcs:
+        with contextlib.suppress(OSError):
+            for x in _rc_lines(rc) if rc.exists() else []:
+                if x.startswith("export VHIR_CASES_DIR=") and _OLD_RC.match(x):
+                    keep["VHIR_CASES_DIR"] = x.rstrip("\r\n") + "\n"
+    for rc in rcs:
         try:
             lines = _rc_lines(rc) if rc.exists() else []
             i, j = _block_span(lines)
-            cur = {x[7:].partition("=")[0]: x for x in lines[i:j]}
+            cur = {**keep, **{x[7:].partition("=")[0]: x for x in lines[i:j]}}
             body = [cur.get(n, "") if v is None else f"export {n}={q(v)}\n"
                     for n, v in want.items() if v != ""]  # fmt: skip
             rest = [x for x in lines[:i] + lines[j:] if not _OLD_RC.match(x)]
