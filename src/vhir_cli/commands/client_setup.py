@@ -2298,15 +2298,8 @@ def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
         if before and before["source"] == "operator" and m not in given:
             windows[m] = before
             continue
-        if listed is not None and m not in listed:
-            if setup:
-                sys.exit(
-                    f"Error: {m} is not served by {url}; served: {', '.join(listed)}."
-                )
-            if before:
-                windows[m] = before
-                print(kept + f"{m} is no longer listed by {url}.")
-            continue
+        if setup and listed is not None and m not in listed:
+            sys.exit(f"Error: {m} is not served by {url}; served: {', '.join(listed)}.")
         n, source = (listed or {}).get(m), "server field"
         if listed is not None and not (isinstance(n, int) and n > 0):
             n, source = _probe(url, m), "probe"
