@@ -2954,8 +2954,9 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
         "VHIR_EXAMINER": examiner,
         "CODEX_CA_CERTIFICATE": ca,
     }
-    for rc in files:
-        rc = Path(os.path.realpath(rc))
+    blocks = [Path(os.path.realpath(rc)) for rc in files]
+    zshrc = Path(os.path.realpath(Path.home() / ".zshrc"))  # old lines only
+    for rc in blocks + [zshrc] * (zshrc.exists() and zshrc not in blocks):
         try:
             lines = _rc_lines(rc) if rc.exists() else []
             i, j = _block_span(lines)
@@ -2964,9 +2965,11 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
                     for n, v in want.items() if v != ""]  # fmt: skip
             rest = [x for x in lines[:i] + lines[j:] if not _OLD_RC.match(x)]
             new = [f"{_BEGIN}\n", path, *body, f"{_END}\n", *rest]
+            new = new if rc in blocks else rest
             if new != lines:
                 _rewrite_rc(rc, new)
-                print(f"  Shell:     {rc} has Valhuntir's block; open a new terminal.")
+                did = "has Valhuntir's block" if rc in blocks else "lost old lines"
+                print(f"  Shell:     {rc} {did}; open a new terminal.")
         except OSError as e:
             print(f"  Note: {rc} couldn't be changed ({e}).")
 

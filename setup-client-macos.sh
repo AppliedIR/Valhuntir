@@ -100,6 +100,13 @@ EOF
         cmp -s "$tmp" "$rc" || cat "$tmp" > "$rc"
         rm -f "$tmp"
     done
+    local z="$HOME/.zshrc"  # an older install wrote here: its old lines go, it gets no block
+    if [[ -f "$z" && ! "$z" -ef "$HOME/.zshenv" && ! "$z" -ef "$HOME/.bashrc" ]]; then
+        tmp=$(mktemp)
+        grep -Ev '  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$' "$z" > "$tmp" || true
+        cmp -s "$tmp" "$z" || cat "$tmp" > "$z"
+        rm -f "$tmp"
+    fi
     [[ -n "$rc" ]]
 }
 # Codex and Claude Code trust the gateway's self-signed CA only through their
