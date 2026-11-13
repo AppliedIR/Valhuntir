@@ -2870,7 +2870,11 @@ def deploy_codex_assets(
     status = _write_codex_profile(path, text)
     _codex_config_conflicts()
     if update:  # vhir update: the shell block is its last step
-        _write_shell_block(None, _codex_gateway_ca(servers, remote=False))
+        from vhir_cli.identity import get_examiner_identity
+
+        me = get_examiner_identity()  # the old export line goes, so pass its value on
+        who = me["examiner"] if me["examiner_source"] != "os_user" else None
+        _write_shell_block(who, _codex_gateway_ca(servers, remote=False))
     return status
 
 
