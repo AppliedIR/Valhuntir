@@ -2356,7 +2356,7 @@ def codex_catalog_path() -> Path:
 
 
 # Codex 0.158 refuses a catalog entry with no base instructions
-# (protocol/src/openai_models.rs:925-934): its own fallback text, vendored (NOTICE)
+# (protocol/src/openai_models.rs:925-934): its own fallback text, vendored (README.txt)
 CATALOG_INSTRUCTIONS = Path(__file__).parents[1] / "data" / "codex" / "prompt.md"
 CODEX_TOOL_OUTPUT_TOKENS = 25000  # as Claude Code's MCP output default
 
