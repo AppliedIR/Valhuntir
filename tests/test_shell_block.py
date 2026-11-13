@@ -385,3 +385,17 @@ def test_an_older_installs_zshrc_lines_go_and_it_gets_no_block(sh, link):
     else:
         rest = ZSHRC + '\neval "$(register-python-argcomplete vhir)"\n'
         assert sh.zshrc.read_text() == rest and _block(sh.zshenv)
+
+
+@pytest.mark.parametrize("where", [".bashrc", ".zshrc"])
+def test_an_update_keeps_the_old_installs_cases_folder(sh, monkeypatch, where):
+    _setup(sift="https://127.0.0.1:4508")
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    (sh.home / where).write_text((SKEL if where == ".bashrc" else ZSHRC) + OLD)
+    monkeypatch.delenv("VHIR_CASES_DIR")  # the old line is all that names it
+    cs.deploy_codex_assets()
+    for rc in (sh.rc, sh.zshenv):
+        assert 'export VHIR_CASES_DIR="/old/cases"' in _block(rc)
+    assert "VHIR_CASES_DIR" not in (sh.home / where).read_text().split(END)[-1]
+    assert _src(sh).splitlines()[1].startswith("/old/cases|")
