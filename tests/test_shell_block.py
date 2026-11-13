@@ -344,3 +344,30 @@ def test_no_endpoints_writes_no_block(sh, monkeypatch):  # i-c
 def test_the_markers_are_the_same_text_everywhere(path):  # 003n
     lines = (Path(__file__).parent.parent / path).read_text().splitlines()
     assert lines.count(BEGIN) >= 1 and lines.count(END) >= 1
+
+
+# --- an update from an install with no block keeps the examiner ----------------
+
+
+@pytest.mark.parametrize("source", ["env", "config"])
+def test_an_update_keeps_the_old_installs_examiner(sh, monkeypatch, source):
+    _setup(sift="https://127.0.0.1:4508")
+    sh.rc.write_text(SKEL + OLD.replace('"old"', '"alice"'))  # the old version's lines
+    for var in ("VHIR_EXAMINER", "VHIR_ANALYST"):
+        monkeypatch.delenv(var, raising=False)
+    if source == "env":  # the old line, read by the terminal vhir update runs in
+        monkeypatch.setenv("VHIR_EXAMINER", "alice")
+    else:
+        (sh.home / ".vhir").mkdir(exist_ok=True)
+        (sh.home / ".vhir" / "config.yaml").write_text("examiner: alice\n")
+    cs.deploy_codex_assets()
+    assert "export VHIR_EXAMINER='alice'" in _block(sh.rc)
+    assert 'export VHIR_EXAMINER="alice"' not in sh.rc.read_text()
+
+
+def test_an_update_with_no_examiner_set_keeps_the_blocks_line(sh, monkeypatch):
+    _setup(examiner="ex1", sift="https://127.0.0.1:4508")
+    for var in ("VHIR_EXAMINER", "VHIR_ANALYST"):
+        monkeypatch.delenv(var, raising=False)
+    cs.deploy_codex_assets()
+    assert "export VHIR_EXAMINER='ex1'" in _block(sh.rc)
