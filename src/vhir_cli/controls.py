@@ -69,7 +69,8 @@ ROWS = (
         (CLAUDE, CODEX),
         "the listed ways to delete or overwrite case records with a shell command",
         "interpreters, editors, tee and scripts: a best-effort check, not a boundary; "
-        "for Codex, an apply_patch is checked by the paths its headers name, and a "
+        "for Codex, an apply_patch is checked by the paths its headers name (through "
+        "the shell: absolute paths, or after a cd to an absolute directory), and a "
         "relative path is read against the session's folder, so a command run in "
         "another folder isn't checked correctly",
     ),
