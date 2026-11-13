@@ -80,3 +80,43 @@ vhir approve --reattest --all            # Every item it applies to
 ```
 
 A LAN examiner who enrolled at the SIFT terminal uses `vhir enrol --name <examiner> --upgrade` for a 0.6 passphrase.
+
+## 6. Knowledge index
+
+Knowledge search reads two stores under `~/.vhir/src/sift-mcp/packages/forensic-rag/data/` (or `$RAG_INDEX_DIR` when it is set): the shipped forensic sources in `chroma/`, and your own knowledge-folder documents in `user/`. When one of them can't be used, the AI's knowledge-search replies say what is missing and point here. To see the state yourself:
+
+```bash
+~/.vhir/venv/bin/python -m rag_mcp.status
+```
+
+**Knowledge search is unavailable, or lacks its forensic sources.** Download the index again. Set `GITHUB_TOKEN` first, since GitHub can refuse unauthenticated downloads:
+
+```bash
+~/.vhir/venv/bin/python -m rag_mcp.scripts.download_index
+```
+
+Your own documents are kept. Then restart the knowledge-search backend, so it opens the new index:
+
+```bash
+vhir service restart forensic-rag-mcp
+```
+
+If the download says `Nothing was downloaded or changed`, your own documents' store is broken: follow the next step, then download again.
+
+**Your own documents are missing from search, or may be.** Rebuild their store from your knowledge folder:
+
+```bash
+~/.vhir/venv/bin/python -m rag_mcp.refresh --skip-online
+```
+
+Knowledge search uses the rebuilt store on its next call. If the refresh fails, or the AI still reports your documents missing, move the store aside, rebuild it, and restart the knowledge-search backend:
+
+```bash
+mv ~/.vhir/src/sift-mcp/packages/forensic-rag/data/user ~/.vhir/src/sift-mcp/packages/forensic-rag/data/user.bad
+~/.vhir/venv/bin/python -m rag_mcp.refresh --skip-online
+vhir service restart forensic-rag-mcp
+```
+
+Delete `user.bad` once search shows your documents again.
+
+**Filtered search results are incomplete.** The AI reports this when it searches with a filter while a refresh or download is still writing the index. Let a running refresh or download finish. If the AI still reports it, run the refresh in the previous step: it completes an update that stopped part way.
