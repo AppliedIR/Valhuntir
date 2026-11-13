@@ -3709,6 +3709,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
     lines.append("  list:")
     lines.append("    - spec: vhir-investigation")
     lines.append('      name: "Valhuntir Investigation"')
+    lines.append('      label: "Valhuntir Investigation"')
     lines.append("      preset:")
     lines.append(
         '        endpoint: "anthropic"  # change if using azureOpenAI, bedrock, etc.'

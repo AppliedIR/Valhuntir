@@ -471,6 +471,7 @@ class TestCmdSetupClient:
             "allowedAddresses": ["127.0.0.1:9", "192.168.1.20:4624"]
         }
         assert doc["interface"] == {"mcpServers": {"create": False}}
+        assert doc["modelSpecs"]["list"][0]["label"] == "Valhuntir Investigation"
         assert all(e["requiresOAuth"] is False for e in doc["mcpServers"].values())
         assert "zeltser-ir-writing" in doc["mcpServers"]
         assert "Admin Panel" in capsys.readouterr().out
