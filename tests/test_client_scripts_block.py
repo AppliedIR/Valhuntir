@@ -251,3 +251,18 @@ def test_the_prompt_answer_is_slugged_and_never_runs(run, script):  # 003s-f
     _shells(run)
     _install(run, script, examiner="", answer="o'brien $x")
     assert _env(run).split("|")[0] == "o-brien--x" and not (run.home / "pwned").exists()
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["file", "linked-to-zshenv"])
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_an_older_installs_zshrc_lines_go_and_it_gets_no_block(run, script, link):
+    _shells(run, zsh=True)
+    zshrc = run.home / ".zshrc"
+    if link:  # one file: it holds the block, and the block stays
+        zshrc.symlink_to(run.home / ".zshenv")
+    zshrc.write_text(ZSHRC + OLD)
+    _install(run, script)
+    if link:
+        assert "export VHIR_EXAMINER='ex1'" in _block(run.home / ".zshenv")
+    else:
+        assert zshrc.read_text() == ZSHRC and _block(run.home / ".zshenv")

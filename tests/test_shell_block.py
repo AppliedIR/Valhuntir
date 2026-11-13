@@ -371,3 +371,17 @@ def test_an_update_with_no_examiner_set_keeps_the_blocks_line(sh, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     cs.deploy_codex_assets()
     assert "export VHIR_EXAMINER='ex1'" in _block(sh.rc)
+
+
+@pytest.mark.parametrize("link", [False, True], ids=["file", "linked-to-zshenv"])
+def test_an_older_installs_zshrc_lines_go_and_it_gets_no_block(sh, link):
+    _zsh(sh)
+    if link:  # one file: it holds the block, and the block stays
+        sh.zshrc.symlink_to(sh.zshenv)
+    sh.zshrc.write_text(ZSHRC + OLD)
+    _setup(sift="https://127.0.0.1:4508")
+    if link:
+        assert f"export CODEX_CA_CERTIFICATE='{sh.ca}'" in _block(sh.zshenv)
+    else:
+        rest = ZSHRC + '\neval "$(register-python-argcomplete vhir)"\n'
+        assert sh.zshrc.read_text() == rest and _block(sh.zshenv)
