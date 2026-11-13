@@ -7,6 +7,7 @@ counted twice. Values are synthetic."""
 import json
 
 import pytest
+
 from vhir_cli.commands.audit_cmd import audit_summary_data
 
 from .test_audit_cmd import case_dir  # noqa: F401 (a fixture)
