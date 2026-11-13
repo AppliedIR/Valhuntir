@@ -2251,15 +2251,10 @@ _SOURCE = {"probe": "measured from the server's limit error"}
 def _codex_provider(args, client: str, store: bool) -> dict | None:
     """The open-weight server for Codex's profile: --provider-url and --model,
     each over its stored value (store: kept in the manifest, so a flagless
-    rerun and vhir update write them again), with each model's context window.
-    Refused for another client before anything is written or asked."""
+    rerun and vhir update write them again), with each model's context window."""
     url, models = getattr(args, "provider_url", None), getattr(args, "model", None)
     sizes = getattr(args, "model_context_window", None) or []
     if client != "codex":
-        flag = "--provider-url" if url else "--model" if models else None
-        flag = flag or ("--model-context-window" if sizes else None)
-        if flag:
-            sys.exit(f"Error: {flag} is Codex only. Nothing was written.")
         return None
     stored = _manifest_get("codex_provider") if store else None
     provider = dict(stored) if isinstance(stored, dict) else {}

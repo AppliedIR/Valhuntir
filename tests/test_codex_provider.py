@@ -112,14 +112,3 @@ def test_a_server_wanting_a_key_is_named(box, server, capsys, status):  # 001g
     out = capsys.readouterr().out
     assert out.count(f"{server.url}/v1 requires a key; Valhuntir 0.6.6.2 does not") == 1
     assert "needs the Responses API" not in out
-
-
-@pytest.mark.parametrize("flag", ["--provider-url", "--model"])
-def test_another_client_is_refused_the_flags(box, server, capsys, flag):  # 001j
-    before = {p: p.read_bytes() for p in box.home.rglob("*") if p.is_file()}
-    args = ["setup", "client", "--client=claude-code", "-y", flag, server.url + "/v1"]
-    with pytest.raises(SystemExit) as e:
-        cs.cmd_setup_client(build_parser().parse_args(args), {"examiner": "a"})
-    assert e.value.code not in (0, None) and f"{flag} is Codex only" in str(e.value)
-    assert {p: p.read_bytes() for p in box.home.rglob("*") if p.is_file()} == before
-    assert server.log == []
