@@ -14,7 +14,6 @@ Supports multiple view modes:
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 import sys
@@ -181,8 +180,6 @@ def _show_findings_table(case_dir: Path) -> None:
 
 def _backend_audit_file():
     """sift-common's is_backend_audit_file at call time, or None without it."""
-    if importlib.util.find_spec("sift_common") is None:
-        return None
     try:
         from sift_common import provenance
     except ImportError:

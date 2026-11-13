@@ -7,12 +7,13 @@ file-identity log), [SHELL] in any other file, and [LOG] when that check
 can't be made. Lines without an audit_id are never indexed. The lines have
 the shapes the audit hooks and the backends write; values are synthetic."""
 
-import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
+
 from vhir_cli.case_io import load_audit_index
 from vhir_cli.commands.review import _print_evidence_chain
 
@@ -135,10 +136,8 @@ def test_other_ids_are_mcp_only_in_a_backends_file(tmp_path, capsys, name, aid, 
     assert _label(case, capsys, aid) == want
 
 
-def _no_find_spec(monkeypatch):
-    real = importlib.util.find_spec
-    spec = lambda n, *a: None if n == "sift_common" else real(n, *a)  # noqa: E731
-    monkeypatch.setattr(importlib.util, "find_spec", spec)
+def _no_sift_common(monkeypatch):
+    monkeypatch.setitem(sys.modules, "sift_common", None)  # its import fails
 
 
 def _no_check(monkeypatch):
@@ -147,7 +146,7 @@ def _no_check(monkeypatch):
     monkeypatch.delattr(provenance, "is_backend_audit_file")
 
 
-@pytest.mark.parametrize("without", [_no_find_spec, _no_check])
+@pytest.mark.parametrize("without", [_no_sift_common, _no_check])
 @pytest.mark.parametrize(
     "name, aid", [("codex", SIFT), ("sift-mcp", SIFT), ("file-identity", FID)]
 )
