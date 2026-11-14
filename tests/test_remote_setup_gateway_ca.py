@@ -2,9 +2,10 @@
 the SIFT's own CA, through the real health probe and service discovery.
 
 The client trusts the CA the client setup scripts use: CA_CERT when it is set,
-else ~/.vhir/tls/ca-cert.pem, else the system store. It never connects
-unverified, so a gateway it can't verify never gets the bearer, and a
-certificate failure says so with the way to fix it. Local setup keeps its own
+else ~/.vhir/tls/ca-cert.pem, else the system store. Its direct request to
+the gateway is verified, so a gateway it can't verify never gets the bearer
+from that request (a redirect is a separate matter), and a certificate
+failure says so with the way to fix it. Local setup keeps its own
 context, the permissive one included.
 
 The gateway is a stand-in over TLS on loopback whose certificate is signed by
