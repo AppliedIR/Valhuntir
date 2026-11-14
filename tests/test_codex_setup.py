@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_remote_setup_gateway_ca import _ca
 from vhir_cli.commands import client_setup as cs
 
 tomllib = pytest.importorskip("tomllib")
@@ -681,7 +682,7 @@ def test_remote_codex_trusts_the_ca_copied_from_the_sift(laptop, monkeypatch, ca
     assert "copy the SIFT's ~/.vhir/tls/ca-cert.pem" in capsys.readouterr().out
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     _remote()
     assert _ca_lines(rc) == [f"export CODEX_CA_CERTIFICATE='{ca}'"]
 
@@ -740,7 +741,7 @@ def test_remote_claude_code_trusts_the_ca_copied_from_the_sift(
     assert "If Claude Code can't connect" in out and "~/.vhir/tls/ca-cert.pem" in out
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     _remote(client="claude-code")
     assert got[-1] == str(ca)
     assert "If Claude Code can't connect" not in capsys.readouterr().out
@@ -759,7 +760,7 @@ def test_remote_claude_code_trusts_the_ca_without_the_assets_checkout(
     monkeypatch.setattr(cs, "_find_claude_code_assets", lambda: None)
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     proj = laptop.home / "case"
     proj.mkdir()
     monkeypatch.chdir(proj)
@@ -794,7 +795,7 @@ def test_remote_claude_code_keeps_a_users_own_ca_in_user_settings(
         monkeypatch.setattr(cs, "_find_claude_code_assets", lambda: None)
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     user = laptop.home / ".claude" / "settings.json"
     user.parent.mkdir(parents=True, exist_ok=True)
     user.write_text('{"env": {"NODE_EXTRA_CA_CERTS": "/corp.pem"}}\n')
@@ -830,7 +831,7 @@ def test_remote_ca_is_added_when_user_settings_name_no_bundle(
     monkeypatch.setattr(cs, "_find_claude_code_assets", lambda: None)
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     if user_text is not None:
         user = laptop.home / ".claude" / "settings.json"
         user.parent.mkdir(parents=True, exist_ok=True)
@@ -848,7 +849,7 @@ def test_remote_ca_already_in_user_settings_writes_nothing(laptop, monkeypatch):
     monkeypatch.setattr(cs, "_find_claude_code_assets", lambda: None)
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("-----BEGIN CERTIFICATE-----\n")
+    _ca(ca.parent, "ca-cert")
     user = laptop.home / ".claude" / "settings.json"
     user.parent.mkdir(parents=True, exist_ok=True)
     user.write_text(json.dumps({"env": {"NODE_EXTRA_CA_CERTS": str(ca)}}))
@@ -925,7 +926,7 @@ def test_uninstall_removes_the_ca_line_and_keeps_the_rest(laptop, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     ca = laptop.home / ".vhir" / "tls" / "ca-cert.pem"
     ca.parent.mkdir(parents=True)
-    ca.write_text("x")
+    _ca(ca.parent, "ca-cert")
     rc = laptop.home / ".bashrc"
     rc.write_text("alias x=y\n")
     _remote()
