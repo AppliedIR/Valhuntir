@@ -662,12 +662,12 @@ def laptop(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cs, "_fetch_raw", lambda rel: served[rel].encode() if rel in served else None
     )
-    monkeypatch.setattr(cs, "_probe_health_with_auth", lambda u, t: {"status": "ok"})
+    monkeypatch.setattr(cs, "_probe_health_with_auth", lambda *a, **k: {"status": "ok"})
     started = {"forensic-mcp": True, "sift-mcp": True, WIN: True}
     monkeypatch.setattr(
         cs,
         "_discover_services",
-        lambda url, token: [{"name": n, "started": s} for n, s in started.items()],
+        lambda *a, **k: [{"name": n, "started": s} for n, s in started.items()],
     )
     return types.SimpleNamespace(
         home=home,

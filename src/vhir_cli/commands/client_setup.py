@@ -1019,15 +1019,15 @@ def _generate_config(client: str, servers: dict, examiner: str, gateway=None) ->
 
         remote_ca = None
         if not sift and _gateway_uses_https(servers):
-            from vhir_cli.gateway import find_ca_cert
+            from vhir_cli.gateway import remote_ca_cert
 
-            remote_ca = find_ca_cert()
+            remote_ca = remote_ca_cert()
             if not remote_ca:
                 print(
                     "  Note: the gateway uses https. If Claude Code can't connect to "
                     "it, copy the SIFT's ~/.vhir/tls/ca-cert.pem to "
-                    "~/.vhir/tls/ca-cert.pem here and run this again: vhir then has "
-                    "Claude Code trust it."
+                    "~/.vhir/tls/ca-cert.pem here (or set CA_CERT to its path) and run "
+                    "this again: vhir then has Claude Code trust it."
                 )
         settings = _deploy_claude_code_assets(Path.cwd(), remote_ca=remote_ca)
         if remote_ca and not settings:  # no assets: the CA step still runs
@@ -3008,17 +3008,18 @@ def _codex_gateway_ca(servers: dict, remote: bool) -> str | None:
     (CODEX_CA_CERTIFICATE, else SSL_CERT_FILE): its profile can't name one,
     and without it every gateway backend fails with "error sending request".
     Returns it for the shell block ("" none, None keep the block's)."""
-    from vhir_cli.gateway import find_ca_cert, local_gateway_ca_cert
+    from vhir_cli.gateway import local_gateway_ca_cert, remote_ca_cert
 
     if not _gateway_uses_https(servers):
         return ""
-    ca = find_ca_cert() if remote else local_gateway_ca_cert()
+    ca = remote_ca_cert() if remote else local_gateway_ca_cert()
     if not ca:
         if remote:
             print(
                 "  Note: the gateway uses https. If Codex can't connect to it, "
                 "copy the SIFT's ~/.vhir/tls/ca-cert.pem to ~/.vhir/tls/ca-cert.pem "
-                "here and run this again: vhir then has Codex trust it."
+                "here (or set CA_CERT to its path) and run this again: vhir then has "
+                "Codex trust it."
             )
         return ""
     if sys.platform == "win32":
@@ -4218,16 +4219,29 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
             sys.exit(1)
         token = _prompt("Bearer token", "")
 
-    # 3. Test connectivity
-    print(f"\nConnecting to {gateway_url} ...")
-    health = _probe_health_with_auth(gateway_url, token)
-    if health is None:
-        print(f"ERROR: Cannot reach gateway at {gateway_url}", file=sys.stderr)
-        sys.exit(1)
-    print(f"  Gateway status: {health.get('status', 'unknown')}")
+    # 3. Test connectivity, verifying the gateway as the client scripts do
+    from vhir_cli.gateway import GatewayCertError, remote_ssl_context
 
-    # 4. Discover backends via service management API
-    services = _discover_services(gateway_url, token)
+    print(f"\nConnecting to {gateway_url} ...")
+    try:
+        ctx = remote_ssl_context() if gateway_url.startswith("https") else None
+        health = _probe_health_with_auth(gateway_url, token, ssl_ctx=ctx)
+        if health is None:
+            print(f"ERROR: Cannot reach gateway at {gateway_url}", file=sys.stderr)
+            sys.exit(1)
+        print(f"  Gateway status: {health.get('status', 'unknown')}")
+
+        # 4. Discover backends via service management API
+        services = _discover_services(gateway_url, token, ssl_ctx=ctx)
+    except GatewayCertError as e:
+        print(
+            f"ERROR: Couldn't verify the gateway's TLS certificate at {gateway_url}: "
+            f"{e}. Copy the SIFT's ~/.vhir/tls/ca-cert.pem to "
+            "~/.vhir/tls/ca-cert.pem here (or set CA_CERT to its path) and run "
+            "this again.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     if services is None:
         print("ERROR: Failed to discover services from gateway.", file=sys.stderr)
         sys.exit(1)
@@ -4320,8 +4334,26 @@ def _format_server_entry(client: str, url: str, token: str | None) -> dict:
     return entry
 
 
-def _probe_health_with_auth(base_url: str, token: str | None) -> dict | None:
-    """Probe /health with optional bearer token. Returns parsed dict or None."""
+def _raise_if_cert_failure(err: OSError) -> None:
+    """Raise GatewayCertError when err is a TLS failure (urlopen wraps it in
+    URLError), so remote setup says so instead of "Cannot reach gateway"."""
+    import ssl
+    import urllib.error
+
+    from vhir_cli.gateway import GatewayCertError
+
+    reason = err.reason if isinstance(err, urllib.error.URLError) else err
+    if isinstance(reason, ssl.SSLError):
+        raise GatewayCertError(str(reason)) from err
+
+
+def _probe_health_with_auth(
+    base_url: str, token: str | None, ssl_ctx=None
+) -> dict | None:
+    """Probe /health with optional bearer token. Returns parsed dict or None.
+
+    ssl_ctx None uses the local gateway's context. A given one (remote setup)
+    is used as is, and a TLS failure through it raises GatewayCertError."""
     import urllib.request
 
     from vhir_cli.gateway import get_local_ssl_context
@@ -4333,23 +4365,26 @@ def _probe_health_with_auth(base_url: str, token: str | None) -> dict | None:
             req.add_header("Authorization", f"Bearer {token}")
         kwargs: dict = {"timeout": 5}
         if base_url.startswith("https"):
-            ssl_ctx = get_local_ssl_context()
-            if ssl_ctx is not None:
-                kwargs["context"] = ssl_ctx
+            ctx = ssl_ctx if ssl_ctx is not None else get_local_ssl_context()
+            if ctx is not None:
+                kwargs["context"] = ctx
         with urllib.request.urlopen(req, **kwargs) as resp:
             if resp.status == 200:
                 import json as _json
 
                 return _json.loads(resp.read())
-    except OSError:
-        pass
+    except OSError as e:
+        if ssl_ctx is not None:
+            _raise_if_cert_failure(e)
     except Exception:
         pass
     return None
 
 
-def _discover_services(base_url: str, token: str | None) -> list | None:
-    """GET /api/v1/services and return the services list, or None on failure."""
+def _discover_services(base_url: str, token: str | None, ssl_ctx=None) -> list | None:
+    """GET /api/v1/services and return the services list, or None on failure.
+
+    ssl_ctx as in _probe_health_with_auth."""
     import urllib.request
 
     from vhir_cli.gateway import get_local_ssl_context
@@ -4361,17 +4396,18 @@ def _discover_services(base_url: str, token: str | None) -> list | None:
             req.add_header("Authorization", f"Bearer {token}")
         kwargs: dict = {"timeout": 5}
         if base_url.startswith("https"):
-            ssl_ctx = get_local_ssl_context()
-            if ssl_ctx is not None:
-                kwargs["context"] = ssl_ctx
+            ctx = ssl_ctx if ssl_ctx is not None else get_local_ssl_context()
+            if ctx is not None:
+                kwargs["context"] = ctx
         with urllib.request.urlopen(req, **kwargs) as resp:
             if resp.status == 200:
                 import json as _json
 
                 data = _json.loads(resp.read())
                 return data.get("services", [])
-    except OSError:
-        pass
+    except OSError as e:
+        if ssl_ctx is not None:
+            _raise_if_cert_failure(e)
     except Exception:
         pass
     return None

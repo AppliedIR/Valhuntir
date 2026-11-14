@@ -100,7 +100,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cs,
         "_discover_services",
-        lambda url, token: (
+        lambda *a, **k: (
             [{"name": n, "started": True} for n in BACKENDS] if gateway["up"] else None
         ),
     )
@@ -409,11 +409,11 @@ def laptop(tmp_path, monkeypatch):
         return served[rel].encode() if rel in served else None
 
     monkeypatch.setattr(cs, "_fetch_raw", fetch)
-    monkeypatch.setattr(cs, "_probe_health_with_auth", lambda u, t: {"status": "ok"})
+    monkeypatch.setattr(cs, "_probe_health_with_auth", lambda *a, **k: {"status": "ok"})
     monkeypatch.setattr(
         cs,
         "_discover_services",
-        lambda url, token: [{"name": n, "started": True} for n in BACKENDS],
+        lambda *a, **k: [{"name": n, "started": True} for n in BACKENDS],
     )
     return types.SimpleNamespace(
         home=home,

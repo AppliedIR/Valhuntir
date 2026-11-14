@@ -27,7 +27,7 @@ def test_the_opensearch_entry_runs_isolated(tmp_path, monkeypatch):
     manifest.parent.mkdir()
     manifest.write_text('{"client": "codex"}')
     seen = {}
-    monkeypatch.setattr(cs, "_discover_services", lambda url, token: [])
+    monkeypatch.setattr(cs, "_discover_services", lambda *a, **k: [])
     monkeypatch.setattr(cs, "_read_local_token", lambda: None)
     monkeypatch.setattr(
         importlib.util,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import ssl
 import time
 import urllib.error
@@ -122,6 +123,37 @@ def find_ca_cert() -> str | None:
     if ca_path.exists():
         return str(ca_path)
     return None
+
+
+class GatewayCertError(Exception):
+    """A remote gateway's TLS certificate can't be verified, or the CA to
+    verify it with can't be loaded."""
+
+
+def remote_ca_cert() -> str | None:
+    """The CA a client of a remote gateway trusts, as the client setup scripts
+    choose it: CA_CERT when set (a relative path is taken against the current
+    folder), else ~/.vhir/tls/ca-cert.pem, else None (the system store)."""
+    ca = os.environ.get("CA_CERT", "")
+    if ca:
+        return str(Path.cwd() / ca)
+    return find_ca_cert()
+
+
+def remote_ssl_context() -> ssl.SSLContext:
+    """A verifying context for a remote gateway: remote_ca_cert() when there is
+    one, else the system store. Never unverified, unlike the local context:
+    a CA that won't load raises GatewayCertError."""
+    ctx = ssl.create_default_context()
+    ca = remote_ca_cert()
+    if ca:
+        try:
+            ctx.load_verify_locations(ca)
+        except (ssl.SSLError, OSError) as e:
+            raise GatewayCertError(
+                f"the CA certificate {ca} can't be loaded ({e})"
+            ) from e
+    return ctx
 
 
 def local_gateway_ca_cert() -> str | None:

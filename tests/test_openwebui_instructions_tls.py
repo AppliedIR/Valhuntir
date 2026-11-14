@@ -218,10 +218,10 @@ def test_the_instructions_request_trusts_only_the_servers_own_check(
         monkeypatch.setattr(
             cs,
             "_discover_services",
-            lambda url, token: [{"name": n, "started": True} for n in served],
+            lambda *a, **k: [{"name": n, "started": True} for n in served],
         )
         monkeypatch.setattr(
-            cs, "_probe_health_with_auth", lambda u, t: {"status": "ok"}
+            cs, "_probe_health_with_auth", lambda *a, **k: {"status": "ok"}
         )
         url = "https://127.0.0.1:99999" if where == "bad-port" else other.url
         token = WT_TOKEN if name == "wintools-mcp" else RX_TOKEN

@@ -108,7 +108,7 @@ def bed(tmp_path, monkeypatch, stub_check):  # noqa: F811 (the fixture)
         monkeypatch,
         client_setup,
         "_discover_services",
-        lambda url, token: [{"name": n, "started": True} for n in BACKENDS],
+        lambda *a, **k: [{"name": n, "started": True} for n in BACKENDS],
     )
     stub(monkeypatch, cc, "codex_controls_state", lambda *a, **kw: "off")
     stub(monkeypatch, cc, "state_lines", lambda *a, **kw: [])
