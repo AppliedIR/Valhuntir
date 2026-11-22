@@ -175,6 +175,16 @@ UNIT_STATES = {
         [OOM],
         False,
     ),
+    "control: a continued MemoryMax line just before [Install]: OOMPolicy stays in [Service]": (
+        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+            "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\n"
+        ),
+        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+            "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\nOOMPolicy=continue\n"
+        ),
+        [OOM],
+        False,
+    ),
     "no MemoryMax line: OOMPolicy added in [Service]": (
         UNIT_0661.replace("MemoryMax=4G\n", ""),
         UNIT_0661.replace("MemoryMax=4G\n", "").replace(
