@@ -229,6 +229,12 @@ UNIT_STATES = {
         [],
         False,
     ),
+    "control: MemoryMax = 4G with spaces, not the installer's line: kept, OOMPolicy added": (
+        UNIT_0661.replace("MemoryMax=4G", "MemoryMax = 4G"),
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax = 4G\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
     "control: already 75% and continue": (UNIT_NEW, None, [], False),
     "control: user 8G with an OOMPolicy line": (
         UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=8G\nOOMPolicy=stop\n"),
