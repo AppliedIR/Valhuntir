@@ -1288,13 +1288,45 @@ def _under_an_older_update() -> bool:
     return running is not None and not hasattr(running, "_ensure_signing_dirs")
 
 
+def _move_memory_lines(lines: list[str]) -> list[str]:
+    """In the unit's [Service] section, MemoryMax=4G (what installers up to
+    v0.6.6.1 wrote) becomes 75%, and OOMPolicy=continue is added when the
+    section has no OOMPolicy line, so one tool child killed for memory no
+    longer stops the gateway. Any other MemoryMax and any OOMPolicy are the
+    user's and stay. Edits ``lines`` in place; returns what changed, for the
+    "Updated:" line."""
+    heads = [i for i, ln in enumerate(lines) if ln.startswith("[")]
+    start = next((i for i in heads if lines[i].strip() == "[Service]"), None)
+    if start is None:
+        return []
+    end = next((i for i in heads if i > start), len(lines))
+    keys = {i: lines[i].split("=", 1)[0].strip() for i in range(start + 1, end)}
+    mem = [i for i, k in keys.items() if k == "MemoryMax"]
+    parts = []
+    for i in mem:
+        body = lines[i].rstrip("\r\n")
+        if body == "MemoryMax=4G":
+            lines[i] = "MemoryMax=75%" + lines[i][len(body) :]
+            parts.append("MemoryMax 4G to 75%")
+    if "OOMPolicy" not in keys.values():
+        filled = [i for i in keys if lines[i].strip()]
+        at = (mem or filled or [start])[-1]
+        if not lines[at].endswith("\n"):
+            lines[at] += "\n"
+        lines.insert(at + 1, "OOMPolicy=continue\n")
+        parts.append("added OOMPolicy=continue")
+    return parts
+
+
 def _isolate_gateway_launchers() -> list[Path]:
     """Add -I to the gateway launch line in the files setup-sift.sh writes
     (~/.vhir/start-gateway.sh and the user unit), so the gateway never imports
-    from the directory it starts in. setup-sift.sh rewrites both files whole
-    on every run; here only the generated line changes. A line that differs
-    (edited by the user) is left with a notice. Keeps the file's mode and a
-    symlink. Never raises: an older vhir update runs this unguarded.
+    from the directory it starts in, and move the unit's memory lines to the
+    ones the installer writes (_move_memory_lines). setup-sift.sh rewrites
+    both files whole on every run; here only the generated lines change. A
+    launch line that differs (edited by the user) is left with a notice; its
+    unit's memory lines still move. One write per file; keeps the file's mode
+    and a symlink. Never raises: an older vhir update runs this unguarded.
     Returns the files rewritten. Inside an older vhir's update, the signing
     folders are made here first."""
     import re
@@ -1321,34 +1353,34 @@ def _isolate_gateway_launchers() -> list[Path]:
                 continue
             lines = path.read_bytes().decode().splitlines(keepends=True)
             launch = [i for i, ln in enumerate(lines) if "-m sift_gateway" in ln]
-            if not launch or all(
-                " -I " in lines[i].split("-m sift_gateway")[0] for i in launch
-            ):
-                continue  # no launch line, or already isolated
-            changed = False
-            for i in launch:
-                body = lines[i].rstrip("\n")
-                m = generated.fullmatch(body)
-                if m:
-                    lines[i] = f"{m[1]} -I {m[2]}" + lines[i][len(body) :]
-                    changed = True
-            if not changed:
-                if path in _LAUNCHERS_NOTED:
-                    continue
-                _LAUNCHERS_NOTED.add(path)
-                print(
-                    f"  Note: {path} has a gateway launch line Valhuntir didn't write;"
-                    " add -I after its python (python -I -m sift_gateway) so the gateway"
-                    " never imports from the directory it starts in."
-                )
+            if not launch:
                 continue
+            parts = []
+            if not all(" -I " in lines[i].split("-m sift_gateway")[0] for i in launch):
+                for i in launch:
+                    body = lines[i].rstrip("\n")
+                    m = generated.fullmatch(body)
+                    if m:
+                        lines[i] = f"{m[1]} -I {m[2]}" + lines[i][len(body) :]
+                        parts = ["added -I to the gateway launch line"]
+                if not parts and path not in _LAUNCHERS_NOTED:
+                    _LAUNCHERS_NOTED.add(path)
+                    print(
+                        f"  Note: {path} has a gateway launch line Valhuntir didn't"
+                        " write; add -I after its python (python -I -m sift_gateway)"
+                        " so the gateway never imports from the directory it starts in."
+                    )
+            if path.suffix == ".service":
+                parts += _move_memory_lines(lines)
+            if not parts:
+                continue  # nothing to change, or only the noted line
             mode = (
                 path.resolve() if path.is_symlink() else path
             ).stat().st_mode & 0o7777
             _replace_bytes(path, "".join(lines).encode(), mode)
             updated.append(path)
             _LAUNCHERS_UPDATED.append(path)
-            print(f"  Updated: {path} (added -I to the gateway launch line)")
+            print(f"  Updated: {path} ({', '.join(parts)})")
             if path.suffix == ".service":
                 try:
                     subprocess.run(
