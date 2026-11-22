@@ -223,6 +223,29 @@ def test_a_binding_no_folder_holds_is_applied_as_before(legacy):
     assert result.exit_code != 0
 
 
+def test_a_first_line_edited_to_bind_another_folder_is_tampered_not_bound_elsewhere(
+    legacy,
+):
+    """The original's signed first line, its case_uuid changed to a recorded
+    copy's: the line doesn't verify, so it's graded as an altered line, not
+    named as a chain bound to that copy."""
+    first = lambda: A._approve_specific(  # noqa: E731
+        legacy.case, ["F-tester-002"], IDENT, legacy.case / "cfg"
+    )
+    copy = _copy(legacy, "restore beside", first)
+    record_case_path(copy)
+    path = ledger.chain_path("C-1")
+    (line,) = [o for _, _, o in ledger.read_lines(path)]
+    assert line["case_uuid"] == _meta(legacy.case)["case_uuid"]
+    line["case_uuid"] = _meta(copy)["case_uuid"]
+    path.chmod(0o644)
+    path.write_text(json.dumps(line) + "\n")
+    result = verify_case(legacy.case)
+    assert _bound_lines(result) == []
+    assert _status(result, "F-tester-002") == "TAMPERED"
+    assert result.exit_code == 2
+
+
 def test_the_bound_folder_verifies_as_before(legacy):
     copy = _taken_over(legacy)
     result = verify_case(copy)
