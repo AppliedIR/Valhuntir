@@ -765,6 +765,37 @@ def test_no_restart_still_rewrites_and_says_when_it_applies(box, capsys):
     assert "takes effect at the next gateway restart" not in got.out
 
 
+def _launchers_0661(box):
+    """v0.6.6.1's files: already -I, but the unit still has MemoryMax=4G and
+    no OOMPolicy, so one tool child killed for memory stops the gateway."""
+    script, unit = _launchers(box)
+    script.write_text(script.read_text().replace('python" -m', 'python" -I -m'))
+    unit.write_text(
+        "[Service]\nExecStart=/v/bin/python -I -m sift_gateway --config /c.yaml\n"
+        "MemoryMax=4G\n"
+    )
+    return unit
+
+
+def test_update_moves_a_0661_units_memory_lines_before_the_restart(box):
+    unit = _launchers_0661(box)
+    calls, exited = _update(box, no_restart=False)
+    assert exited is None
+    assert unit.read_text().endswith("\nMemoryMax=75%\nOOMPolicy=continue\n")
+    order = [c[1:3] for c in calls if c[:1] == ["systemctl"]]
+    assert order.count(["--user", "daemon-reload"]) == 1
+    assert order.index(["--user", "daemon-reload"]) < order.index(["--user", "restart"])
+
+
+def test_no_restart_says_when_a_0661_units_memory_lines_apply(box, capsys):
+    unit = _launchers_0661(box)
+    calls, exited = _update(box, no_restart=True)
+    assert exited is None and "OOMPolicy=continue" in unit.read_text()
+    assert ["systemctl", "--user", "restart", "vhir-gateway"] not in calls
+    block = steps_block(capsys.readouterr().err)
+    assert any("takes effect at the next gateway restart" in line for line in block)
+
+
 def test_check_writes_nothing(box):
     script, unit = _launchers(box)
     before = (script.read_bytes(), unit.read_bytes())

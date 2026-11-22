@@ -1,11 +1,15 @@
-"""vhir update adds -I to the gateway's own launch lines on existing installs.
+"""vhir update adds -I to the gateway's own launch lines on existing installs,
+and moves the unit's generated memory lines to the ones the installer writes.
 
 setup-sift.sh writes ~/.vhir/start-gateway.sh and the vhir-gateway user unit,
 and runs the gateway with `python -m sift_gateway`, which puts the directory it
 starts in first on sys.path. The installer now writes `python -I`, but update
-never rewrote the files. The fixtures are the files v0.6.1's and the current
-installer's heredocs render (the same for v0.5.4 to v0.6.1, unit fields aside).
-systemctl is a stub on PATH; nothing touches the real user manager.
+never rewrote the files. Up to v0.6.6.1 the unit also had MemoryMax=4G and no
+OOMPolicy, so one tool child killed for memory stopped the whole gateway; the
+installer now writes MemoryMax=75% and OOMPolicy=continue. The fixtures are the
+files v0.6.1's, v0.6.6.1's and the current installer's heredocs render (the
+same for v0.5.4 to v0.6.1, unit fields aside). systemctl is a stub on PATH;
+nothing touches the real user manager.
 """
 
 from __future__ import annotations
@@ -42,9 +46,15 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 """
-# What the current installer (python -I) renders for the same install.
+# What v0.6.6.1's installer renders: python -I, still MemoryMax=4G, no OOMPolicy.
+UNIT_0661 = UNIT_061.replace("python -m", "python -I -m")
+# What the current installer renders for the same install.
 SCRIPT_NEW = SCRIPT_061.replace('python" -m', 'python" -I -m')
-UNIT_NEW = UNIT_061.replace("python -m", "python -I -m")
+UNIT_NEW = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continue\n")
+# The parts of the "Updated:" line, in the order they're printed.
+ADDED_I = "added -I to the gateway launch line"
+MEMORY = "MemoryMax 4G to 75%"
+OOM = "added OOMPolicy=continue"
 
 
 class Box:
@@ -61,6 +71,16 @@ class Box:
             (stub / "systemctl").chmod(0o755)
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("PATH", str(stub))  # never the real systemctl
+        self.writes: list[Path] = []  # each file write, in order
+        replace = cs._replace_bytes
+
+        def counted(path, data, mode):
+            self.writes.append(path)
+            return replace(path, data, mode)
+
+        monkeypatch.setattr(cs, "_replace_bytes", counted)
+        monkeypatch.setattr(cs, "_LAUNCHERS_UPDATED", [])  # as update.py clears them
+        monkeypatch.setattr(cs, "_LAUNCHERS_NOTED", set())
 
     def render(self, text: str) -> str:
         return text.replace("/__VENV__", str(self.venv)).replace(
@@ -105,41 +125,122 @@ def test_a_061_install_gets_the_files_the_current_installer_writes(box, capsys):
     assert stat.S_IMODE(box.unit.stat().st_mode) == 0o644
     assert box.reloads() == 1  # the restart uses the new unit
     out = capsys.readouterr().out
-    assert f"Updated: {box.script} (added -I" in out and f"Updated: {box.unit}" in out
+    assert f"Updated: {box.script} ({ADDED_I})" in out
+    assert f"Updated: {box.unit} ({ADDED_I}, {MEMORY}, {OOM})" in out
 
 
-def test_another_unit_field_the_user_changed_is_kept(box):
-    box.install(unit=UNIT_061.replace("MemoryMax=4G", "MemoryMax=12G"))
-    before = box.unit.read_text().splitlines()
-    cs._isolate_gateway_launchers()
-    after = box.unit.read_text().splitlines()
-    assert [(a, b) for a, b in zip(before, after, strict=True) if a != b] == [
-        (before[5], before[5].replace("python -m", "python -I -m"))
-    ]
-    assert "MemoryMax=12G" in after
+EDITED = "--port 4600 --config"  # a launch line the user changed
+# (unit as installed, unit after the update or None for untouched, the parts
+# of its "Updated:" line, whether the launch line gets a notice)
+UNIT_STATES = {
+    "v0.6.6.1 unit: -I, 4G, no OOMPolicy": (UNIT_0661, UNIT_NEW, [MEMORY, OOM], False),
+    "-I missing and 4G: both in one write": (
+        UNIT_061,
+        UNIT_NEW,
+        [ADDED_I, MEMORY, OOM],
+        False,
+    ),
+    "user-edited launch line and 4G": (
+        UNIT_061.replace("--config", EDITED, 1),
+        UNIT_061.replace("--config", EDITED, 1).replace(
+            "MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continue\n"
+        ),
+        [MEMORY, OOM],
+        True,
+    ),
+    "user MemoryMax=12G: kept, OOMPolicy added": (
+        UNIT_0661.replace("MemoryMax=4G", "MemoryMax=12G"),
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=12G\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
+    "user MemoryMax=8G: kept, OOMPolicy added": (
+        UNIT_0661.replace("MemoryMax=4G", "MemoryMax=8G"),
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=8G\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
+    "no MemoryMax line: OOMPolicy added in [Service]": (
+        UNIT_0661.replace("MemoryMax=4G\n", ""),
+        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+            "RestartSec=5\n", "RestartSec=5\nOOMPolicy=continue\n"
+        ),
+        [OOM],
+        False,
+    ),
+    "OOMPolicy present, MemoryMax 4G: only MemoryMax": (
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=4G\nOOMPolicy=stop\n"),
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=stop\n"),
+        [MEMORY],
+        False,
+    ),
+    "control: already 75% and continue": (UNIT_NEW, None, [], False),
+    "control: user 8G with an OOMPolicy line": (
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=8G\nOOMPolicy=stop\n"),
+        None,
+        [],
+        False,
+    ),
+}
 
 
 @pytest.mark.parametrize(
-    "edit",
-    [
-        ("unit", "--config", "--port 4600 --config"),
-        ("script", 'exec "', 'exec nice -n 5 "'),
-    ],
-    ids=["extra flag in ExecStart", "script wrapped in nice"],
+    "state", list(UNIT_STATES.values()), ids=list(UNIT_STATES.keys())
 )
-def test_a_launch_line_the_user_edited_is_left_with_a_notice(box, capsys, edit):
-    which, old, new = edit
-    box.install(
-        script=SCRIPT_061.replace(old, new) if which == "script" else SCRIPT_061,
-        unit=UNIT_061.replace(old, new, 1) if which == "unit" else UNIT_061,
-    )
-    path = box.unit if which == "unit" else box.script
-    before = _snap(path)
+def test_the_unit_moves_to_the_memory_lines_the_installer_writes(box, capsys, state):
+    unit, after, parts, noted = state
+    box.install(script=SCRIPT_NEW, unit=unit)
+    before = _snap(box.unit)
+    updated = cs._isolate_gateway_launchers()
+    out = capsys.readouterr().out
+    note = f"Note: {box.unit} has a gateway launch line Valhuntir didn't write"
+    assert (note in out) == noted
+    assert "MemoryMax" not in out.replace(f"({', '.join(parts)})", "")  # no notice
+    if after is None:
+        assert _snap(box.unit) == before
+        assert updated == [] and box.unit not in cs._LAUNCHERS_UPDATED
+        assert box.writes == [] and box.reloads() == 0 and out == ""
+        return
+    assert box.unit.read_text() == box.render(after)
+    assert updated == [box.unit] and box.unit in cs._LAUNCHERS_UPDATED
+    assert box.writes == [box.unit]  # one write covers both migrations
+    assert box.reloads() == 1  # the restart loads the new unit
+    assert stat.S_IMODE(box.unit.stat().st_mode) == 0o644
+    assert f"  Updated: {box.unit} ({', '.join(parts)})\n" in out
+
+
+def test_an_absent_unit_is_left_absent(box, capsys):
+    """Control: an install without systemd (start-gateway.sh only)."""
+    box.install(script=SCRIPT_NEW, unit=None)
+    assert cs._isolate_gateway_launchers() == []
+    assert not box.unit.exists() and box.writes == [] and box.reloads() == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_script_launch_line_the_user_edited_is_left_with_a_notice(box, capsys):
+    box.install(script=SCRIPT_061.replace('exec "', 'exec nice -n 5 "'))
+    before = _snap(box.script)
     cs._isolate_gateway_launchers()
-    assert _snap(path) == before
-    assert f"Note: {path} has a gateway launch line Valhuntir didn't write" in (
+    assert _snap(box.script) == before
+    assert f"Note: {box.script} has a gateway launch line Valhuntir didn't write" in (
         capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [UNIT_0661, UNIT_061.replace("--config", EDITED, 1)],
+    ids=["v0.6.6.1 unit", "user-edited launch line"],
+)
+def test_the_second_call_in_one_update_writes_and_says_nothing(box, capsys, unit):
+    """update.py Step 6.5 runs it again after the client deploy (Step 5)."""
+    box.install(script=SCRIPT_NEW, unit=unit)
+    assert cs._isolate_gateway_launchers() == [box.unit]  # the first call migrates
+    capsys.readouterr()
+    before = (_snap(box.unit), box.reloads(), list(box.writes))
+    assert cs._isolate_gateway_launchers() == []
+    assert (_snap(box.unit), box.reloads(), box.writes) == before
+    assert capsys.readouterr().out == ""
 
 
 def test_a_second_run_writes_nothing_and_says_nothing(box, capsys):
@@ -153,9 +254,13 @@ def test_a_second_run_writes_nothing_and_says_nothing(box, capsys):
 
 
 def test_a_users_own_dash_i_variant_is_not_nagged(box, capsys):
-    box.install(unit=UNIT_061.replace("python -m", "python -I -E -m"))
+    own = UNIT_061.replace("python -m", "python -I -E -m")
+    box.install(unit=own)
     cs._isolate_gateway_launchers()
-    assert str(box.unit) not in capsys.readouterr().out
+    assert f"Note: {box.unit}" not in capsys.readouterr().out
+    assert box.unit.read_text() == box.render(  # its memory lines still move
+        own.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continue\n")
+    )
 
 
 def test_no_launcher_files_is_a_silent_no_op(box, capsys):
@@ -179,11 +284,12 @@ def test_no_systemctl_still_rewrites_and_says_to_reload(tmp_path, monkeypatch, c
 
 def test_a_linked_unit_stays_a_link(box, tmp_path):
     real = tmp_path / "units" / "vhir-gateway.service"
-    box.write(real, UNIT_061, 0o644)
+    box.write(real, UNIT_0661, 0o640)  # only the memory lines to move
     box.unit.parent.mkdir(parents=True)
     box.unit.symlink_to(real)
-    cs._isolate_gateway_launchers()
+    assert cs._isolate_gateway_launchers() == [box.unit]
     assert box.unit.is_symlink() and real.read_text() == box.render(UNIT_NEW)
+    assert stat.S_IMODE(real.stat().st_mode) == 0o640 and box.reloads() == 1
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-0 file")
@@ -212,9 +318,13 @@ def test_a_venv_path_with_a_space_fixes_the_script_and_notes_the_unit(
     tmp_path, monkeypatch, capsys
 ):
     """--venv= allows a space. The script quotes its paths; systemd splits an
-    unquoted ExecStart, so that unit never ran and is only noted."""
+    unquoted ExecStart, so that unit's launch line is only noted; its memory
+    lines still move."""
     box = Box(tmp_path, monkeypatch, venv="opt venv")
     box.install()
-    assert cs._isolate_gateway_launchers() == [box.script]
+    assert cs._isolate_gateway_launchers() == [box.script, box.unit]
     assert box.script.read_text() == box.render(SCRIPT_NEW)
+    assert box.unit.read_text() == box.render(
+        UNIT_061.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continue\n")
+    )
     assert f"Note: {box.unit}" in capsys.readouterr().out
