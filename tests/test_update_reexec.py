@@ -131,12 +131,9 @@ def test_no_change_to_vhir_means_no_new_process(manifest_dir):
     assert not execv.called and step45.called
 
 
-def test_an_opensearch_mcp_clone_on_this_box_stays_out_of_these_rows(
-    manifest_dir, tmp_path_factory, monkeypatch
-):
-    """These rows stand in for git on sift-mcp and vhir only. A box where
-    opensearch_mcp imports from a git clone (an editable install) gives them
-    the same run as a box without it."""
+@pytest.fixture
+def opensearch_mcp_clone(tmp_path_factory, monkeypatch):
+    """opensearch_mcp imported from a git clone, as an editable install gives."""
     clone = tmp_path_factory.mktemp("clone").resolve() / "opensearch-mcp"
     (clone / ".git").mkdir(parents=True)
     package = clone / "src" / "opensearch_mcp"
@@ -147,12 +144,21 @@ def test_an_opensearch_mcp_clone_on_this_box_stays_out_of_these_rows(
     monkeypatch.syspath_prepend(str(clone / "src"))
     found = importlib.util.find_spec("opensearch_mcp")
     assert Path(found.origin).resolve() == package / "__init__.py"
+    return clone
+
+
+def test_an_opensearch_mcp_clone_on_this_box_stays_out_of_these_rows(
+    manifest_dir, opensearch_mcp_clone
+):
+    """These rows stand in for git on sift-mcp and vhir only. A box where
+    opensearch_mcp imports from a git clone (an editable install) gives them
+    the same run as a box without it."""
     home = manifest_dir[0]
     _vhir_script(home)
     calls, execv, step45 = _update(
         home, _args(no_restart=True), moves={"sift-mcp": "s2"}
     )
-    assert not [c for c in calls if str(clone) in c]
+    assert not [c for c in calls if str(opensearch_mcp_clone) in c]
     assert not execv.called and step45.called
 
 
@@ -281,6 +287,16 @@ def test_the_record_before_the_pull_says_why_it_is_pending(manifest_dir):
     at_pull = _record_at_pull(manifest_dir[0])
     assert at_pull.get("status") == "pending", at_pull
     assert str(at_pull.get("reason", "")).strip(), at_pull
+
+
+def test_an_opensearch_mcp_clone_on_this_box_stays_out_of_the_record_at_pull(
+    manifest_dir, opensearch_mcp_clone
+):
+    """The record-at-pull rows get the same record on a box whose
+    opensearch_mcp imports from a git clone."""
+    at_pull = _record_at_pull(manifest_dir[0])
+    assert at_pull["version"] == "" and at_pull["vhir_commit"] == "v1"
+    assert at_pull.get("status") == "pending", at_pull
 
 
 # Every other vhir command checks the record against the installed code.
