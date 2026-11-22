@@ -496,7 +496,7 @@ def _drop_bound_elsewhere(case_dir: Path, case_id: str, grouped: dict, result: R
     this box recorded still holds, is that folder's: named once, and its lines
     aren't applied to this folder's items. A chain begun before folders were
     bound, or a binding no other folder holds, is applied as before. Only a
-    chain that passes its rules, its first line signed, binds: one that fails
+    chain that passes its rules, every line signed, binds: one that fails
     anywhere is graded here, as a broken chain or an altered line. A marked
     copy (a restore beside the original, or `vhir case new-identity`) is graded
     against the chain as before, with the binding named once as a notice."""
@@ -510,7 +510,11 @@ def _drop_bound_elsewhere(case_dir: Path, case_id: str, grouped: dict, result: R
             continue
         checked = Result(case_id, "")
         chain = _check_chain(cid, lines, labels, case_id, checked)
-        if not checked.failures and chain.lines and chain.lines[0].sig_ok:
+        if (
+            not checked.failures
+            and chain.lines
+            and all(ln.sig_ok for ln in chain.lines)
+        ):
             text = f"this box's signed chain for {case_id} is bound to {where}"
             if _marked_copy(load_case_meta(case_dir)):
                 result.notices.append(text)
