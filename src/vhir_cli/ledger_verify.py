@@ -495,12 +495,18 @@ def _drop_bound_elsewhere(case_dir: Path, case_id: str, grouped: dict, result: R
     """This box's chain, when its first line binds an identity another folder
     this box recorded still holds, is that folder's: named once, and its lines
     aren't applied to this folder's items. A chain begun before folders were
-    bound, or a binding no other folder holds, is applied as before."""
+    bound, or a binding no other folder holds, is applied as before. Only a
+    first line that passes the chain's rules and its signature binds: one that
+    fails is graded with the rest of the chain, as an altered line."""
     from vhir_cli.case_identity import recorded_folder
 
     for cid, (lines, labels) in list(grouped.items()):
         where = recorded_folder(ledger.bound_uuid(lines)) if "box" in labels else None
-        if where and Path(where).resolve() != Path(case_dir).resolve():
+        if not where or Path(where).resolve() == Path(case_dir).resolve():
+            continue
+        checked = Result(case_id, "")
+        first = _check_chain(cid, lines[:1], labels, case_id, checked)
+        if not checked.failures and first.lines and first.lines[0].sig_ok:
             result.failures.append(
                 (
                     "CHAIN_BOUND_ELSEWHERE",
