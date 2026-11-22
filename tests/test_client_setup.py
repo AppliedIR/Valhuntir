@@ -432,6 +432,31 @@ class TestCmdSetupClient:
         assert "zeltser-ir-writing" in content
         assert "microsoft-learn" in content
 
+    def test_librechat_waits_for_wintools_past_the_gateway_deadline(
+        self, tmp_path, monkeypatch
+    ):
+        """wintools-mcp holds a run's first answer up to 60 s before it gives a
+        run_id, and the gateway answers any call within its 300 s deadline, so
+        LibreChat's timeout for wintools is above 300000 ms: the answer arrives
+        before LibreChat gives up. The internet MCPs keep 60000."""
+        import yaml
+
+        monkeypatch.chdir(tmp_path)
+        self._isolate_home(monkeypatch, tmp_path)
+        args = self._make_args(client="librechat", windows="192.168.1.20:4624")
+        with patch(
+            "vhir_cli.commands.client_setup._prompt_windows_token",
+            return_value="wt_tok",
+        ):
+            cmd_setup_client(args, {"examiner": "testuser"})
+
+        servers = yaml.safe_load((tmp_path / "librechat_mcp.yaml").read_text())[
+            "mcpServers"
+        ]
+        assert servers["wintools-mcp"]["timeout"] > 300000
+        internet = {"zeltser-ir-writing", "microsoft-learn"}
+        assert {servers[n]["timeout"] for n in internet} == {60000}
+
     def test_librechat_has_server_instructions(self, tmp_path, monkeypatch):
         """Verify LibreChat YAML includes serverInstructions: true."""
         monkeypatch.chdir(tmp_path)
