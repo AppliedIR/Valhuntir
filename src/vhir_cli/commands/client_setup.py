@@ -1293,24 +1293,29 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
     v0.6.6.1 wrote) becomes 75%, and OOMPolicy=continue is added when the
     section has no OOMPolicy line, so one tool child killed for memory no
     longer stops the gateway. Any other MemoryMax and any OOMPolicy are the
-    user's and stay. Edits ``lines`` in place; returns what changed, for the
-    "Updated:" line."""
-    heads = [i for i, ln in enumerate(lines) if ln.startswith("[")]
-    start = next((i for i in heads if lines[i].strip() == "[Service]"), None)
-    if start is None:
+    user's and stay. As systemd reads the file, leading whitespace doesn't
+    count and repeated [Service] sections are one. Edits ``lines`` in place;
+    returns what changed, for the "Updated:" line."""
+    heads = [i for i, ln in enumerate(lines) if ln.lstrip().startswith("[")]
+    starts = [i for i in heads if lines[i].strip() == "[Service]"]
+    if not starts:
         return []
-    end = next((i for i in heads if i > start), len(lines))
-    keys = {i: lines[i].split("=", 1)[0].strip() for i in range(start + 1, end)}
+    keys = {
+        i: lines[i].split("=", 1)[0].strip()
+        for s in starts
+        for i in range(s + 1, next((h for h in heads if h > s), len(lines)))
+    }
     mem = [i for i, k in keys.items() if k == "MemoryMax"]
     parts = []
     for i in mem:
         body = lines[i].rstrip("\r\n")
-        if body == "MemoryMax=4G":
-            lines[i] = "MemoryMax=75%" + lines[i][len(body) :]
+        if body.strip() == "MemoryMax=4G":
+            indent = body[: len(body) - len(body.lstrip())]
+            lines[i] = indent + "MemoryMax=75%" + lines[i][len(body) :]
             parts.append("MemoryMax 4G to 75%")
     if "OOMPolicy" not in keys.values():
         filled = [i for i in keys if lines[i].strip()]
-        at = (mem or filled or [start])[-1]
+        at = (mem or filled or starts[-1:])[-1]
         if not lines[at].endswith("\n"):
             lines[at] += "\n"
         lines.insert(at + 1, "OOMPolicy=continue\n")

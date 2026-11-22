@@ -1581,7 +1581,8 @@ def _finish_update(
     client_setup._isolate_gateway_launchers()
     if client_setup._LAUNCHERS_UPDATED and no_restart:
         human_steps.add(
-            "  The updated launch line takes effect at the next gateway restart."
+            "  The update to the gateway's launch files takes effect at the next"
+            " gateway restart."
         )
 
     # Step 6.6 (A3): absent data or another release, before the restart that loads it
