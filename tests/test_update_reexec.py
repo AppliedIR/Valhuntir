@@ -57,6 +57,14 @@ def _update(home, args, moves=(), execv=None):
         patch("pathlib.Path.home", return_value=home),
         patch("subprocess.run", side_effect=_run(heads, dict(moves), calls)),
         patch("os.execv", execv),
+        # no opensearch-mcp here: its rows are test_update_pull_phase's
+        patch(
+            "vhir_cli.commands.update._resolve_opensearch_mcp_repo", return_value=None
+        ),
+        patch(
+            "vhir_cli.commands.update._opensearch_mcp_installed_but_missing",
+            return_value=False,
+        ),
         patch("vhir_cli.commands.update._ensure_password_dir") as step45,
         patch("vhir_cli.commands.client_setup._deploy_claude_code_assets"),
         patch("vhir_cli.commands.setup._run_connectivity_test"),
