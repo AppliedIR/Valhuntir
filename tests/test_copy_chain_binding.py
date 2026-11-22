@@ -223,17 +223,52 @@ def test_a_binding_no_folder_holds_is_applied_as_before(legacy):
     assert result.exit_code != 0
 
 
+def _signed_then_copied(box, route):
+    """The original signs F-tester-002, then the copy is made by `route` and
+    recorded."""
+    first = lambda: A._approve_specific(  # noqa: E731
+        box.case, ["F-tester-002"], IDENT, box.case / "cfg"
+    )
+    copy = _copy(box, route, first)
+    record_case_path(copy)
+    return copy
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_copy_made_after_the_original_signed_verifies_and_names_the_binding(
+    legacy, route
+):
+    copy = _signed_then_copied(legacy, route)
+    result = verify_case(copy)
+    (line,) = _bound_lines(result)
+    assert str(legacy.case.resolve()) in line
+    assert "CHAIN_BOUND_ELSEWHERE" not in {code for code, _ in result.failures}
+    assert _status(result, "F-tester-002") == "VALID"
+    assert result.exit_code == 0
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_copy_made_after_the_original_signed_shows_a_finding_edited_since(
+    legacy, route
+):
+    copy = _signed_then_copied(legacy, route)
+    findings = json.loads((copy / "findings.json").read_text())
+    next(f for f in findings if f["id"] == "F-tester-002")["observation"] = "edited"
+    (copy / "findings.json").chmod(0o644)
+    (copy / "findings.json").write_text(json.dumps(findings))
+    result = verify_case(copy)
+    assert _status(result, "F-tester-002") == "ALTERED_AFTER_APPROVAL"
+    assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
 def test_a_first_line_edited_to_bind_another_folder_is_tampered_not_bound_elsewhere(
-    legacy,
+    legacy, route
 ):
     """The original's signed first line, its case_uuid changed to a recorded
     copy's: the line doesn't verify, so it's graded as an altered line, not
     named as a chain bound to that copy."""
-    first = lambda: A._approve_specific(  # noqa: E731
-        legacy.case, ["F-tester-002"], IDENT, legacy.case / "cfg"
-    )
-    copy = _copy(legacy, "restore beside", first)
-    record_case_path(copy)
+    copy = _signed_then_copied(legacy, route)
     path = ledger.chain_path("C-1")
     (line,) = [o for _, _, o in ledger.read_lines(path)]
     assert line["case_uuid"] == _meta(legacy.case)["case_uuid"]
