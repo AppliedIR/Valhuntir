@@ -305,7 +305,7 @@ def test_a_first_line_re_signed_to_bind_another_folder_leaves_the_chain_broken(
     codes = {code for code, _ in result.failures}
     assert _bound_lines(result) == []
     assert "CHAIN_BROKEN" in codes and "CHAIN_BOUND_ELSEWHERE" not in codes
-    assert result.exit_code != 0
+    assert result.exit_code == 2
 
 
 def test_the_bound_folder_verifies_as_before(legacy):
