@@ -141,12 +141,12 @@ def test_a_pre_identity_backup_in_place_names_the_identity_it_cant_carry(box, ca
 
 
 @pytest.mark.parametrize("original", ["no identity", "an identity since"])
-def test_beside_a_live_original_a_pre_identity_backup_restores_as_before(
+def test_beside_a_live_original_a_pre_identity_backup_gives_a_copy_that_reads_no_old_indices(
     box, capsys, original
 ):
     """Controls: a live original with no identity gives a copy with its own,
-    reading no old indices; one activated since gives a copy that keeps
-    reading the case's old indices, as before."""
+    reading no old indices; one activated since gives a copy marked a copy
+    too, which no longer reads the case's old indices."""
     needs_sift_and_opensearch()
     make_case(box)
     bk = backed_up(box, capsys)
@@ -159,7 +159,8 @@ def test_beside_a_live_original_a_pre_identity_backup_restores_as_before(
     if original == "no identity":
         assert meta(target)["legacy_alias"] == "none" and legacy_read(target) == ""
     else:
-        assert "case-c-1-*" in legacy_read(target).split(",")
+        assert meta(target)["legacy_alias"] == "none"
+        assert "case-c-1-*" not in legacy_read(target).split(",")
 
 
 # --- names the backup writes, and files that aren't regular ----------------

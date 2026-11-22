@@ -160,7 +160,9 @@ def test_an_older_backup_restored_beside_takes_its_own_identity_and_indices(
     assert meta["legacy_alias"] == "none"
     assert legacy.os.existing == {"case-c-1-evtx-wks01", f"case-{new}-evtx-v1-wks01"}
     assert case_read_scope("C-1-copy") == f"case-{new}-*"
-    assert case_read_scope("C-1") == reads
+    # the original reads what it did, plus the exclusion case_scope gives any
+    # folder beside it named C-1-<x>
+    assert case_read_scope("C-1") == f"{reads},-case-c-1-copy-*"
     assert _reattest(copy, ["F-tester-001"]) == 1
     assert not ledger.chain_path("C-1").exists()
 
