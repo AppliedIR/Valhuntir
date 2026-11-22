@@ -1316,6 +1316,8 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
     if "OOMPolicy" not in keys.values():
         filled = [i for i in keys if lines[i].strip()]
         at = (mem or filled or starts[-1:])[-1]
+        while lines[at].rstrip("\r\n").endswith("\\") and at + 1 in keys:
+            at += 1
         if not lines[at].endswith("\n"):
             lines[at] += "\n"
         lines.insert(at + 1, "OOMPolicy=continue\n")
