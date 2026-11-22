@@ -8,6 +8,7 @@ import importlib.metadata
 import importlib.util
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -49,6 +50,22 @@ def _run(heads, moves, calls):
     return run
 
 
+@contextmanager
+def _no_opensearch_mcp():
+    """No opensearch-mcp here, whatever this box has: its rows are
+    test_update_pull_phase's. Every cmd_update run in this file goes through it."""
+    with (
+        patch(
+            "vhir_cli.commands.update._resolve_opensearch_mcp_repo", return_value=None
+        ),
+        patch(
+            "vhir_cli.commands.update._opensearch_mcp_installed_but_missing",
+            return_value=False,
+        ),
+    ):
+        yield
+
+
 def _update(home, args, moves=(), execv=None):
     heads = {"sift-mcp": "s1", "vhir": "v1"}
     calls = []
@@ -57,14 +74,7 @@ def _update(home, args, moves=(), execv=None):
         patch("pathlib.Path.home", return_value=home),
         patch("subprocess.run", side_effect=_run(heads, dict(moves), calls)),
         patch("os.execv", execv),
-        # no opensearch-mcp here: its rows are test_update_pull_phase's
-        patch(
-            "vhir_cli.commands.update._resolve_opensearch_mcp_repo", return_value=None
-        ),
-        patch(
-            "vhir_cli.commands.update._opensearch_mcp_installed_but_missing",
-            return_value=False,
-        ),
+        _no_opensearch_mcp(),
         patch("vhir_cli.commands.update._ensure_password_dir") as step45,
         patch("vhir_cli.commands.client_setup._deploy_claude_code_assets"),
         patch("vhir_cli.commands.setup._run_connectivity_test"),
@@ -260,6 +270,7 @@ def _record_at_pull(home):
         patch("pathlib.Path.home", return_value=home),
         patch("subprocess.run", side_effect=run),
         patch("os.execv", MagicMock(side_effect=Execd)),
+        _no_opensearch_mcp(),
         patch("vhir_cli.commands.update._ensure_password_dir"),
         patch("vhir_cli.commands.client_setup._deploy_claude_code_assets"),
         patch("vhir_cli.commands.setup._run_connectivity_test"),
