@@ -12,6 +12,7 @@ grades this folder's items from its own records, never from that chain.
 
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 from argparse import Namespace
@@ -306,6 +307,61 @@ def test_a_first_line_re_signed_to_bind_another_folder_leaves_the_chain_broken(
     assert _bound_lines(result) == []
     assert "CHAIN_BROKEN" in codes and "CHAIN_BOUND_ELSEWHERE" not in codes
     assert result.exit_code == 2
+
+
+def _rebound(box, route, later):
+    """The original signs twice, then its chain is rewritten to bind a
+    recorded copy: the first line gets the copy's case_uuid and is signed
+    under a new key, and the second is relinked to it and `later`: signed
+    under that key, given a signature over other bytes, or left with its
+    old signature. The links hold either way."""
+    copy = _signed_then_copied(box, route)
+    assert _reattest(box.case, ["F-tester-001"]) == 0
+    path = ledger.chain_path("C-1")
+    first, second = [o for _, _, o in ledger.read_lines(path)]
+    assert first["case_uuid"] == _meta(box.case)["case_uuid"]
+    other = Ed25519PrivateKey.generate()
+    key = keys.b64(keys.public_raw(other))
+    first = ledger.body_of(first) | {"case_uuid": _meta(copy)["case_uuid"]}
+    first["public_key"] = key
+    body = ledger.body_of(second) | {"prev": ledger.body_hash(first)}
+    if later != "not re-signed":
+        body["public_key"] = key
+    line = json.loads(ledger.sign_body(body, other))
+    if later == "corrupted":
+        line["sig"] = base64.b64encode(other.sign(b"other bytes")).decode("ascii")
+    if later == "not re-signed":
+        line["sig"] = second["sig"]
+    lines = [ledger.sign_body(first, other), ledger.canonical(line).decode("ascii")]
+    path.chmod(0o644)
+    path.write_text("".join(f"{x}\n" for x in lines))
+    return copy
+
+
+@pytest.mark.parametrize("later", ["corrupted", "not re-signed"])
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_chain_bound_elsewhere_with_a_later_line_that_doesn_t_verify_is_tampered(
+    legacy, route, later
+):
+    """A first line that binds a recorded copy and verifies, and a later line
+    linked to it whose signature doesn't verify: the chain is graded, its
+    item tampered, not named as bound to that copy."""
+    _rebound(legacy, route, later)
+    result = verify_case(legacy.case)
+    assert _bound_lines(result) == []
+    assert "CHAIN_BOUND_ELSEWHERE" not in {code for code, _ in result.failures}
+    assert _status(result, "F-tester-001") == "TAMPERED"
+    assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_chain_bound_elsewhere_whose_every_line_verifies_is_named(legacy, route):
+    copy = _rebound(legacy, route, "re-signed")
+    result = verify_case(legacy.case)
+    (line,) = _bound_lines(result)
+    assert str(copy.resolve()) in line
+    assert "CHAIN_BOUND_ELSEWHERE" in {code for code, _ in result.failures}
+    assert result.exit_code != 0
 
 
 def test_the_bound_folder_verifies_as_before(legacy):
