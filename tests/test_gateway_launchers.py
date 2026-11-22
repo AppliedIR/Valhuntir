@@ -51,6 +51,10 @@ UNIT_0661 = UNIT_061.replace("python -m", "python -I -m")
 # What the current installer renders for the same install.
 SCRIPT_NEW = SCRIPT_061.replace('python" -m', 'python" -I -m')
 UNIT_NEW = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continue\n")
+# The same unit without its launch line, picked by what it says.
+UNIT_NO_EXEC = "".join(
+    ln for ln in UNIT_0661.splitlines(keepends=True) if not ln.startswith("ExecStart=")
+)
 # The parts of the "Updated:" line, in the order they're printed.
 ADDED_I = "added -I to the gateway launch line"
 MEMORY = "MemoryMax 4G to 75%"
@@ -220,7 +224,7 @@ UNIT_STATES = {
         False,
     ),
     "control: no ExecStart line, not a runnable gateway unit: untouched": (
-        UNIT_0661.replace(UNIT_0661.split("\n")[5] + "\n", ""),  # the ExecStart line
+        UNIT_NO_EXEC,
         None,
         [],
         False,
@@ -233,6 +237,12 @@ UNIT_STATES = {
         False,
     ),
 }
+
+
+def test_the_no_execstart_unit_lacks_only_the_one_launch_line():
+    gone = set(UNIT_0661.splitlines()) - set(UNIT_NO_EXEC.splitlines())
+    assert [ln.split("=", 1)[0] for ln in gone] == ["ExecStart"]
+    assert len(UNIT_0661.splitlines()) - len(UNIT_NO_EXEC.splitlines()) == 1
 
 
 @pytest.mark.parametrize(
