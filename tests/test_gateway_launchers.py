@@ -15,7 +15,9 @@ nothing touches the real user manager.
 from __future__ import annotations
 
 import os
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -55,6 +57,9 @@ UNIT_NEW = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=75%\nOOMPolicy=continu
 UNIT_NO_EXEC = "".join(
     ln for ln in UNIT_0661.splitlines(keepends=True) if not ln.startswith("ExecStart=")
 )
+# A hand-edited unit whose MemoryMax value goes on the next line (a trailing
+# backslash joins the two as systemd reads the file).
+CONTINUED = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=\\\n12G\n")
 # The parts of the "Updated:" line, in the order they're printed.
 ADDED_I = "added -I to the gateway launch line"
 MEMORY = "MemoryMax 4G to 75%"
@@ -161,6 +166,12 @@ UNIT_STATES = {
     "user MemoryMax=8G: kept, OOMPolicy added": (
         UNIT_0661.replace("MemoryMax=4G", "MemoryMax=8G"),
         UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=8G\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
+    "a MemoryMax value continued on the next line: kept whole, OOMPolicy after it": (
+        CONTINUED,
+        CONTINUED.replace("12G\n", "12G\nOOMPolicy=continue\n"),
         [OOM],
         False,
     ),
@@ -274,6 +285,56 @@ def test_the_unit_moves_to_the_memory_lines_the_installer_writes(box, capsys, st
     assert box.reloads() == 1  # the restart loads the new unit
     assert stat.S_IMODE(box.unit.stat().st_mode) == 0o644
     assert f"  Updated: {box.unit} ({', '.join(parts)})\n" in out
+
+
+def _service_keys(text: str) -> dict[str, str]:
+    """The [Service] keys as systemd reads them: a trailing backslash joins
+    a line to the next with a space, and a line with no '=' is ignored."""
+    keys, inside = {}, False
+    for ln in text.replace("\\\n", " ").splitlines():
+        ln = ln.strip()
+        if ln.startswith("["):
+            inside = ln == "[Service]"
+        elif inside and "=" in ln:
+            key, value = ln.split("=", 1)
+            keys[key.strip()] = value.strip()
+    return keys
+
+
+def test_a_continued_memorymax_value_is_read_whole_after_the_update(box):
+    box.install(script=SCRIPT_NEW, unit=CONTINUED)
+    assert cs._isolate_gateway_launchers() == [box.unit]
+    keys = _service_keys(box.unit.read_text())
+    assert (keys["MemoryMax"], keys["OOMPolicy"]) == ("12G", "continue")
+
+
+def test_systemd_analyze_finds_nothing_wrong_in_the_updated_continued_unit(box):
+    analyze = shutil.which("systemd-analyze", path="/usr/bin:/bin")
+    if analyze is None:
+        pytest.skip("no systemd-analyze; the keys test reads the unit as systemd does")
+    box.install(script=SCRIPT_NEW, unit=CONTINUED)
+    cs._isolate_gateway_launchers()
+    python = box.venv / "bin" / "python"  # ExecStart must name a program
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n")
+    python.chmod(0o755)
+    # Control: the probe reports a value split by an OOMPolicy line.
+    split = box.unit.with_name("split.service")
+    split.write_text(
+        box.render(CONTINUED.replace("12G\n", "OOMPolicy=continue\n12G\n"))
+    )
+
+    def said(unit: Path) -> list[str]:
+        run = subprocess.run(
+            [analyze, "verify", str(unit)],
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin"},
+        )
+        return [ln for ln in (run.stdout + run.stderr).splitlines() if str(unit) in ln]
+
+    assert said(split) != []
+    assert said(box.unit) == []
 
 
 def test_an_absent_unit_is_left_absent(box, capsys):
