@@ -174,6 +174,26 @@ UNIT_STATES = {
         [MEMORY],
         False,
     ),
+    "no final newline: OOMPolicy on a line of its own": (
+        UNIT_0661.split("\n[Install]")[0].replace("MemoryMax=4G\n", "")
+        + "MemoryMax=4G",
+        UNIT_0661.split("\n[Install]")[0].replace("MemoryMax=4G\n", "")
+        + "MemoryMax=75%\nOOMPolicy=continue\n",
+        [MEMORY, OOM],
+        False,
+    ),
+    "no [Service] section: untouched": (
+        UNIT_0661.replace("[Service]\n", ""),
+        None,
+        [],
+        False,
+    ),
+    "no gateway launch line: untouched, not reloaded": (
+        UNIT_0661.replace("-m sift_gateway", "-m another_service"),
+        None,
+        [],
+        False,
+    ),
     "control: already 75% and continue": (UNIT_NEW, None, [], False),
     "control: user 8G with an OOMPolicy line": (
         UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=8G\nOOMPolicy=stop\n"),
