@@ -1818,7 +1818,7 @@ def cmd_restore(args, identity: dict) -> None:
     if not backup_uuid and not alongside:
         _name_identity_left_behind(source_path)
     # beside an original that got its identity after this backup was made: a
-    # copy all the same, told so (it takes its own identity when activated)
+    # copy all the same, with every step a copy beside its original gets
     older_beside = (
         not backup_uuid
         and not alongside
@@ -1827,6 +1827,7 @@ def cmd_restore(args, identity: dict) -> None:
         and original.get("case_id") == case_id
         and bool(_case_uuid(Path(source_path)))
     )
+    beside = alongside or older_beside
     if restore_opensearch:
         problem = _snapshot_identity_problem(snap_info, backup_path)
         if not problem and (backup_path / "opensearch-snapshot").is_symlink():
@@ -1847,7 +1848,7 @@ def cmd_restore(args, identity: dict) -> None:
 
         # In its own place, none of the case's indices may still exist; a
         # listing that fails refuses too
-        if not alongside:
+        if not beside:
             try:
                 prefixes = _own_prefixes(snap_info["case_uuid"], case_id)
                 listed = get_client().cat.indices(index=prefixes, format="json")
@@ -1897,7 +1898,7 @@ def cmd_restore(args, identity: dict) -> None:
                     file=sys.stderr,
                 )
                 sys.exit(1)
-    if alongside and (restore_opensearch or backup_uuid) and _host_identity() is None:
+    if beside and (restore_opensearch or backup_uuid) and _host_identity() is None:
         print(
             "Error: this restore is beside the case it was backed up from, so the "
             "copy needs its own case identity, which needs the SIFT workstation's "
@@ -2062,7 +2063,7 @@ def cmd_restore(args, identity: dict) -> None:
             step
             for step, on in (
                 ("ledger", restore_ledger),
-                ("identity", alongside),
+                ("identity", beside),
                 ("indices", restore_opensearch),
             )
             if on
@@ -2070,12 +2071,7 @@ def cmd_restore(args, identity: dict) -> None:
         failed = _finish_restore(
             target_dir, backup_path, case_id, snap_info, want, ledger_data, progress
         )
-    if integrity_ok and older_beside:
-        print(
-            "  Restored beside the original, which got its case identity after this "
-            "backup was made: this copy takes its own identity when it is activated."
-        )
-    if (alongside or older_beside) and ledger_path_of(case_id).exists():
+    if beside:
         print(f"  {cannot_sign_text(case_id, source_path)}")
 
     # Evidence registered in the backed-up case is re-pointed at the restored

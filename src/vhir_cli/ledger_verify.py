@@ -168,6 +168,11 @@ RECOVERY = {
         "Restore the chain copy from the other box or a backup. If it can't be restored, "
         "as CHAIN_BROKEN"
     ),
+    "CHAIN_BOUND_ELSEWHERE": (
+        "That folder signed this case id's chain first on this box, so its lines aren't "
+        "applied here and this folder's items are graded from its own records. Continue "
+        "in that folder, or move this folder aside and move that folder to this location"
+    ),
     "HEAD_MISMATCH": (
         "The chain doesn't contain that head. Restore the ledger from a copy or backup "
         "that does; if none does, as CHAIN_BROKEN"
@@ -484,6 +489,25 @@ def _group_copies(
                 longest = lines  # judge items on the copy that verifies
         chains[cid] = (longest, labels)
     return chains
+
+
+def _drop_bound_elsewhere(case_dir: Path, case_id: str, grouped: dict, result: Result):
+    """This box's chain, when its first line binds an identity another folder
+    this box recorded still holds, is that folder's: named once, and its lines
+    aren't applied to this folder's items. A chain begun before folders were
+    bound, or a binding no other folder holds, is applied as before."""
+    from vhir_cli.case_identity import recorded_folder
+
+    for cid, (lines, labels) in list(grouped.items()):
+        where = recorded_folder(ledger.bound_uuid(lines)) if "box" in labels else None
+        if where and Path(where).resolve() != Path(case_dir).resolve():
+            result.failures.append(
+                (
+                    "CHAIN_BOUND_ELSEWHERE",
+                    f"this box's signed chain for {case_id} is bound to {where}",
+                )
+            )
+            del grouped[cid]
 
 
 _STR_FIELDS = (
@@ -854,6 +878,7 @@ def verify_case(
             for p in sorted((case_dir / "ledger" / "chains").glob("*.jsonl"))
         ]
     grouped = _group_copies(copies, case_id, result)
+    _drop_bound_elsewhere(case_dir, case_id, grouped, result)
     chains: dict[str, Chain] = {}
     for cid, (lines, labels) in grouped.items():
         chains[cid] = _check_chain(cid, lines, labels, case_id, result)
@@ -1084,7 +1109,8 @@ def verify_case(
         result.failures.append(
             ("LEDGER_MISSING", "APPROVED items, and no ledger in any source")
         )
-    if not chains and legacy_by_item and not ledger_paths:
+    bound_elsewhere = any(c == "CHAIN_BOUND_ELSEWHERE" for c, _ in result.failures)
+    if not chains and legacy_by_item and not ledger_paths and not bound_elsewhere:
         result.notices.append(
             "No signed chain on this box for this case; if it ever had signed approvals, "
             "verify with --expect-head."

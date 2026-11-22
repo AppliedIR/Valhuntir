@@ -88,7 +88,8 @@ def test_a_copy_beside_the_original_can_t_sign_and_the_original_still_verifies(
         )
         assert _run(run) == 1
         out = capsys.readouterr()
-        assert out.err.strip().splitlines()[-1] == ledger.copy_text("C-9")
+        where = str(case.resolve())  # the folder that signed first, named
+        assert out.err.strip().splitlines()[-1] == ledger.first_signed_text("C-9", where)
         assert "F-steve-001]" not in out.out  # refused before anything is shown
     assert asked == [] and ledger.chain_path("C-9").read_bytes() == before
     assert verify_case(case).exit_code == 0  # the original is untouched

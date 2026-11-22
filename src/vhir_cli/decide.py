@@ -422,9 +422,12 @@ def record_folder(case_dir: Path) -> None:
     activation does (`record_case_path`); the first folder to sign is taken as
     the original. Called under the case lock just before a commit, so a
     preview or a cancelled review records nothing. A folder another one
-    holds the identity for, or a record that can't be read: CaseCopy."""
+    holds the identity for, a folder marked a copy, or a record that can't be
+    read: CaseCopy."""
     from vhir_cli.case_identity import copy_of, record_case_path
 
+    if _marked_copy(load_case_meta(case_dir)):
+        raise ledger.CaseCopy(ledger.copy_text(case_id_of(case_dir)))
     refusal = copy_of(case_dir)  # the signing wording, with the way back
     if refusal:
         raise ledger.CaseCopy(refusal)
@@ -440,22 +443,34 @@ def record_folder(case_dir: Path) -> None:
 
 
 def copy_problem(case_dir: Path) -> str:
-    """Why this case folder can't sign (it's a copy of a case whose chain on
-    this box began in another folder), or "". Read-only: checked before any
-    item is shown; the commit checks again under the lock."""
+    """Why this case folder can't sign (it's marked a copy of its case, or the
+    case's chain on this box began in another folder), or "". Read-only:
+    checked before any item is shown; the commit checks again under the lock."""
     from vhir_cli.case_identity import copy_of, recorded_folder
 
     case_id = case_id_of(case_dir)
-    own = load_case_meta(case_dir).get("case_uuid")
+    meta = load_case_meta(case_dir)
+    if _marked_copy(meta):
+        return ledger.copy_text(case_id)
+    own = meta.get("case_uuid")
     problem = ledger.copy_problem(case_id, own)
-    if problem and not own and problem != ledger.CHAIN_UNREADABLE:
-        # an upgraded case: name the folder that signed first
+    if problem and problem != ledger.CHAIN_UNREADABLE:
+        # name the folder that signed first while it holds the binding (true
+        # whichever folder is the original), or an upgraded case's way on
         try:
             bound = ledger.bound_uuid(ledger.read_lines(ledger.chain_path(case_id)))
         except (OSError, ValueError):
             return ledger.CHAIN_UNREADABLE
-        problem = ledger.first_signed_text(case_id, recorded_folder(bound))
+        where = recorded_folder(bound)
+        if where or not own:
+            problem = ledger.first_signed_text(case_id, where)
     return problem or copy_of(case_dir)
+
+
+def _marked_copy(meta: dict) -> bool:
+    """A folder a restore beside the original or `vhir case new-identity`
+    made: it never signs into its case id's chain, bound or not."""
+    return meta.get("legacy_alias") == "none"
 
 
 def _find(lists: dict[str, list[dict]], kind: str, item_id: str) -> dict | None:

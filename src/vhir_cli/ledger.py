@@ -77,7 +77,9 @@ def copy_text(case_id: str) -> str:
     return (
         f"This folder is a copy of case {case_id}; this box's signed chain for "
         f"{case_id} belongs to the original. Signing here would extend {case_id}'s "
-        "chain. Sign in the original folder."
+        "chain. Sign in the original folder. If the original is gone, restore the "
+        "backup as the case, in its own place; work done only in this copy isn't "
+        "carried over."
     )
 
 
