@@ -182,6 +182,31 @@ UNIT_STATES = {
         [MEMORY, OOM],
         False,
     ),
+    # systemd strips each line's leading whitespace and merges repeated sections
+    "an indented [Service] section: migrated, its indent kept": (
+        UNIT_0661.replace("[Service]\n", "  [Service]\n").replace(
+            "MemoryMax=4G\n", "  MemoryMax=4G\n"
+        ),
+        UNIT_0661.replace("[Service]\n", "  [Service]\n").replace(
+            "MemoryMax=4G\n", "  MemoryMax=75%\nOOMPolicy=continue\n"
+        ),
+        [MEMORY, OOM],
+        False,
+    ),
+    "MemoryMax=4G in a second [Service] section: migrated there": (
+        UNIT_0661.replace("MemoryMax=4G\n", "") + "\n[Service]\nMemoryMax=4G\n",
+        UNIT_0661.replace("MemoryMax=4G\n", "")
+        + "\n[Service]\nMemoryMax=75%\nOOMPolicy=continue\n",
+        [MEMORY, OOM],
+        False,
+    ),
+    "OOMPolicy in a second [Service] section: the user's, none added": (
+        UNIT_0661 + "\n[Service]\nOOMPolicy=stop\n",
+        UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=75%\n")
+        + "\n[Service]\nOOMPolicy=stop\n",
+        [MEMORY],
+        False,
+    ),
     "no [Service] section: untouched": (
         UNIT_0661.replace("[Service]\n", ""),
         None,
@@ -190,6 +215,12 @@ UNIT_STATES = {
     ),
     "no gateway launch line: untouched, not reloaded": (
         UNIT_0661.replace("-m sift_gateway", "-m another_service"),
+        None,
+        [],
+        False,
+    ),
+    "control: no ExecStart line, not a runnable gateway unit: untouched": (
+        UNIT_0661.replace(UNIT_0661.split("\n")[5] + "\n", ""),  # the ExecStart line
         None,
         [],
         False,

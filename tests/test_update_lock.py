@@ -794,6 +794,7 @@ def test_no_restart_says_when_a_0661_units_memory_lines_apply(box, capsys):
     assert ["systemctl", "--user", "restart", "vhir-gateway"] not in calls
     block = steps_block(capsys.readouterr().err)
     assert any("takes effect at the next gateway restart" in line for line in block)
+    assert not any("launch line" in line for line in block)  # only memory lines changed
 
 
 def test_check_writes_nothing(box):
