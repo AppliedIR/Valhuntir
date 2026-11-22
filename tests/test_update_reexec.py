@@ -5,6 +5,7 @@ every other vhir command checks."""
 from __future__ import annotations
 
 import importlib.metadata
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -119,6 +120,31 @@ def test_no_change_to_vhir_means_no_new_process(manifest_dir):
     home = manifest_dir[0]
     _vhir_script(home)
     _, execv, step45 = _update(home, _args(no_restart=True), moves={"sift-mcp": "s2"})
+    assert not execv.called and step45.called
+
+
+def test_an_opensearch_mcp_clone_on_this_box_stays_out_of_these_rows(
+    manifest_dir, tmp_path_factory, monkeypatch
+):
+    """These rows stand in for git on sift-mcp and vhir only. A box where
+    opensearch_mcp imports from a git clone (an editable install) gives them
+    the same run as a box without it."""
+    clone = tmp_path_factory.mktemp("clone").resolve() / "opensearch-mcp"
+    (clone / ".git").mkdir(parents=True)
+    package = clone / "src" / "opensearch_mcp"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    for name in [m for m in sys.modules if m.split(".")[0] == "opensearch_mcp"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(clone / "src"))
+    found = importlib.util.find_spec("opensearch_mcp")
+    assert Path(found.origin).resolve() == package / "__init__.py"
+    home = manifest_dir[0]
+    _vhir_script(home)
+    calls, execv, step45 = _update(
+        home, _args(no_restart=True), moves={"sift-mcp": "s2"}
+    )
+    assert not [c for c in calls if str(clone) in c]
     assert not execv.called and step45.called
 
 
