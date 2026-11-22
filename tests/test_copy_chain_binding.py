@@ -18,9 +18,10 @@ from argparse import Namespace
 
 import pytest
 import yaml
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import vhir_cli.commands.backup as B
-from vhir_cli import approval_auth, decide, ledger
+from vhir_cli import approval_auth, decide, keys, ledger
 from vhir_cli.case_identity import record_case_path
 from vhir_cli.commands import approve as A
 from vhir_cli.ledger_verify import render, verify_case
@@ -279,6 +280,32 @@ def test_a_first_line_edited_to_bind_another_folder_is_tampered_not_bound_elsewh
     assert _bound_lines(result) == []
     assert _status(result, "F-tester-002") == "TAMPERED"
     assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_first_line_re_signed_to_bind_another_folder_leaves_the_chain_broken(
+    legacy, route
+):
+    """The original signs twice, then its first line gets a recorded copy's
+    case_uuid and is signed again under a new key: that line verifies on its
+    own, but the chain after it doesn't, so the chain is graded as broken,
+    not named as bound to that copy."""
+    copy = _signed_then_copied(legacy, route)
+    assert _reattest(legacy.case, ["F-tester-001"]) == 0
+    path = ledger.chain_path("C-1")
+    (_, _, first), *after = ledger.read_lines(path)
+    assert first["case_uuid"] == _meta(legacy.case)["case_uuid"] and after
+    other = Ed25519PrivateKey.generate()
+    first["case_uuid"] = _meta(copy)["case_uuid"]
+    first["public_key"] = keys.b64(keys.public_raw(other))
+    re_signed = ledger.sign_body(ledger.body_of(first), other)
+    path.chmod(0o644)
+    path.write_text("".join(f"{x}\n" for x in [re_signed] + [t for _, t, _ in after]))
+    result = verify_case(legacy.case)
+    codes = {code for code, _ in result.failures}
+    assert _bound_lines(result) == []
+    assert "CHAIN_BROKEN" in codes and "CHAIN_BOUND_ELSEWHERE" not in codes
+    assert result.exit_code != 0
 
 
 def test_the_bound_folder_verifies_as_before(legacy):
