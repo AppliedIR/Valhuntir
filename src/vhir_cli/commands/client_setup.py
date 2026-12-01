@@ -64,6 +64,8 @@ _FORENSIC_DENY_RULES = {
     "Edit(**/evidence.json)",
     "Edit(**/evidence-verified.json)",
     "Edit(**/iocs.json)",
+    # Saved reports: written by save_report and `vhir report --save` only
+    "Edit(**/reports/**)",
     "Read(//var/lib/vhir/**)",
     "Edit(//var/lib/vhir/**)",
     # The gateway's tokens and Claude Code's own state, as Codex's shell is denied them

@@ -12,6 +12,7 @@ Reads case data from the case directory and produces formatted reports:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -256,6 +257,40 @@ def _save_output(
         print(f"\nSaved to: {out}", file=sys.stderr)
     except OSError as e:
         print(f"Failed to save report: {e}", file=sys.stderr)
+        return
+    _record_save(case_dir, out)
+
+
+def _record_save(case_dir: Path, out: Path) -> None:
+    """One entry in audit/vhir-cli.jsonl for a saved report, with the fields
+    report-mcp's list_reports reads from save_report's entry: its filename
+    (relative to reports/) and the SHA-256 of the file as written."""
+    resolved = out.resolve()
+    try:
+        name = resolved.relative_to((case_dir / "reports").resolve()).as_posix()
+    except ValueError:
+        name = resolved.relative_to(case_dir.resolve()).as_posix()
+    try:
+        sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        entry = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "mcp": "vhir-cli",
+            "tool": "vhir report --save",
+            "case_id": case_io.case_id_of(case_dir),
+            "source": "cli",
+            "params": {"filename": name},
+            "result_summary": {"status": "saved", "filename": name, "sha256": sha256},
+        }
+        (case_dir / "audit").mkdir(parents=True, exist_ok=True)
+        with open(case_dir / "audit" / "vhir-cli.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, default=str) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        print(
+            f"WARNING: the report was saved, but its audit entry wasn't written: {e}",
+            file=sys.stderr,
+        )
 
 
 def _shown(bad: set, files: set, label: str, lines: list[str], view=None) -> list[str]:
