@@ -8,8 +8,9 @@ what its answer needs, never the whole trail.
   each once.
 - Registering a file, or a folder, holds only the entries that name that file
   or one of the folder's files. A closing row it can't read is held as its
-  job id, which leaves that job open. A bad output field is raised only once
-  its log reads in full, as a whole read raises it.
+  job id, which leaves that job open; one in a log read in part is dropped
+  with that log. A bad output field is raised only once its log reads in
+  full, as a whole read raises it.
 
 Each test checks the answer a whole read gives first, then what was held.
 """
@@ -230,6 +231,45 @@ def test_a_bad_output_field_in_a_log_read_in_part_gives_only_its_note(
 
     monkeypatch.setattr(evidence, "case_lines", fails_on_line_2)
     assert evidence._not_an_original(case, *_unnamed(case)) == (
+        None,
+        {"derivation_note": "derivation unchecked: audit/forensic-mcp.jsonl can't be read (OSError)"},
+    )  # fmt: skip
+
+
+def test_an_unreadable_closing_in_a_log_read_in_part_leaves_no_job_open(
+    case, monkeypatch
+):
+    # f.bin is a run's output, pending on job j9, which closed it once with a
+    # hash that isn't f.bin's. A log read in part also holds a closing of j9
+    # that can't be read: dropped with that log, it leaves j9 closed, so the
+    # output resolves to its recorded hash and f.bin isn't matched by path
+    f = case / "evidence" / "f.bin"
+    f.write_bytes(b"f")
+    real, sha = os.path.realpath(f), hashlib.sha256(b"f").hexdigest()
+    with open(case / "audit" / "sift-mcp.jsonl", "a") as out:
+        out.write(_lines(
+            _run("sift-tester-f", real, "pending:j9"),
+            {"tool": "hash_complete", "job_id": "j9", "files": [{"path": real, "sha256": "5" * 64}]},
+        ))  # fmt: skip
+    log = case / "audit" / "forensic-mcp.jsonl"
+    log.write_text(_lines(
+        {"tool": "hash_complete", "job_id": "j9", "files": [{"sha256": "6" * 64}]},
+        {"tool": "x"},
+    ))  # fmt: skip
+    real_lines = evidence.case_lines
+
+    def fails_on_line_2(path):
+        it = real_lines(path)
+        if path != log:
+            yield from it
+            return
+        yield next(it)
+        raise OSError(errno.EIO, "read error")
+
+    monkeypatch.setattr(evidence, "case_lines", fails_on_line_2)
+    index = evidence._recorded_outputs(case, {real})[0]
+    assert [h for h, _ in index[real]] == ["5" * 64]  # resolved: j9 isn't open
+    assert evidence._not_an_original(case, real, sha) == (
         None,
         {"derivation_note": "derivation unchecked: audit/forensic-mcp.jsonl can't be read (OSError)"},
     )  # fmt: skip

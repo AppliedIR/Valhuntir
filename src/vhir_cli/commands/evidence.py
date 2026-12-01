@@ -449,9 +449,12 @@ def _recorded_outputs(case_dir: Path, wanted: set) -> tuple[dict, list[str], dic
     """Each output this case's audit records at a wanted real path: real path
     -> (hash, entry); why any of its audit couldn't be read; and each (job,
     real path) whose hash job failed, with its error. No other case's trail is
-    read. Only the entries that name a wanted path are held, so what is held
-    grows with the files asked about, never with the trail; the answer for
-    those paths is the one a whole read gives."""
+    read. The answer for those paths is the one a whole read gives. What is
+    held: each entry that names a wanted path (as an output, or as a file a
+    hash job closed), repeats included, and the job id of each distinct
+    closing entry that can't be read. That grows with how many entries name
+    the files asked about and with how many distinct job ids have an
+    unreadable closing; no other entry of the trail is held."""
     index: dict[str, list[tuple[str, dict]]] = {}
     unread: list[str] = []
     entries: list[dict] = []
