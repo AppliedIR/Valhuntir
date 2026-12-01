@@ -1320,12 +1320,13 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
         filled = [i for i in keys if lines[i].strip()]
         at = (mem or filled or starts[-1:])[-1]
         if at in keys:  # never inside a logical line: after it, or before it
-            first, last = next(
-                ((f, t) for f, t in _logical_lines(lines) if f <= at <= t), (at, at)
+            first, last, open_ = next(
+                ((f, t, o) for f, t, o in _logical_lines(lines) if f <= at <= t),
+                (at, at, False),
             )
             if last not in keys:  # it runs into the next section: already broken
                 broken = lines[first].split("=", 1)[0].strip()
-            if last in keys and not _continues(lines[last]):
+            if last in keys and not open_:
                 at = last
             else:
                 at = first - 1
@@ -1347,10 +1348,12 @@ def _continues(line: str) -> bool:
     return (len(body) - len(body.rstrip("\\"))) % 2 == 1
 
 
-def _logical_lines(lines: list[str]) -> list[tuple[int, int]]:
-    """The first and last line of each logical line, as systemd joins them:
-    a line that continues (_continues) goes on to the next line that isn't a
-    comment (comment lines are skipped, even inside a continuation)."""
+def _logical_lines(lines: list[str]) -> list[tuple[int, int, bool]]:
+    """The first and last line of each logical line, as systemd joins them,
+    and whether it is still open at the file's end: a line that continues
+    (_continues) goes on to the next line that isn't a comment (comment lines
+    are skipped, even inside a continuation). An open line takes in the
+    comment lines after it, so nothing added after them joins it."""
 
     def comment(ln: str) -> bool:
         return ln.lstrip().startswith(("#", ";"))
@@ -1366,9 +1369,10 @@ def _logical_lines(lines: list[str]) -> list[tuple[int, int]]:
                 (j for j in range(i + 1, len(lines)) if not comment(lines[j])), None
             )
             if nxt is None:
-                break
+                spans.append((first, len(lines) - 1, True))
+                return spans
             i = nxt
-        spans.append((first, i))
+        spans.append((first, i, False))
         i += 1
     return spans
 
