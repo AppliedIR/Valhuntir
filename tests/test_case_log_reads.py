@@ -61,7 +61,7 @@ READERS = {
     "load_audit_index": ("audit/wintools-mcp.jsonl", lambda c: sorted(case_io.load_audit_index(c))),
     "audit log (trail)": ("audit/wintools-mcp.jsonl", lambda c: len(audit_cmd._load_audit_entries(c))),
     "audit log (approvals)": ("approvals.jsonl", lambda c: len(audit_cmd._load_audit_entries(c))),
-    "evidence register": ("audit/wintools-mcp.jsonl", lambda c: evidence._recorded_outputs(c)[1]),
+    "evidence register": ("audit/wintools-mcp.jsonl", lambda c: evidence._recorded_outputs(c, set())[1]),
     "vhir exec": ("audit/cli-exec.jsonl", lambda c: execute._next_audit_id(c, "tester")),
     "approval checks": ("audit/wintools-mcp.jsonl", lambda c: sorted(approval_checks.audit_lines(c))),
 }  # fmt: skip

@@ -388,24 +388,35 @@ def _absolute(path):
     return path
 
 
-def _closed_hashes(entries: list[dict]) -> tuple[dict, dict]:
+_CLOSINGS = ("hash_complete", "hash_failed")
+
+
+def _closing_rows(e: dict) -> list[tuple]:
+    """(real path, sha256, failure, error) for each file a closing entry
+    closes: a one-file job's at the top level, a list job's in files[]. Any
+    malformed value raises: every row must be read, as one skipped could hide
+    a failure."""
+    return [(os.path.realpath(_absolute(row["path"])), row.get("sha256"),
+             e.get("tool") == "hash_failed" or "error" in row, row.get("error"))
+            for row in e.get("files") or [e]]  # fmt: skip
+
+
+def _closed_hashes(entries: list[dict], open_jobs=()) -> tuple[dict, dict]:
     """(job id, real path) -> one item per row that closed the file, success or
-    failure: a one-file job's at the top level, a list job's in files[]. An
-    item is the row's sha256 as recorded, or None when it has none. A job with
-    a closing entry that can't be read in full closes nothing: none of its
-    files resolves, so no failure behind an unreadable row is dropped. And
-    (job id, real path) -> the error its first failure closure recorded."""
+    failure. An item is the row's sha256 as recorded, or None when it has none.
+    A job with a closing entry that can't be read in full closes nothing: none
+    of its files resolves, so no failure behind an unreadable row is dropped.
+    `open_jobs` names such jobs whose rows the reader didn't hold. And (job id,
+    real path) -> the error its first failure closure recorded."""
     closed: dict[tuple[str, str], list] = {}
     failed: dict[tuple[str, str], str] = {}
     unread: set[str] = set()
     for e in entries:
-        if e.get("tool") not in ("hash_complete", "hash_failed"):
+        if e.get("tool") not in _CLOSINGS:
             continue
         job = str(e.get("job_id", ""))
-        try:  # every row must be read: one skipped could hide a failure
-            rows = [(os.path.realpath(_absolute(row["path"])), row.get("sha256"),
-                     e.get("tool") == "hash_failed" or "error" in row, row.get("error"))
-                    for row in e.get("files") or [e]]  # fmt: skip
+        try:
+            rows = _closing_rows(e)
         except Exception:  # noqa: BLE001 -- any malformed value leaves its job open
             unread.add(job)
             continue
@@ -413,16 +424,38 @@ def _closed_hashes(entries: list[dict]) -> tuple[dict, dict]:
             closed.setdefault((job, p), []).append(h)
             if failure:
                 failed.setdefault((job, p), str(error or "no error recorded"))
-    return {k: v + [None] if k[0] in unread else v for k, v in closed.items()}, failed
+    return {k: v + [None] if k[0] in unread or k[0] in open_jobs else v
+            for k, v in closed.items()}, failed  # fmt: skip
 
 
-def _recorded_outputs(case_dir: Path) -> tuple[dict, list[str], dict]:
-    """Every output this case's audit records: real path -> (hash, entry); why
-    any of its audit couldn't be read; and each (job, real path) whose hash job
-    failed, with its error. No other case's trail is read."""
+def _names_any(case_dir: Path, entry: dict, wanted: set, open_jobs: set) -> bool:
+    """Whether an audit entry names a wanted real path, as an output or as a
+    file a hash job closed. A closing entry that can't be read names nothing:
+    its job id goes into `open_jobs`, which leaves that job open, as a whole
+    read does. Every entry's outputs are read, as a whole read reads them, so
+    a bad output field raises here."""
+    named = any(p in wanted for p, _ in _outputs_of(case_dir, entry))
+    if entry.get("tool") in _CLOSINGS:
+        try:
+            rows = _closing_rows(entry)
+        except Exception:  # noqa: BLE001 -- any malformed value leaves its job open
+            open_jobs.add(str(entry.get("job_id", "")))
+            return named
+        named = named or any(p in wanted for p, *_ in rows)
+    return named
+
+
+def _recorded_outputs(case_dir: Path, wanted: set) -> tuple[dict, list[str], dict]:
+    """Each output this case's audit records at a wanted real path: real path
+    -> (hash, entry); why any of its audit couldn't be read; and each (job,
+    real path) whose hash job failed, with its error. No other case's trail is
+    read. Only the entries that name a wanted path are held, so what is held
+    grows with the files asked about, never with the trail; the answer for
+    those paths is the one a whole read gives."""
     index: dict[str, list[tuple[str, dict]]] = {}
     unread: list[str] = []
     entries: list[dict] = []
+    open_jobs: set[str] = set()  # jobs with a closing entry that can't be read
     try:
         logs = sorted(p for p in (case_dir / "audit").iterdir() if p.suffix == ".jsonl")
     except FileNotFoundError:
@@ -430,7 +463,10 @@ def _recorded_outputs(case_dir: Path) -> tuple[dict, list[str], dict]:
     except OSError as e:
         logs, unread = [], [f"audit/ can't be listed ({type(e).__name__})"]
     for log in logs:
-        got = []  # a log read in part counts as unread, as before
+        # a log read in part counts as unread, as before: what it gave is
+        # dropped, and a bad output field in it is raised only once it reads
+        # in full, as a whole read raises it
+        got, jobs, error = [], set(), None
         try:  # line by line: never the whole log at once
             for raw in case_lines(log):
                 for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -438,8 +474,13 @@ def _recorded_outputs(case_dir: Path) -> tuple[dict, list[str], dict]:
                         entry = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(entry, dict):
-                        got.append(entry)
+                    if not isinstance(entry, dict) or error is not None:
+                        continue
+                    try:
+                        if _names_any(case_dir, entry, wanted, jobs):
+                            got.append(entry)
+                    except Exception as e:  # noqa: BLE001 -- raised below
+                        error = e
         except CaseError as e:  # not a regular file: what it is
             why = getattr(e, "why", type(e).__name__)  # stored: no path, no advice
             unread.append(f"audit/{log.name} can't be read ({why})")
@@ -447,8 +488,11 @@ def _recorded_outputs(case_dir: Path) -> tuple[dict, list[str], dict]:
         except OSError as e:
             unread.append(f"audit/{log.name} can't be read ({type(e).__name__})")
             continue
+        if error is not None:
+            raise error
         entries.extend(got)
-    closed, failed = _closed_hashes(entries)
+        open_jobs |= jobs
+    closed, failed = _closed_hashes(entries, open_jobs)
     for entry in entries:
         for p, h in _outputs_of(case_dir, entry):
             # a pending hash resolves only when its job closed the file once,
@@ -500,7 +544,7 @@ def _not_an_original(case_dir: Path, real: str, sha256: str, recorded=None) -> t
     registers, labelled. When part of the audit can't be read, a file that
     isn't refused registers, saying its derivation is unchecked."""
     index, unread, failed = (
-        _recorded_outputs(case_dir) if recorded is None else recorded
+        _recorded_outputs(case_dir, {real}) if recorded is None else recorded
     )
     ops = _made_here(index, real, sha256)
     note = (
@@ -651,7 +695,8 @@ def _register_folder(
                 "files_hashing": sum(p not in hashes for p in regular)}  # fmt: skip
     base = case_dir.resolve()
     rows = []
-    recorded = _recorded_outputs(case_dir)  # read once for the whole folder
+    # read once for the whole folder, holding only what names its files
+    recorded = _recorded_outputs(case_dir, {os.path.realpath(p) for p in regular})
     for p in regular:
         if p not in hashes:  # not readable as a regular file when hashed
             unreadable.setdefault(p, "not readable as a regular file")

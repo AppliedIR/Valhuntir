@@ -221,7 +221,7 @@ LOG_ROUTES = {
     "withdrawals (vhir approve, review --withdrawn)": (
         LOG, lambda c, m: (lambda unread: ([w["audit_id"] for w in case_io.load_withdrawals(c, unread)], unread))([]),
         lambda got, m: got[0] == [m] and got[1] == []),
-    "evidence register": (LOG, lambda c, m: evidence._recorded_outputs(c)[1], lambda got, m: got == []),
+    "evidence register": (LOG, lambda c, m: evidence._recorded_outputs(c, set())[1], lambda got, m: got == []),
     "vhir exec": ("audit/cli-exec.jsonl", lambda c, m: execute._next_audit_id(c, "tester"),
                   lambda got, m: got == f"cliexec-tester-{TODAY}-{int(m.rsplit('-', 1)[1]) + 1:03d}"),
 }  # fmt: skip
