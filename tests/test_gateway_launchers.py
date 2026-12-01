@@ -318,10 +318,16 @@ def test_the_unit_moves_to_the_memory_lines_the_installer_writes(box, capsys, st
 
 
 def _service_keys(text: str) -> dict[str, str]:
-    """The [Service] keys as systemd reads them: a trailing backslash joins
-    a line to the next with a space, and a line with no '=' is ignored."""
+    """The [Service] keys as systemd reads them: a comment line is skipped,
+    even inside a continuation, a trailing backslash joins a line to the next
+    with a space, and a line with no '=' is ignored."""
+    kept = [
+        ln
+        for ln in text.splitlines(keepends=True)
+        if not ln.lstrip().startswith(("#", ";"))
+    ]
     keys, inside = {}, False
-    for ln in text.replace("\\\n", " ").splitlines():
+    for ln in "".join(kept).replace("\\\n", " ").splitlines():
         ln = ln.strip()
         if ln.startswith("["):
             inside = ln == "[Service]"
