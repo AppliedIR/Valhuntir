@@ -1294,8 +1294,10 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
     section has no OOMPolicy line, so one tool child killed for memory no
     longer stops the gateway. Any other MemoryMax and any OOMPolicy are the
     user's and stay. As systemd reads the file, leading whitespace doesn't
-    count and repeated [Service] sections are one. Edits ``lines`` in place;
-    returns what changed, for the "Updated:" line."""
+    count and repeated [Service] sections are one. OOMPolicy goes after a
+    whole logical line (a backslash continues one, past comment lines), or
+    before one that runs on into the next section or the file's end. Edits
+    ``lines`` in place; returns what changed, for the "Updated:" line."""
     heads = [i for i, ln in enumerate(lines) if ln.lstrip().startswith("[")]
     starts = [i for i in heads if lines[i].strip() == "[Service]"]
     if not starts:
@@ -1313,16 +1315,55 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
             indent = body[: len(body) - len(body.lstrip())]
             lines[i] = indent + "MemoryMax=75%" + lines[i][len(body) :]
             parts.append("MemoryMax 4G to 75%")
+    broken = ""  # the key whose line runs on into the next section
     if "OOMPolicy" not in keys.values():
         filled = [i for i in keys if lines[i].strip()]
         at = (mem or filled or starts[-1:])[-1]
-        while lines[at].rstrip("\r\n").endswith("\\") and at + 1 in keys:
-            at += 1
+        if at in keys:  # never inside a logical line: after it, or before it
+            first, last = next(
+                ((f, t) for f, t in _logical_lines(lines) if f <= at <= t), (at, at)
+            )
+            if last not in keys:  # it runs into the next section: already broken
+                broken = lines[first].split("=", 1)[0].strip()
+            if last in keys and not lines[last].rstrip("\r\n").endswith("\\"):
+                at = last
+            else:
+                at = first - 1
         if not lines[at].endswith("\n"):
             lines[at] += "\n"
         lines.insert(at + 1, "OOMPolicy=continue\n")
         parts.append("added OOMPolicy=continue")
+        if broken:
+            parts.append(
+                f"{broken} line left as is: it runs past [Service] and was already broken"
+            )
     return parts
+
+
+def _logical_lines(lines: list[str]) -> list[tuple[int, int]]:
+    """The first and last line of each logical line, as systemd joins them:
+    a line ending in a backslash goes on to the next line that isn't a
+    comment (comment lines are skipped, even inside a continuation)."""
+
+    def comment(ln: str) -> bool:
+        return ln.lstrip().startswith(("#", ";"))
+
+    spans, i = [], 0
+    while i < len(lines):
+        if comment(lines[i]):
+            i += 1
+            continue
+        first = i
+        while lines[i].rstrip("\r\n").endswith("\\"):
+            nxt = next(
+                (j for j in range(i + 1, len(lines)) if not comment(lines[j])), None
+            )
+            if nxt is None:
+                break
+            i = nxt
+        spans.append((first, i))
+        i += 1
+    return spans
 
 
 def _isolate_gateway_launchers() -> list[Path]:
