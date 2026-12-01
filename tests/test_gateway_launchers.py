@@ -69,11 +69,25 @@ COMMENTED = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=\\\n# note\n12G\n")
 DANGLING = UNIT_0661.replace("MemoryMax=4G\n", "").replace(
     "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\n"
 )
+
+
+# The last [Service] line ends in backslashes and there's no MemoryMax line.
+# systemd reads a pair as an escaped backslash: only an odd number continues.
+def _env_ends(n: int) -> str:
+    return UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+        "RestartSec=5\n\n", "RestartSec=5\nEnvironment=A=b" + "\\" * n + "\n"
+    )
+
+
+ESCAPED = _env_ends(2)  # ends in an escaped backslash: one whole line
 # The parts of the "Updated:" line, in the order they're printed.
 ADDED_I = "added -I to the gateway launch line"
 MEMORY = "MemoryMax 4G to 75%"
 OOM = "added OOMPolicy=continue"
 BROKEN = "MemoryMax line left as is: it runs past [Service] and was already broken"
+ENV_BROKEN = (
+    "Environment line left as is: it runs past [Service] and was already broken"
+)
 
 
 class Box:
@@ -203,6 +217,24 @@ UNIT_STATES = {
         UNIT_0661.replace("MemoryMax=4G\n", "").split("\n[Install]")[0]
         + "OOMPolicy=continue\nMemoryMax=\\\n",
         [OOM],
+        False,
+    ),
+    "a last line ending in an escaped backslash: whole, OOMPolicy after it": (
+        ESCAPED,
+        ESCAPED.replace("b\\\\\n", "b\\\\\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
+    "a last line ending in three backslashes: continued into [Install]": (
+        _env_ends(3),
+        _env_ends(3).replace("Environment=A", "OOMPolicy=continue\nEnvironment=A"),
+        [OOM, ENV_BROKEN],
+        False,
+    ),
+    "control: a last line ending in one backslash: continued into [Install]": (
+        _env_ends(1),
+        _env_ends(1).replace("Environment=A", "OOMPolicy=continue\nEnvironment=A"),
+        [OOM, ENV_BROKEN],
         False,
     ),
     "no MemoryMax line: OOMPolicy added in [Service]": (
@@ -411,6 +443,21 @@ def test_systemd_analyze_reads_a_dangling_continuation_with_oompolicy_set(box):
     ]
     assert said_updated == lower
     assert not any(_names_oom_policy(s) for s in said_updated)
+
+
+def test_systemd_analyze_reads_the_escaped_backslash_line_clean_after_the_update(box):
+    """A line ending in an escaped backslash doesn't run into [Install]:
+    systemd reads the unit clean before and after the update."""
+    box.install(script=SCRIPT_NEW, unit=ESCAPED)
+    before = box.unit.with_name("before.service")
+    before.write_text(box.render(ESCAPED))
+    cs._isolate_gateway_launchers()
+    # Control: three backslashes run into [Install], and systemd says so.
+    odd = box.unit.with_name("odd.service")
+    odd.write_text(box.render(_env_ends(3)))
+    said_before, said_updated, said_odd = _verified(box, before, box.unit, odd)
+    assert any("[Install]" in s for s in said_odd), said_odd
+    assert (said_before, said_updated) == ([], [])
 
 
 def test_an_absent_unit_is_left_absent(box, capsys):
