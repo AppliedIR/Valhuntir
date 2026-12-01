@@ -15,6 +15,7 @@ nothing touches the real user manager.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -60,10 +61,19 @@ UNIT_NO_EXEC = "".join(
 # A hand-edited unit whose MemoryMax value goes on the next line (a trailing
 # backslash joins the two as systemd reads the file).
 CONTINUED = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=\\\n12G\n")
+# The same with a comment line inside the continuation: systemd skips the
+# comment and still joins 12G to MemoryMax= (systemd.syntax(7)).
+COMMENTED = UNIT_0661.replace("MemoryMax=4G\n", "MemoryMax=\\\n# note\n12G\n")
+# A MemoryMax= line continued into the next section header: systemd joins the
+# header into the value (a hand-edit mistake the update leaves as it is).
+DANGLING = UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+    "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\n"
+)
 # The parts of the "Updated:" line, in the order they're printed.
 ADDED_I = "added -I to the gateway launch line"
 MEMORY = "MemoryMax 4G to 75%"
 OOM = "added OOMPolicy=continue"
+BROKEN = "MemoryMax line left as is: it runs past [Service] and was already broken"
 
 
 class Box:
@@ -175,13 +185,23 @@ UNIT_STATES = {
         [OOM],
         False,
     ),
-    "control: a continued MemoryMax line just before [Install]: OOMPolicy stays in [Service]": (
-        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
-            "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\n"
-        ),
-        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
-            "RestartSec=5\n\n", "RestartSec=5\nMemoryMax=\\\nOOMPolicy=continue\n"
-        ),
+    "a comment line inside a continued MemoryMax value: OOMPolicy after the value": (
+        COMMENTED,
+        COMMENTED.replace("12G\n", "12G\nOOMPolicy=continue\n"),
+        [OOM],
+        False,
+    ),
+    "a MemoryMax line continued into [Install]: OOMPolicy before it, in [Service]": (
+        DANGLING,
+        DANGLING.replace("MemoryMax=", "OOMPolicy=continue\nMemoryMax="),
+        [OOM, BROKEN],
+        False,
+    ),
+    "a MemoryMax line continued at the file's end: OOMPolicy before it": (
+        UNIT_0661.replace("MemoryMax=4G\n", "").split("\n[Install]")[0]
+        + "MemoryMax=\\\n",
+        UNIT_0661.replace("MemoryMax=4G\n", "").split("\n[Install]")[0]
+        + "OOMPolicy=continue\nMemoryMax=\\\n",
         [OOM],
         False,
     ),
@@ -311,40 +331,80 @@ def _service_keys(text: str) -> dict[str, str]:
     return keys
 
 
-def test_a_continued_memorymax_value_is_read_whole_after_the_update(box):
-    box.install(script=SCRIPT_NEW, unit=CONTINUED)
+CONTINUED_UNITS = pytest.mark.parametrize(
+    "unit", [CONTINUED, COMMENTED], ids=["continued", "comment in the continuation"]
+)
+
+
+@CONTINUED_UNITS
+def test_a_continued_memorymax_value_is_read_whole_after_the_update(box, unit):
+    box.install(script=SCRIPT_NEW, unit=unit)
     assert cs._isolate_gateway_launchers() == [box.unit]
     keys = _service_keys(box.unit.read_text())
     assert (keys["MemoryMax"], keys["OOMPolicy"]) == ("12G", "continue")
 
 
-def test_systemd_analyze_finds_nothing_wrong_in_the_updated_continued_unit(box):
+def _verified(box, *units: Path) -> list[list[str]]:
+    """What `systemd-analyze verify` says about each unit file, as
+    "line: message" (skips without systemd-analyze)."""
     analyze = shutil.which("systemd-analyze", path="/usr/bin:/bin")
     if analyze is None:
         pytest.skip("no systemd-analyze; the keys test reads the unit as systemd does")
-    box.install(script=SCRIPT_NEW, unit=CONTINUED)
-    cs._isolate_gateway_launchers()
     python = box.venv / "bin" / "python"  # ExecStart must name a program
     python.parent.mkdir(parents=True)
     python.write_text("#!/bin/sh\n")
     python.chmod(0o755)
-    # Control: the probe reports a value split by an OOMPolicy line.
-    split = box.unit.with_name("split.service")
-    split.write_text(
-        box.render(CONTINUED.replace("12G\n", "OOMPolicy=continue\n12G\n"))
-    )
-
-    def said(unit: Path) -> list[str]:
+    said = []
+    for unit in units:
         run = subprocess.run(
             [analyze, "verify", str(unit)],
             capture_output=True,
             text=True,
             env={"PATH": "/usr/bin:/bin"},
         )
-        return [ln for ln in (run.stdout + run.stderr).splitlines() if str(unit) in ln]
+        out = (run.stdout + run.stderr).splitlines()
+        said.append([ln.split(f"{unit}:", 1)[1] for ln in out if f"{unit}:" in ln])
+    return said
 
-    assert said(split) != []
-    assert said(box.unit) == []
+
+@CONTINUED_UNITS
+def test_systemd_analyze_finds_nothing_wrong_in_the_updated_continued_unit(box, unit):
+    box.install(script=SCRIPT_NEW, unit=unit)
+    cs._isolate_gateway_launchers()
+    # Control: the probe reports a value split by an OOMPolicy line.
+    split = box.unit.with_name("split.service")
+    split.write_text(box.render(unit.replace("12G\n", "OOMPolicy=continue\n12G\n")))
+    said_split, said_updated = _verified(box, split, box.unit)
+    assert said_split != []
+    assert said_updated == []
+
+
+def _names_oom_policy(said: str) -> bool:
+    """systemd names the key OOMPolicy or, parsing its value, "OOM policy"."""
+    return re.search(r"oom ?policy", said, re.IGNORECASE) is not None
+
+
+def test_systemd_analyze_reads_a_dangling_continuation_with_oompolicy_set(box):
+    """systemd joins [Install] into a dangling MemoryMax= value before the
+    update touches the unit. The update adds OOMPolicy outside that line, so
+    systemd says what it said before, one line lower, and nothing about it."""
+    box.install(script=SCRIPT_NEW, unit=DANGLING)
+    before = box.unit.with_name("before.service")
+    before.write_text(box.render(DANGLING))
+    cs._isolate_gateway_launchers()
+    # Control: systemd names an OOMPolicy line put there that it can't use.
+    bogus = box.unit.with_name("bogus.service")
+    bogus.write_text(
+        box.render(DANGLING.replace("MemoryMax=", "OOMPolicy=bogus\nMemoryMax="))
+    )
+    said_before, said_updated, said_bogus = _verified(box, before, box.unit, bogus)
+    assert any("Invalid memory limit '[Install]'" in s for s in said_before)  # control
+    assert any(_names_oom_policy(s) for s in said_bogus), said_bogus
+    lower = [
+        f"{int(n) + 1}:{rest}" for n, rest in (s.split(":", 1) for s in said_before)
+    ]
+    assert said_updated == lower
+    assert not any(_names_oom_policy(s) for s in said_updated)
 
 
 def test_an_absent_unit_is_left_absent(box, capsys):
