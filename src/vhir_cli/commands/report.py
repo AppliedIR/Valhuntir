@@ -261,25 +261,31 @@ def _save_output(
     _record_save(case_dir, out)
 
 
+def save_record(case_dir: Path, path: Path) -> dict:
+    """The result_summary both writers of a report record (save_report and
+    `vhir report --save`): the saved file's path relative to the case's
+    reports/ folder ("../<name>" for a file outside it, so a record never
+    names a file other than the one written) and the SHA-256 of the file as
+    written."""
+    resolved = path.resolve()
+    name = Path(os.path.relpath(resolved, (case_dir / "reports").resolve()))
+    sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    return {"status": "saved", "filename": name.as_posix(), "sha256": sha256}
+
+
 def _record_save(case_dir: Path, out: Path) -> None:
-    """One entry in audit/vhir-cli.jsonl for a saved report, with the fields
-    report-mcp's list_reports reads from save_report's entry: its filename
-    (relative to reports/) and the SHA-256 of the file as written."""
-    resolved = out.resolve()
+    """One entry in audit/vhir-cli.jsonl for a saved report: its save_record,
+    the entry report-mcp's list_reports reads."""
     try:
-        name = resolved.relative_to((case_dir / "reports").resolve()).as_posix()
-    except ValueError:
-        name = resolved.relative_to(case_dir.resolve()).as_posix()
-    try:
-        sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        summary = save_record(case_dir, out)
         entry = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "mcp": "vhir-cli",
             "tool": "vhir report --save",
             "case_id": case_io.case_id_of(case_dir),
             "source": "cli",
-            "params": {"filename": name},
-            "result_summary": {"status": "saved", "filename": name, "sha256": sha256},
+            "params": {"filename": summary["filename"]},
+            "result_summary": summary,
         }
         (case_dir / "audit").mkdir(parents=True, exist_ok=True)
         with open(case_dir / "audit" / "vhir-cli.jsonl", "a", encoding="utf-8") as f:
