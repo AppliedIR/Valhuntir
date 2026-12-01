@@ -109,11 +109,10 @@ def test_r7b_a_failed_write_records_no_entry(tmp_path, monkeypatch):
     assert not (case / "audit" / "vhir-cli.jsonl").exists()
 
 
-def test_r7b_an_unwritable_audit_file_keeps_the_report_and_warns(
-    tmp_path, monkeypatch
-):
+def test_r7b_an_unwritable_audit_file_keeps_the_report_and_warns(tmp_path, monkeypatch):
     case = _case(tmp_path, monkeypatch)
-    (case / "audit" / "vhir-cli.jsonl").mkdir()  # open(..., "a") raises IsADirectoryError
+    # open(..., "a") on the audit file raises IsADirectoryError
+    (case / "audit" / "vhir-cli.jsonl").mkdir()
     err = _run(case, "full")
     assert (case / "reports" / "full.txt").is_file()
     assert "WARNING: the report was saved, but its audit entry wasn't written" in err
