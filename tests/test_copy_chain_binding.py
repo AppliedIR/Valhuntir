@@ -309,16 +309,23 @@ def test_a_first_line_re_signed_to_bind_another_folder_leaves_the_chain_broken(
     assert result.exit_code == 2
 
 
-def _rebound(box, route, later):
+def _rebound(box, route, later, third=False):
     """The original signs twice, then its chain is rewritten to bind a
     recorded copy: the first line gets the copy's case_uuid and is signed
     under a new key, and the second is relinked to it and `later`: signed
     under that key, given a signature over other bytes, or left with its
-    old signature. The links hold either way."""
+    old signature. The links hold either way. With `third`, the original
+    also rejects F-tester-002, and that line is relinked after the second
+    and signed under the new key."""
     copy = _signed_then_copied(box, route)
     assert _reattest(box.case, ["F-tester-001"]) == 0
+    if third:
+        assert _run(lambda: A._approve_specific(box.case, ["F-tester-002"], IDENT,
+                                                box.case / "cfg", decision="reject",
+                                                reason="r")) == 0  # fmt: skip
     path = ledger.chain_path("C-1")
-    first, second = [o for _, _, o in ledger.read_lines(path)]
+    first, second, *rest = [o for _, _, o in ledger.read_lines(path)]
+    assert len(rest) == int(third)
     assert first["case_uuid"] == _meta(box.case)["case_uuid"]
     other = Ed25519PrivateKey.generate()
     key = keys.b64(keys.public_raw(other))
@@ -333,20 +340,27 @@ def _rebound(box, route, later):
     if later == "not re-signed":
         line["sig"] = second["sig"]
     lines = [ledger.sign_body(first, other), ledger.canonical(line).decode("ascii")]
+    for later_line in rest:
+        body = ledger.body_of(later_line) | {"public_key": key}
+        body["prev"] = ledger.body_hash(ledger.body_of(line))
+        lines.append(ledger.sign_body(body, other))
+        line = json.loads(lines[-1])
     path.chmod(0o644)
     path.write_text("".join(f"{x}\n" for x in lines))
     return copy
 
 
+@pytest.mark.parametrize("third", [False, True], ids=["last", "middle"])
 @pytest.mark.parametrize("later", ["corrupted", "not re-signed"])
 @pytest.mark.parametrize("route", ["restore beside", "new-identity"])
 def test_a_chain_bound_elsewhere_with_a_later_line_that_doesn_t_verify_is_tampered(
-    legacy, route, later
+    legacy, route, later, third
 ):
     """A first line that binds a recorded copy and verifies, and a later line
-    linked to it whose signature doesn't verify: the chain is graded, its
-    item tampered, not named as bound to that copy."""
-    _rebound(legacy, route, later)
+    linked to it whose signature doesn't verify, last or with a line that
+    verifies after it: the chain is graded, its item tampered, not named as
+    bound to that copy."""
+    _rebound(legacy, route, later, third)
     result = verify_case(legacy.case)
     assert _bound_lines(result) == []
     assert "CHAIN_BOUND_ELSEWHERE" not in {code for code, _ in result.failures}
@@ -361,7 +375,29 @@ def test_a_chain_bound_elsewhere_whose_every_line_verifies_is_named(legacy, rout
     (line,) = _bound_lines(result)
     assert str(copy.resolve()) in line
     assert "CHAIN_BOUND_ELSEWHERE" in {code for code, _ in result.failures}
-    assert result.exit_code != 0
+    assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("route", ["restore beside", "new-identity"])
+def test_a_copy_graded_on_a_chain_with_a_later_line_that_doesn_t_verify_is_tampered(
+    legacy, route
+):
+    """A marked copy made after the original signed, and the original's
+    later line given a signature over other bytes: the copy is graded against
+    the chain, its item tampered, with no binding named."""
+    copy = _signed_then_copied(legacy, route)
+    assert _reattest(legacy.case, ["F-tester-001"]) == 0
+    path = ledger.chain_path("C-1")
+    (_, first, _), (_, _, second) = ledger.read_lines(path)
+    other = Ed25519PrivateKey.generate()
+    second["sig"] = base64.b64encode(other.sign(b"other bytes")).decode("ascii")
+    path.chmod(0o644)
+    path.write_text(f"{first}\n{ledger.canonical(second).decode('ascii')}\n")
+    result = verify_case(copy)
+    assert _bound_lines(result) == []
+    assert "CHAIN_BOUND_ELSEWHERE" not in {code for code, _ in result.failures}
+    assert _status(result, "F-tester-001") == "TAMPERED"
+    assert result.exit_code == 2
 
 
 def test_the_bound_folder_verifies_as_before(legacy):
