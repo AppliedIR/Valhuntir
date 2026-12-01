@@ -1052,27 +1052,31 @@ def refuse_without_terminal(case_dir: Path, examiner: str, action: str, ids) -> 
 
 def load_no_terminal(case_dir: Path) -> list[dict]:
     """The approve and reject attempts refused for want of a terminal, oldest
-    first, each once (by its time and its ids)."""
+    first, each once (by its time and its ids). Only those are kept while the
+    trail is read; a repeat shares its first one's time, so keeping the first
+    read gives the first in time order."""
     from vhir_cli.commands.audit_cmd import _load_audit_entries
 
     seen: set[str] = set()
-    out = []
-    for entry in _load_audit_entries(case_dir):
+
+    def refused(entry) -> bool:
         if not isinstance(entry, dict) or entry.get("tool") not in (
             "approve",
             "reject",
         ):
-            continue
+            return False
         result = entry.get("result_summary")
         if not isinstance(result, dict) or result.get("status") != NO_TERMINAL:
-            continue
+            return False
         key = json.dumps(
             [entry.get("ts"), entry.get("params")], default=str, sort_keys=True
         )
-        if key not in seen:
-            seen.add(key)
-            out.append(entry)
-    return out
+        if key in seen:
+            return False
+        seen.add(key)
+        return True
+
+    return _load_audit_entries(case_dir, keep=refused)
 
 
 def no_terminal_line(case_dir: Path) -> str:
