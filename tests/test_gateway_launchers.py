@@ -80,6 +80,20 @@ def _env_ends(n: int) -> str:
 
 
 ESCAPED = _env_ends(2)  # ends in an escaped backslash: one whole line
+
+
+# [Service] last, no MemoryMax line, and a continued RestartSec line followed
+# by `tail`. systemd skips a comment line inside a continuation, so with only
+# a comment after it the line is still open at the file's end.
+def _restart_continued(tail: str) -> str:
+    return (
+        UNIT_0661.replace("MemoryMax=4G\n", "")
+        .split("\n[Install]")[0]
+        .replace("RestartSec=5\n", "RestartSec=5\\\n" + tail)
+    )
+
+
+OPEN_AT_END = _restart_continued("# note\n")
 # The parts of the "Updated:" line, in the order they're printed.
 ADDED_I = "added -I to the gateway launch line"
 MEMORY = "MemoryMax 4G to 75%"
@@ -235,6 +249,31 @@ UNIT_STATES = {
         _env_ends(1),
         _env_ends(1).replace("Environment=A", "OOMPolicy=continue\nEnvironment=A"),
         [OOM, ENV_BROKEN],
+        False,
+    ),
+    "a comment after a continued last line at the file's end: OOMPolicy before it": (
+        OPEN_AT_END,
+        OPEN_AT_END.replace("RestartSec=", "OOMPolicy=continue\nRestartSec="),
+        [OOM],
+        False,
+    ),
+    "control: a blank line ends that continuation: OOMPolicy at the file's end": (
+        _restart_continued("# note\n\n"),
+        _restart_continued("# note\n\n") + "OOMPolicy=continue\n",
+        [OOM],
+        False,
+    ),
+    "control: a comment, then [Install], after a continued line: OOMPolicy before it": (
+        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+            "RestartSec=5\n\n", "RestartSec=5\\\n# note\n"
+        ),
+        UNIT_0661.replace("MemoryMax=4G\n", "").replace(
+            "RestartSec=5\n\n", "OOMPolicy=continue\nRestartSec=5\\\n# note\n"
+        ),
+        [
+            OOM,
+            "RestartSec line left as is: it runs past [Service] and was already broken",
+        ],
         False,
     ),
     "no MemoryMax line: OOMPolicy added in [Service]": (
@@ -458,6 +497,26 @@ def test_systemd_analyze_reads_the_escaped_backslash_line_clean_after_the_update
     said_before, said_updated, said_odd = _verified(box, before, box.unit, odd)
     assert any("[Install]" in s for s in said_odd), said_odd
     assert (said_before, said_updated) == ([], [])
+
+
+def test_systemd_analyze_reads_a_line_open_at_the_end_with_oompolicy_set(box):
+    """A continued last line with only a comment after it is still open at
+    the file's end. OOMPolicy goes before it, so systemd says what it said
+    before, one line lower, and nothing about OOMPolicy."""
+    box.install(script=SCRIPT_NEW, unit=OPEN_AT_END)
+    before = box.unit.with_name("before.service")
+    before.write_text(box.render(OPEN_AT_END))
+    cs._isolate_gateway_launchers()
+    # Control: after the comment, systemd joins OOMPolicy into RestartSec.
+    after = box.unit.with_name("after.service")
+    after.write_text(box.render(OPEN_AT_END + "OOMPolicy=continue\n"))
+    said_before, said_updated, said_after = _verified(box, before, box.unit, after)
+    assert any(_names_oom_policy(s) for s in said_after), said_after
+    lower = [
+        f"{int(n) + 1}:{rest}" for n, rest in (s.split(":", 1) for s in said_before)
+    ]
+    assert said_updated == lower
+    assert not any(_names_oom_policy(s) for s in said_updated)
 
 
 def test_an_absent_unit_is_left_absent(box, capsys):
