@@ -5,18 +5,26 @@ what its answer needs, never the whole trail.
   out sorted by name, whatever order the trail is in.
 - The no-terminal list holds only the refused approve and reject attempts,
   each once.
+- Registering a file, or a folder, holds only the entries that name that file
+  or one of the folder's files. A closing row it can't read is held as its
+  job id, which leaves that job open. A bad output field is raised only once
+  its log reads in full, as a whole read raises it.
 
 Each test checks the answer a whole read gives first, then what was held.
 """
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
+import os
 
 import pytest
 
 from vhir_cli.case_io import load_no_terminal, no_terminal_line
-from vhir_cli.commands import audit_cmd
+from vhir_cli.commands import audit_cmd, evidence
+from vhir_cli.commands.evidence import register_evidence_data
 
 NOISE = 1000
 
@@ -101,3 +109,114 @@ def test_the_no_terminal_list_holds_only_the_refusals_each_once(tmp_path, held):
         "  2 approve/reject attempt(s) refused: no terminal "
         "(latest 2026-10-07T08:00:00Z, F-1)"
     )
+
+
+@pytest.fixture
+def closed(monkeypatch):
+    """How many entries register handed to the closing-row check."""
+    sizes, real = [], evidence._closed_hashes
+
+    def spy(entries, *more):
+        sizes.append(len(entries))
+        return real(entries, *more)
+
+    monkeypatch.setattr(evidence, "_closed_hashes", spy)
+    return sizes
+
+
+def _run(aid, path, sha, **more):
+    return {"ts": "2026-10-07T07:00:00Z", "tool": "run_command", "audit_id": aid,
+            "result_summary": {"output_file": path, "output_sha256": sha}, **more}  # fmt: skip
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    """evidence/b.bin: acquired, its hash job j2 closed once and then by a row
+    with no path (so j2 stays open); among NOISE runs on other files, each
+    closed by its job."""
+    monkeypatch.setenv("VHIR_EXAMINER", "tester")
+    c = tmp_path / "case"
+    (c / "audit").mkdir(parents=True)
+    (c / "evidence").mkdir()
+    b = c / "evidence" / "b.bin"
+    b.write_bytes(b"b")
+    sha, real = hashlib.sha256(b"b").hexdigest(), os.path.realpath(b)
+    noise = []
+    for i in range(NOISE):
+        other = f"/cases/other/out{i}.txt"
+        noise.append(_run(f"sift-tester-n{i}", other, f"pending:jn{i}"))
+        noise.append({"tool": "hash_complete", "job_id": f"jn{i}", "files": [{"path": other, "sha256": "1" * 64}]})  # fmt: skip
+    (c / "audit" / "sift-mcp.jsonl").write_text(_lines(
+        *noise,
+        _run("sift-tester-b", real, "pending:j2", acquisition=True),
+        {"tool": "hash_complete", "job_id": "j2", "files": [{"path": real, "sha256": sha}]},
+        {"tool": "hash_complete", "job_id": "j2", "files": [{"sha256": "2" * 64}]},
+    ))  # fmt: skip
+    return c
+
+
+OPEN_B = "is an output of acquisition sift-tester-b, whose hash job j2 hasn't recorded one hash for it"
+
+
+def test_registering_a_file_holds_only_the_entries_that_name_it(case, closed):
+    with pytest.raises(ValueError, match=OPEN_B):
+        register_evidence_data(case, str(case / "evidence" / "b.bin"), "tester")
+    assert closed == [2], closed  # held: its run and its job's readable closing
+
+
+def test_registering_a_folder_holds_only_the_entries_that_name_its_files(case, closed):
+    kape = case / "evidence" / "kape"
+    kape.mkdir()
+    (kape / "a.evtx").write_bytes(b"A")
+    made = kape / "parsed.csv"
+    made.write_bytes(b"parsed")
+    with open(case / "audit" / "sift-mcp.jsonl", "a") as f:
+        f.write(_lines(_run("sift-tester-made", os.path.realpath(made),
+                            hashlib.sha256(b"parsed").hexdigest())))  # fmt: skip
+    with pytest.raises(ValueError, match="parsed.csv is an output this case recorded"):
+        register_evidence_data(case, str(kape), "tester")
+    assert closed == [1], closed  # held: the run that made parsed.csv
+
+
+def test_an_unreadable_closing_of_another_job_is_held_as_its_job_id(case, closed):
+    bad = {"tool": "hash_complete", "job_id": "jx", "files": [{"sha256": "4" * 64, "pad": "p" * 4096}]}  # fmt: skip
+    (case / "audit" / "forensic-mcp.jsonl").write_text(_lines(*[bad] * NOISE))
+    with pytest.raises(ValueError, match=OPEN_B):
+        register_evidence_data(case, str(case / "evidence" / "b.bin"), "tester")
+    assert closed == [2], closed  # held: not the rows of jx
+
+
+def _unnamed(case):
+    x = case / "evidence" / "x.bin"
+    x.write_bytes(b"x")
+    return os.path.realpath(x), hashlib.sha256(b"x").hexdigest()
+
+
+def test_a_bad_output_field_in_a_log_read_in_full_is_raised(case):
+    (case / "audit" / "forensic-mcp.jsonl").write_text(
+        _lines({"tool": "run_command", "outputs": 42})
+    )
+    with pytest.raises(TypeError):
+        evidence._not_an_original(case, *_unnamed(case))
+
+
+def test_a_bad_output_field_in_a_log_read_in_part_gives_only_its_note(
+    case, monkeypatch
+):
+    log = case / "audit" / "forensic-mcp.jsonl"
+    log.write_text(_lines({"tool": "run_command", "outputs": 42}, {"tool": "x"}))
+    real_lines = evidence.case_lines
+
+    def fails_on_line_2(path):
+        it = real_lines(path)
+        if path != log:
+            yield from it
+            return
+        yield next(it)
+        raise OSError(errno.EIO, "read error")
+
+    monkeypatch.setattr(evidence, "case_lines", fails_on_line_2)
+    assert evidence._not_an_original(case, *_unnamed(case)) == (
+        None,
+        {"derivation_note": "derivation unchecked: audit/forensic-mcp.jsonl can't be read (OSError)"},
+    )  # fmt: skip
