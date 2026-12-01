@@ -77,8 +77,8 @@ def _load_audit_entries(
     `limit` rows — instead of the whole append-only trail. The filters are
     pushed into that read, so a filtered page costs no more than the full scan
     it replaces and much less when the matches are recent; a filter with no
-    recent match still reads the file out. `limit=None` loads everything, as
-    the summary needs.
+    recent match still reads the file out. `limit=None` reads everything, as
+    the summary needs (it counts them in `keep`, holding none).
     """
     entries: list[dict] = []
     corrupt_lines = 0
@@ -180,18 +180,20 @@ def audit_summary_data(case_dir) -> dict:
         Dict with total_entries, audit_ids count, by_mcp, by_tool and
         requested_entries. A Codex call's "requested" line (written before it
         runs) counts only in by_tool and requested_entries, so no call counts twice.
+        Each entry is counted as it is read and never held; the counts are
+        listed by name.
     """
     from pathlib import Path
 
     case_dir = Path(case_dir)
-    entries = _load_audit_entries(case_dir)
 
     mcp_counts: dict[str, int] = {}
     tool_counts: dict[str, dict[str, int]] = {}
     audit_ids: set[str] = set()
     requested = 0
 
-    for e in entries:
+    def count(e) -> bool:
+        nonlocal requested
         mcp = e.get("mcp", "unknown")
         if e.get("source") == "claude-code-hook" and e.get("event") == "requested":
             tool = "Codex (hook, requested)"
@@ -211,12 +213,18 @@ def audit_summary_data(case_dir) -> dict:
 
         if eid:
             audit_ids.add(eid)
+        return False  # counted, not kept
+
+    _load_audit_entries(case_dir, keep=count)
+
+    def by_name(counts: dict) -> dict:
+        return dict(sorted(counts.items(), key=lambda kv: str(kv[0])))
 
     return {
-        "total_entries": len(entries) - requested,
+        "total_entries": sum(mcp_counts.values()),
         "audit_ids": len(audit_ids),
-        "by_mcp": mcp_counts,
-        "by_tool": tool_counts,
+        "by_mcp": by_name(mcp_counts),
+        "by_tool": {m: by_name(t) for m, t in by_name(tool_counts).items()},
         "requested_entries": requested,
     }
 
