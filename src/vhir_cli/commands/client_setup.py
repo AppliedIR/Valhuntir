@@ -1325,7 +1325,7 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
             )
             if last not in keys:  # it runs into the next section: already broken
                 broken = lines[first].split("=", 1)[0].strip()
-            if last in keys and not lines[last].rstrip("\r\n").endswith("\\"):
+            if last in keys and not _continues(lines[last]):
                 at = last
             else:
                 at = first - 1
@@ -1340,9 +1340,16 @@ def _move_memory_lines(lines: list[str]) -> list[str]:
     return parts
 
 
+def _continues(line: str) -> bool:
+    """Whether systemd joins this line to the next: it ends in an odd number
+    of backslashes (each pair is one escaped backslash)."""
+    body = line.rstrip("\r\n")
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
+
+
 def _logical_lines(lines: list[str]) -> list[tuple[int, int]]:
     """The first and last line of each logical line, as systemd joins them:
-    a line ending in a backslash goes on to the next line that isn't a
+    a line that continues (_continues) goes on to the next line that isn't a
     comment (comment lines are skipped, even inside a continuation)."""
 
     def comment(ln: str) -> bool:
@@ -1354,7 +1361,7 @@ def _logical_lines(lines: list[str]) -> list[tuple[int, int]]:
             i += 1
             continue
         first = i
-        while lines[i].rstrip("\r\n").endswith("\\"):
+        while _continues(lines[i]):
             nxt = next(
                 (j for j in range(i + 1, len(lines)) if not comment(lines[j])), None
             )
