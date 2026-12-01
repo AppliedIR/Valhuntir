@@ -98,3 +98,22 @@ def test_r7_an_uninstall_takes_the_reports_rule_off_and_keeps_the_users(tmp_path
     path.write_text(json.dumps({"permissions": {"deny": [RULE, "Edit(**/x)"]}}))
     cs._remove_forensic_settings(path)
     assert json.loads(path.read_text())["permissions"]["deny"] == ["Edit(**/x)"]
+
+
+def test_r7b_a_failed_write_records_no_entry(tmp_path, monkeypatch):
+    case = _case(tmp_path, monkeypatch)
+    (case / "reports" / "full.txt").mkdir()  # open(..., "w") raises IsADirectoryError
+    err = _run(case, "full")
+    assert "Failed to save report" in err
+    assert _entries(case) == []
+    assert not (case / "audit" / "vhir-cli.jsonl").exists()
+
+
+def test_r7b_an_unwritable_audit_file_keeps_the_report_and_warns(
+    tmp_path, monkeypatch
+):
+    case = _case(tmp_path, monkeypatch)
+    (case / "audit" / "vhir-cli.jsonl").mkdir()  # open(..., "a") raises IsADirectoryError
+    err = _run(case, "full")
+    assert (case / "reports" / "full.txt").is_file()
+    assert "WARNING: the report was saved, but its audit entry wasn't written" in err
