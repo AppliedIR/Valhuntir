@@ -101,7 +101,7 @@ Your own documents are kept. Then restart the knowledge-search backend, so it op
 vhir service restart forensic-rag-mcp
 ```
 
-If the download says `Nothing was downloaded or changed`, your own documents' store is broken: follow the next step, then download again.
+If the download says `Nothing was downloaded or changed`, your own documents' store is broken: follow the next step, then download again. If it says `No usable rag-index release was found for this version: nothing was downloaded.`, no published index matches your installed version: your index and your own documents are as they were, so keep using them, and download again after the next update.
 
 **Your own documents are missing from search, or may be.** Rebuild their store from your knowledge folder:
 
