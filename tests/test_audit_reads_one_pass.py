@@ -3,6 +3,8 @@ what its answer needs, never the whole trail.
 
 - The summary counts each entry as it is read and holds none. Its counts come
   out sorted by name, whatever order the trail is in.
+- The no-terminal list holds only the refused approve and reject attempts,
+  each once.
 
 Each test checks the answer a whole read gives first, then what was held.
 """
@@ -13,6 +15,7 @@ import json
 
 import pytest
 
+from vhir_cli.case_io import load_no_terminal, no_terminal_line
 from vhir_cli.commands import audit_cmd
 
 NOISE = 1000
@@ -69,3 +72,32 @@ def test_the_summary_counts_as_it_reads_and_holds_no_entry(tmp_path, held):
     assert list(data["by_mcp"]) == list(data["by_tool"]) == ["alpha-mcp", "vhir-cli", "zeta-mcp"]  # fmt: skip
     assert list(data["by_tool"]["alpha-mcp"]) == ["Bash (hook)", "add", "zip"]
     assert held == [0], held  # held: no entry
+
+
+def _refused(ts, ids, tool="approve"):
+    return {"ts": ts, "tool": tool, "params": {"ids": ids},
+            "result_summary": {"status": "NO_TERMINAL"}}  # fmt: skip
+
+
+def test_the_no_terminal_list_holds_only_the_refusals_each_once(tmp_path, held):
+    c = tmp_path / "case"
+    (c / "audit").mkdir(parents=True)
+    late = _refused("2026-10-07T08:00:00Z", ["F-1"])
+    early = _refused("2026-10-07T07:00:00Z", ["F-2"], "reject")
+    (c / "audit" / "cli-approve.jsonl").write_text(_lines(
+        *({"ts": _at(i), "tool": "approve", "params": {"ids": [f"F-{i}"]},
+           "result_summary": {"status": "APPROVED"}} for i in range(NOISE)),
+        late, early, late,
+    ))  # fmt: skip
+    (c / "audit" / "other-mcp.jsonl").write_text(_lines(late))  # in another log too
+    got = load_no_terminal(c)
+    # time order, each once: the first read of a repeat is the one kept
+    assert [(e["ts"], e["tool"], e["params"], e["mcp"]) for e in got] == [
+        ("2026-10-07T07:00:00Z", "reject", {"ids": ["F-2"]}, "cli-approve"),
+        ("2026-10-07T08:00:00Z", "approve", {"ids": ["F-1"]}, "cli-approve"),
+    ]
+    assert held == [2], held  # held: the two refusals only
+    assert no_terminal_line(c).startswith(
+        "  2 approve/reject attempt(s) refused: no terminal "
+        "(latest 2026-10-07T08:00:00Z, F-1)"
+    )
