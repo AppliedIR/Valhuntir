@@ -1,0 +1,243 @@
+"""Every write of evidence.json keeps what another writer wrote meanwhile.
+
+evidence.json is read, changed and written whole: by a register (a file
+hashed now, a file recorded pending while case-mcp's job hashes it, a folder
+with its manifest), by a verify that completes a pending entry, and by
+prune-ingest-manifests. Each read the registry, did its slow part (a verify
+hashes every file; prune moves files), then wrote what it had read with its
+own change, so a registration made meanwhile was lost with no error to
+anyone. Now each takes a lock on evidence.json.lock beside it, re-reads the
+registry under it, and writes before letting go; hashing and moving stay
+outside the lock. The second writer here runs in its own thread, at the point
+the first has read the registry and not yet written it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import threading
+from argparse import Namespace
+from pathlib import Path
+
+import pytest
+import yaml
+
+from vhir_cli.commands import evidence as ev
+from vhir_cli.commands import prune_manifests as pm
+from vhir_cli.commands.evidence import (
+    list_evidence_data,
+    register_evidence_data,
+    verify_evidence_data,
+)
+
+JOB = "hash-0123456789abcdef"
+IDENTITY = {"examiner": "tester", "os_user": "tester"}
+# Long enough for a register that takes no lock to finish; one that waits on
+# the lock is still waiting when it ends, and finishes after the first write
+UNLOCKED_REGISTER = 2.0
+
+
+class _FileIdentity:
+    """sift-common's file identity as the CLI reads it: the job running, and
+    the hashes recorded so far."""
+
+    def __init__(self, done):
+        self.done = done
+
+    def hash_job_states(self, case_dir, job_ids):
+        return {j: "running" for j in job_ids}
+
+    def completed_hashes(self, case_dir, paths):
+        return {p: self.done[p] for p in paths if p in self.done}
+
+
+def _hashing(job_id):
+    """case-mcp's hasher while a job hashes the file: no hash, that job's id."""
+
+    def hasher(case_dir, paths):
+        return {}, job_id
+
+    return hasher
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    monkeypatch.setenv("VHIR_EXAMINER", "tester")
+    d = tmp_path / "case"
+    (d / "evidence").mkdir(parents=True)
+    (d / "CASE.yaml").write_text(yaml.dump({"case_id": "case"}))
+    monkeypatch.setenv("VHIR_CASE_DIR", str(d))
+    return d
+
+
+def _register(case: Path, kind: str, name: str) -> dict:
+    """Registers evidence/<name>: a file hashed now, a file recorded pending,
+    or a folder of one file."""
+    if kind == "folder":
+        folder = case / "evidence" / name
+        folder.mkdir()
+        (folder / "member.bin").write_bytes(f"member of {name}".encode())
+        return register_evidence_data(case, str(folder), "tester")
+    f = case / "evidence" / f"{name}.raw"
+    f.write_bytes(f"bytes of {name}".encode())
+    hasher = _hashing(f"hash-{name}") if kind == "pending" else None
+    return register_evidence_data(case, str(f), "tester", folder_hasher=hasher)
+
+
+def _path(case: Path, kind: str, name: str) -> str:
+    leaf = name if kind == "folder" else f"{name}.raw"
+    return str((case / "evidence" / leaf).resolve())
+
+
+def _registry(case: Path) -> list[dict]:
+    return json.loads((case / "evidence.json").read_text())["files"]
+
+
+def _paths(case: Path) -> list[str]:
+    return [e["path"] for e in _registry(case)]
+
+
+def _in_thread(fn):
+    out: dict = {}
+
+    def run():
+        try:
+            out["result"] = fn()
+        except Exception as e:  # reported by _finished
+            out["error"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t, out
+
+
+def _finished(t, out):
+    t.join(30)
+    assert not t.is_alive(), "the second writer never got the registry lock"
+    assert "error" not in out, out.get("error")
+    return out.get("result")
+
+
+def _second_writer_after_first_read(monkeypatch, second):
+    """At the first registry read, starts `second` in a thread and gives it
+    time to finish; returns the thread and its outcome, for _finished."""
+    real = ev._read_registry
+    started: list = []
+
+    def first_read(reg_file):
+        registry = real(reg_file)
+        if not started:
+            started.append(_in_thread(second))
+            started[0][0].join(UNLOCKED_REGISTER)
+        return registry
+
+    monkeypatch.setattr(ev, "_read_registry", first_read)
+    return started
+
+
+def test_a_register_while_verify_hashes_survives_verifys_write(case, monkeypatch):
+    _register(case, "pending", "pending")  # completed by this verify
+    image = case / "evidence" / "image.raw"
+    image.write_bytes(b"a large image, hashed inline by the CLI's verify")
+    register_evidence_data(case, str(image), "tester")
+    pending = _path(case, "pending", "pending")
+    sha = hashlib.sha256(b"bytes of pending").hexdigest()
+    monkeypatch.setattr(
+        ev, "_file_identity", lambda: _FileIdentity({pending: {"sha256": sha}})
+    )
+    real_open = open
+    during: list = []
+
+    def opening(path, *args, **kwargs):
+        if Path(path) == image and not during:  # verify's inline hash of it
+            during.append(_in_thread(lambda: _register(case, "file", "late")))
+            _finished(*during[0])
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(ev, "open", opening, raising=False)
+    v = verify_evidence_data(case)
+    assert during, "verify never hashed the image inline"
+    assert v["verified"] == 2 and v["errors"] == 0, v
+    by_path = {e["path"]: e for e in _registry(case)}
+    assert _path(case, "file", "late") in by_path, list(by_path)
+    assert by_path[pending].get("sha256") == sha, by_path[pending]
+    assert "job_id" not in by_path[pending], by_path[pending]
+    assert str(image.resolve()) in by_path
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("file", "file"),
+        ("file", "folder"),
+        ("folder", "file"),
+        ("pending", "file"),
+        ("file", "pending"),
+    ],
+)
+def test_two_registers_at_once_both_survive(case, monkeypatch, first, second):
+    started = _second_writer_after_first_read(
+        monkeypatch, lambda: _register(case, second, "second")
+    )
+    _register(case, first, "first")
+    assert started, "the first register never read the registry"
+    _finished(*started[0])
+    paths = _paths(case)
+    assert _path(case, first, "first") in paths, paths
+    assert _path(case, second, "second") in paths, paths
+
+
+def test_two_folder_registers_at_once_get_their_own_manifests(case, monkeypatch):
+    started = _second_writer_after_first_read(
+        monkeypatch, lambda: _register(case, "folder", "second")
+    )
+    _register(case, "folder", "first")
+    assert started, "the first register never read the registry"
+    _finished(*started[0])
+    by_path = {e["path"]: e for e in _registry(case)}
+    entries = [by_path.get(_path(case, "folder", n)) for n in ("first", "second")]
+    assert all(entries), list(by_path)
+    assert entries[0]["manifest_path"] != entries[1]["manifest_path"], entries
+    for e in entries:
+        manifest = (case / e["manifest_path"]).read_bytes()
+        assert hashlib.sha256(manifest).hexdigest() == e["manifest_sha256"], e
+        assert json.loads(manifest)["folder"] == e["path"], e
+
+
+def test_a_register_while_prune_moves_manifests_survives_prunes_write(
+    case, monkeypatch, capsys
+):
+    _register(case, "file", "kept")
+    polluted = case / "evidence" / "host-evtx-Security.manifest.json"
+    polluted.write_text(json.dumps({"hostname": "host"}))
+    files = _registry(case) + [{"path": str(polluted), "description": "manifest"}]
+    (case / "evidence.json").write_text(json.dumps({"files": files}, indent=2))
+    real_move = shutil.move
+    during: list = []
+
+    def moving(src, dst, *args, **kwargs):
+        if not during:  # prune has read the registry and not written it
+            during.append(_in_thread(lambda: _register(case, "file", "late")))
+            _finished(*during[0])
+        return real_move(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(pm.shutil, "move", moving)
+    pm.cmd_prune_ingest_manifests(Namespace(case_id=None), IDENTITY)
+    assert during, "prune never moved the manifest"
+    paths = _paths(case)
+    assert str(polluted) not in paths, paths  # pruned
+    assert _path(case, "file", "kept") in paths, paths
+    assert _path(case, "file", "late") in paths, paths
+
+
+def test_the_lock_file_is_beside_the_registry_and_never_evidence(case):
+    _register(case, "file", "only")
+    assert (case / "evidence.json.lock").is_file()
+    only = _path(case, "file", "only")
+    listed = [e["path"] for e in list_evidence_data(case)["evidence"]]
+    assert listed == [only], listed
+    v = verify_evidence_data(case)
+    assert [r["path"] for r in v["results"]] == [only], v
+    assert v["verified"] == 1, v
