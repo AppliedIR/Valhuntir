@@ -50,8 +50,9 @@ PY313 = ((3, 13, 1, "final", 0), "3.13.1")
 
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
-    " Let it finish, then re-run setup-sift.sh."
+    " Let it finish, then re-run: {}"
 )
+LOCK_TEXT = LOCK_HELD.format("")  # the lock text, whatever re-run it names
 # Each names the install's own setup-sift.sh: in the manifest's source dir,
 # else at setup-sift.sh's default.
 DEFAULT_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
@@ -118,6 +119,17 @@ def _install(box, *, tier="recommended", torch="cpu", examiner="alice", quoted=T
         return manifest
 
     return edit
+
+
+def _lock_held(box, *choices):
+    """The lock text for the box's install: its setup-sift.sh, `choices` (the
+    tier and examiner _install records), and --venv (the box's venv isn't at
+    setup-sift.sh's default)."""
+    setup = " ".join([f"{box.src}/setup-sift.sh", *choices])
+    return LOCK_HELD.format(f"{setup} --venv={box.home / 'venv'}")
+
+
+ALICE = ("--recommended", "--examiner=alice")  # what _install(box) records
 
 
 def _rebuild_left(box):
@@ -382,7 +394,38 @@ def test_a_held_install_lock_stops_update_before_the_fetch(box, capsys, held):
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert LOCK_HELD in err, err
+    assert _lock_held(box) in err, err
+
+
+def test_a_held_lock_on_a_custom_venv_and_port_install_names_its_own_re_run(
+    box, capsys, held
+):
+    """An install made with --install-dir, --venv and --port that meets a held
+    lock gets its own source dir, venv and port back in the re-run, never
+    setup-sift.sh's defaults."""
+    src = box.home / "opt" / "vhir src"  # a space: quoted for the shell
+    src.mkdir(parents=True)
+    tier = _install(box)
+
+    def edit(manifest):
+        manifest = tier(manifest)
+        manifest.update(source=str(src), gateway_port=4600)
+        return manifest
+
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=edit)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    rerun = " ".join(
+        [
+            shlex.quote(f"{src}/setup-sift.sh"),
+            *ALICE,
+            shlex.quote(f"--install-dir={src}"),
+            f"--venv={box.home / 'venv'} --port=4600",
+        ]
+    )
+    assert LOCK_HELD.format(rerun) in err, err
 
 
 def test_a_held_lock_stops_update_on_an_old_venv_with_the_lock_text(
@@ -396,7 +439,7 @@ def test_a_held_lock_stops_update_on_an_old_venv_with_the_lock_text(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert LOCK_HELD in err, err
+    assert _lock_held(box, *ALICE) in err, err
     assert asked == [] and "3.10.12" not in err, err
 
 
@@ -412,7 +455,7 @@ def test_a_held_lock_stops_update_with_a_rebuild_left_with_the_lock_text(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert LOCK_HELD in err and "python-rebuild.json)" not in err, err
+    assert _lock_held(box, *ALICE) in err and "python-rebuild.json)" not in err, err
     assert (box.home / ".vhir" / "python-rebuild.json").exists()
 
 
@@ -431,7 +474,7 @@ def test_a_held_lock_stops_update_mid_rebuild_with_the_lock_text(
     calls, exited = _update(box, manifest=_install(box))
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
-    assert LOCK_HELD in err and CORRUPTED not in err, err
+    assert _lock_held(box, *ALICE) in err and CORRUPTED not in err, err
     assert asked == [] and not (box.home / "venv").exists()
     assert _tree(old) == before
     assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
@@ -518,7 +561,7 @@ def test_the_pulled_code_goes_on_under_the_lock_it_inherited(box, capsys, monkey
         os.close(fd)
     err = capsys.readouterr().err
     assert exited is None, err
-    assert LOCK_HELD not in err, err
+    assert LOCK_TEXT not in err, err
 
 
 @pytest.mark.parametrize("after_pull", [None, HANDOFF], ids=["update", "after-pull"])
@@ -535,7 +578,7 @@ def test_a_process_update_started_finds_the_lock_held_and_stops(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert LOCK_HELD in err, err
+    assert _lock_held(box) in err, err
 
 
 # --- The lock across real processes ---------------------------------------------
@@ -574,7 +617,7 @@ from vhir_cli import human_steps
 from vhir_cli.commands import update
 venv = sys.argv[1]
 human_steps.start()
-update._take_install_lock()
+update._take_install_lock({})
 update._reexec_after_pull(
     SimpleNamespace(no_restart=True, cpu=True, gpu=False),
     venv, venv + "/bin/python", {"sift-mcp": "v1", "vhir": "v1"}, "cpu",
@@ -646,7 +689,7 @@ def test_a_real_child_of_the_lock_holder_stops_with_the_lock_text(box, real):
             {**env, "VHIR_INSTALL_LOCK_PID": str(os.getpid())}, pass_fds=(fd,)
         )
         assert child.returncode == 1, child.stderr
-        assert LOCK_HELD in child.stderr, child.stderr
+        assert _lock_held(box) in child.stderr, child.stderr
         assert [c for c in _calls(stubs) if c != ["uv", "--version"]] == []
         assert not (box.home / ".vhir" / "update-state.json").exists()
         assert _held_elsewhere(lock)  # still this process's
@@ -683,7 +726,7 @@ def test_a_real_hand_over_keeps_the_lock_and_another_update_is_refused(
         assert _held_elsewhere(lock)
         third = _vhir_update(env)
         assert third.returncode == 1, third.stderr
-        assert LOCK_HELD in third.stderr, third.stderr
+        assert _lock_held(box) in third.stderr, third.stderr
     finally:
         (stubs / "go").touch()
         try:
@@ -693,7 +736,7 @@ def test_a_real_hand_over_keeps_the_lock_and_another_update_is_refused(
                 first.kill()
                 first.wait()
     assert first.returncode == 1, err.read_text()
-    assert LOCK_HELD not in err.read_text(), err.read_text()
+    assert LOCK_TEXT not in err.read_text(), err.read_text()
     assert [c for c in _calls(stubs) if c != ["uv", "--version"]] == []
     assert not _held_elsewhere(lock)  # given up with the process
 
