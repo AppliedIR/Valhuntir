@@ -72,8 +72,10 @@ _IPV4 = re.compile(
 _URL = re.compile(r"(?i)(https?)://([^/\s:?#]+)(\S*)")
 # A URL _URL matches, split as userinfo with its last @ (or none), host, rest
 _AUTHORITY = re.compile(r"(?i)https?://((?:[^/\s?#]*@)?)([^/\s:?#]*)(\S*)")
-# A URL's scheme and authority (userinfo and host), where _URL would match one
-_HEAD = re.compile(r"(?i)(https?)://(?=[^/\s:?#])((?:[^/\s?#]*@)?[^/\s:?#]*)")
+# Every scheme, then its authority (any more slashes, userinfo and host, each of
+# which may be empty), read only up to the next scheme
+_SCHEME = re.compile(r"(?i)(https?)://")
+_AUTH = re.compile(r"/*(?:[^/\s?#]*@)?[^/\s:?#]*")
 _DOMAIN = re.compile(
     r"(?i)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]"
 )
@@ -84,16 +86,19 @@ def _defanged(text: str) -> str:
     """One IOC occurrence written defanged: http(s) -> hxxp(s), keeping its
     case, and every dot of the host and of any userinfo before it -> [.]; a
     URL's port and path are left as they are, but for a URL nested in them,
-    defanged the same way (an encoded one, http%3A%2F%2F, isn't). In a loop,
-    not recursion: a value is evidence, and a deep one mustn't crash a save."""
+    defanged the same way, whether or not its host can be read (an encoded one,
+    http%3A%2F%2F, isn't). In a loop, not recursion: a value is evidence, and a
+    deep one mustn't crash a save."""
     if not _URL.fullmatch(text):
         return text.replace(".", "[.]")
+    heads = list(_SCHEME.finditer(text))  # the URL first, then each nested one
+    ends = [h.start() for h in heads[1:]] + [len(text)]  # each before the next
     parts, at = [], 0
-    while m := _HEAD.search(text, at):  # the URL first, then each nested one
-        scheme = m.group(1)
+    for m, end in zip(heads, ends, strict=True):
+        scheme, a = m.group(1), _AUTH.match(text, m.end(), end)
         scheme = scheme[0] + ("XX" if scheme[1:3].isupper() else "xx") + scheme[3:]
-        parts += (text[at : m.start()], f"{scheme}://{m[2].replace('.', '[.]')}")
-        at = m.end()
+        parts += (text[at : m.start()], f"{scheme}://{a[0].replace('.', '[.]')}")
+        at = a.end()
     return "".join(parts) + text[at:]
 
 
