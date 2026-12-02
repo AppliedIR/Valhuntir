@@ -194,6 +194,20 @@ def test_a_url_holding_whitespace_has_its_host_written_defanged(  # noqa: F811
     assert "evil-w.example" not in saved
 
 
+def test_a_url_whose_host_cant_be_read_has_its_host_written_defanged(  # noqa: F811
+    case_dir, identity  # noqa: F811
+):  # fmt: skip
+    """The host after the userinfo of a recorded URL whose host _URL can't read
+    is an IOC of the report too, as any URL's is: defanged where the text names
+    the host alone."""
+    url = "http://:p@bank.example/"
+    text = f"Beacon {url} then bank.example again."
+    finding = {**APPROVED, "observation": text, "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert "Beacon hxxp://:p@bank[.]example/ then bank[.]example again." in saved
+    assert "bank.example" not in saved
+
+
 def test_2000_nested_urls_save_defanged_in_time(case_dir, identity):  # noqa: F811
     """A value is evidence: a deep one can't crash or stall a save. 2000 nested
     URLs, each written defanged. The 10 s bound is a tripwire for recursion or
