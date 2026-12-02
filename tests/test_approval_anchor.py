@@ -291,29 +291,95 @@ def test_with_no_credential_of_their_own_nothing_changes(case, config, monkeypat
     assert _sha(keys.keys_path("steve")) == before
 
 
-@pytest.mark.parametrize("changed", [True, False], ids=["changed", "control"])
-def test_confirming_is_recorded_in_the_keys_file_as_it_is_after_the_passphrase(
-    case, config, monkeypatch, changed
+def _another_terminal(kind):
+    """What another terminal's vhir command writes while the passphrase is typed
+    here: a --reset-password (same key, new passphrase), a --forgot-password (a
+    new key under a new passphrase), or nothing."""
+    data = keys.load("steve")
+    if kind == "reset":
+        keys.save("steve", keys.rewrap(data, "steve", PW, NEW))
+    elif kind == "forgot":
+        keys.save(
+            "steve", keys.replace_key(data, "steve", NEW, "forgotten-passphrase reset")
+        )
+
+
+@pytest.mark.parametrize("during", ["reset", "forgot", "none"])
+def test_the_passphrase_is_checked_against_the_keys_file_as_it_is_after_the_prompt(
+    case, config, monkeypatch, during
 ):
-    """A --reset-password in another terminal finishes while the examiner
-    types their passphrase here: the confirmation is recorded in the file as
-    it is then, so the reset stands and the key is held; nothing is lost."""
+    """A --reset-password or --forgot-password in another terminal finishes
+    while the examiner types their OLD passphrase here: that passphrase is
+    retired, so it confirms nothing into the file that replaced it."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    seen = {}
+
+    def prompt(text=""):
+        _another_terminal(during)
+        seen["sha"] = _sha(keys.keys_path("steve"))
+        return PW
+
+    monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
+    if during == "none":  # control
+        credentials.confirm_restored_key("steve", config)
+        assert _status(verify_case(case), "F-steve-001") == "VALID"
+        return
+    with pytest.raises(credentials.CredentialError, match="Incorrect passphrase"):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == seen["sha"]
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert "confirmed_by" not in entry
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def test_the_new_passphrase_confirms_after_a_reset_during_the_prompt(
+    case, config, monkeypatch
+):
+    """The reset finishes during the prompt and the examiner types the NEW
+    passphrase: the confirmation is added to the reset file, which stands."""
     old = _restored_box(case)
     _tty(monkeypatch, old.fp + "\n")
 
     def prompt(text=""):
-        if changed:
-            keys.save("steve", keys.rewrap(keys.load("steve"), "steve", PW, NEW))
-        return PW
+        _another_terminal("reset")
+        return NEW
 
     monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
     credentials.confirm_restored_key("steve", config)
     data = keys.load("steve")
-    now, then = (NEW, PW) if changed else (PW, NEW)
-    assert keys.check_password(data, now) and not keys.check_password(data, then)
+    assert keys.check_password(data, NEW) and not keys.check_password(data, PW)
     entry = next(k for k in data["keys"] if k["public_key"] == old.pub)
     assert entry["confirmed_by"] == "steve" and entry["confirmed_at"]
     assert _status(verify_case(case), "F-steve-001") == "VALID"
+
+
+@pytest.mark.parametrize("left", ["absent", "invalid"])
+def test_a_keys_file_gone_or_invalid_after_the_prompt_changes_nothing(
+    case, config, monkeypatch, left
+):
+    """The keys file is removed, or left invalid, while the passphrase is typed:
+    confirm says so, writes nothing, and the failure count stays as it was."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    approval_auth._record_failure("steve")  # an earlier failure: kept, and no new one
+    path = keys.keys_path("steve")
+
+    def prompt(text=""):
+        path.unlink()
+        if left == "invalid":
+            path.write_bytes(b"{not a keys file")
+        return PW
+
+    monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
+    message = "The keys file no longer loads. Nothing was changed."
+    with pytest.raises(credentials.CredentialError, match=f"^{re.escape(message)}$"):
+        credentials.confirm_restored_key("steve", config)
+    if left == "absent":
+        assert not path.exists()
+    else:
+        assert path.read_bytes() == b"{not a keys file"
+    assert len(approval_auth._load_failures()["steve"]) == 1
 
 
 def test_a_key_confirmed_meanwhile_in_another_terminal_changes_nothing_here(
