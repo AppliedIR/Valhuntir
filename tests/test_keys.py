@@ -168,12 +168,15 @@ def test_a_retired_record_is_added_once(cred):
         ("found in ledger, not confirmed; set aside: the keys file was invalid", True),
         ("restored from a backup", True),
         ("restored from a backup; set aside at upgrade", True),
-        ("set aside: the keys file was invalid", False),
+        ("set aside: the keys file was invalid", True),
+        ("set aside at upgrade", True),
         ("forgotten-passphrase reset", False),
         ("not found in ledger, not confirmed", False),
     ],
 )
-def test_a_key_only_found_or_restored_is_held_once_confirmed(cred, reason, waits):
+def test_a_key_only_found_restored_or_set_aside_is_held_once_confirmed(
+    cred, reason, waits
+):
     other = keys.active(keys.new_credential("steve", PW))["public_key"]
     keys.add_retired(cred, other, reason)
     entry = cred["keys"][-1]

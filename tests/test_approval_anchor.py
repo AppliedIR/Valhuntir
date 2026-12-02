@@ -603,18 +603,24 @@ def test_a_fresh_enrol_s_own_approvals_are_valid_with_nothing_to_confirm(
         credentials.confirm_restored_key("steve", config)
 
 
-def test_forgot_over_an_invalid_file_holds_its_keys_but_not_ones_only_in_the_ledger(
+def _forgot_over_an_invalid_file(config, monkeypatch, *held: Examiner) -> None:
+    """--forgot-password over a keys file, holding `held`, that doesn't load."""
+    keys.KEYS_DIR.mkdir(parents=True, exist_ok=True)
+    entries = [_entry(ex) for ex in held]
+    keys.keys_path("steve").write_text(json.dumps({"schema": 2, "keys": entries}))
+    monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
+    _typed(monkeypatch, NEW, NEW)
+    credentials.forgot("steve", config)
+
+
+def test_forgot_over_an_invalid_file_its_keys_wait_like_ones_only_in_the_ledger(
     case, config, monkeypatch, capsys
 ):
     own, found = Examiner("steve"), Examiner("steve")
     _one_approved(case, found)  # signed by a key the invalid file doesn't hold
-    keys.KEYS_DIR.mkdir(parents=True, exist_ok=True)
-    keys.keys_path("steve").write_text(json.dumps({"schema": 2, "keys": [_entry(own)]}))
-    monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
-    _typed(monkeypatch, NEW, NEW)
-    credentials.forgot("steve", config)
+    _forgot_over_an_invalid_file(config, monkeypatch, own)
     by_pub = {k["public_key"]: k for k in keys.load("steve")["keys"]}
-    assert keys.held_here(by_pub[own.pub])  # the invalid file's own key stays held
+    assert not keys.held_here(by_pub[own.pub])  # the invalid file's key waits too
     assert not keys.held_here(by_pub[found.pub])
     assert "VHIR_EXAMINER=steve vhir config --confirm-key" in capsys.readouterr().out
     result = verify_case(case)
@@ -624,6 +630,28 @@ def test_forgot_over_an_invalid_file_holds_its_keys_but_not_ones_only_in_the_led
     credentials.confirm_restored_key("steve", config)
     result = verify_case(case)
     assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+
+
+def test_a_key_planted_in_an_invalid_file_is_unanchored_until_confirmed(
+    case, config, monkeypatch, capsys
+):
+    planted = Examiner("steve")
+    _one_approved(case, planted)
+    _forgot_over_an_invalid_file(config, monkeypatch, planted)
+    entry = next(
+        k for k in keys.load("steve")["keys"] if k["public_key"] == planted.pub
+    )
+    assert not keys.held_here(entry)
+    assert any(
+        planted.fp in line and "VHIR_EXAMINER=steve vhir config --confirm-key" in line
+        for line in capsys.readouterr().out.splitlines()
+    )
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "UNANCHORED" and result.exit_code == 3
+    _tty(monkeypatch, planted.fp + "\n")
+    _typed(monkeypatch, NEW)
+    credentials.confirm_restored_key("steve", config)
+    assert _status(verify_case(case), "F-steve-001") == "VALID"
 
 
 def _confirmed_then_set_aside(case, config, monkeypatch, how: str) -> Examiner:

@@ -263,6 +263,7 @@ def test_upgrade_sets_aside_a_keys_file_found_beside_a_0_6_credential(
     (retired,) = [k for k in data["keys"] if k["status"] == "retired"]
     assert retired["public_key"] == keys.active(planted)["public_key"]
     assert retired["retired_reason"] == "set aside at upgrade"
+    assert not keys.held_here(retired)  # from a file never adopted: waits
     assert credentials.state("steve", config) == "schema3"
 
 
