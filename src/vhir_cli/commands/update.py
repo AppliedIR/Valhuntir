@@ -403,7 +403,7 @@ def _stop_part_way(args) -> NoReturn:
 
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
-    " Let it finish, then re-run setup-sift.sh."
+    " Let it finish, then re-run: {}"
 )
 _LOCK_PID = "VHIR_INSTALL_LOCK_PID"  # the holder's pid, for the commands it runs
 _lock_fd: int | None = None
@@ -454,8 +454,9 @@ def _setup_rerun(manifest: dict) -> str:
     """The setup-sift.sh re-run with the install's own choices (never -y): its
     tier, config.yaml's examiner, and the paths and port it was made with.
     Every printed setup command is this one: each stop text here that has the
-    examiner run setup-sift.sh (the venv's python missing, old or not running,
-    a rebuild left, or no uv) and the old-interpreter banner (main.py)."""
+    examiner run setup-sift.sh (install.lock held, the venv's python missing,
+    old or not running, a rebuild left, or no uv) and the old-interpreter
+    banner (main.py)."""
     from vhir_cli import sift_tools
 
     parts = []
@@ -509,10 +510,11 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
     _stop(f"{why} {run}")
 
 
-def _take_install_lock() -> None:
+def _take_install_lock(manifest: dict) -> None:
     """Hold install.lock until this run ends, on a descriptor the pulled code
     inherits across the hand-over (same pid). A process this run starts sees
-    the holder's pid, not its own, so another update there stops."""
+    the holder's pid, not its own, so another update there stops. When it's
+    held, the stop names the install's own setup-sift.sh re-run."""
     global _lock_fd
     if os.environ.get(_LOCK_PID) == str(os.getpid()):
         return  # handed over: the descriptor came with this process
@@ -522,7 +524,7 @@ def _take_install_lock() -> None:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        _stop(LOCK_HELD)
+        _stop(LOCK_HELD.format(_setup_rerun(manifest)))
     os.set_inheritable(fd, True)
     os.environ[_LOCK_PID] = str(os.getpid())
     _lock_fd = fd
@@ -1215,7 +1217,7 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
 
     # Held until the process ends, across the hand-over. Taken before the venv
     # is looked at: while setup-sift.sh holds it, the venv may be mid-rebuild.
-    _take_install_lock()
+    _take_install_lock(manifest)
     venv_python = str(Path(venv) / "bin" / "python")
     if not Path(venv_python).exists():
         _stop(
