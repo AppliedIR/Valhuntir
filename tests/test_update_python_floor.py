@@ -57,12 +57,10 @@ LOCK_TEXT = LOCK_HELD.format("")  # the lock text, whatever re-run it names
 # else at setup-sift.sh's default.
 DEFAULT_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
 SETUP_LINE = (
-    "Valhuntir's environment runs Python {}; this release needs 3.11 or later."
-    " Run: {}"
+    "Valhuntir's environment runs Python {}; this release needs 3.11 or later. Run: {}"
 )
 NO_RUN = (
-    "Valhuntir's environment Python ({}) doesn't run. Nothing was changed."
-    " Re-run: {}"
+    "Valhuntir's environment Python ({}) doesn't run. Nothing was changed. Re-run: {}"
 )
 REBUILD_LEFT = (
     "A previous setup-sift.sh run stopped while rebuilding Valhuntir's environment"
