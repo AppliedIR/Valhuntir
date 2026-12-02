@@ -208,6 +208,24 @@ def test_a_url_whose_host_cant_be_read_has_its_host_written_defanged(  # noqa: F
     assert "bank.example" not in saved
 
 
+def test_a_url_with_more_slashes_has_its_host_written_defanged(  # noqa: F811
+    case_dir, identity  # noqa: F811
+):  # fmt: skip
+    """A recorded URL with three or four slashes after its scheme has its host
+    defanged as part of its authority; the host is an IOC of the report too,
+    defanged where the text names it alone."""
+    three, four = "http:///evil3.example/", "http:////evil4.example/"
+    text = f"Beacon {three} and {four} then evil3.example and evil4.example again."
+    finding = {**APPROVED, "observation": text, "iocs": [three, four]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert (
+        "Beacon hxxp:///evil3[.]example/ and hxxp:////evil4[.]example/ then "
+        "evil3[.]example and evil4[.]example again."
+    ) in saved
+    assert "evil3.example" not in saved
+    assert "evil4.example" not in saved
+
+
 def test_2000_nested_urls_save_defanged_in_time(case_dir, identity):  # noqa: F811
     """A value is evidence: a deep one can't crash or stall a save. 2000 nested
     URLs, each written defanged. The 10 s bound is a tripwire for recursion or
