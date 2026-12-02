@@ -175,6 +175,33 @@ def _no_codex_version_note(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def venv_python_3_12(monkeypatch):
+    """vhir update asks the manifest venv's own python for its version before
+    the fetch; the stand-in venvs have no real python, so every test's venv
+    answers 3.12.3. tests/test_update_python_floor.py overrides this."""
+    from vhir_cli.commands import update
+
+    monkeypatch.setattr(
+        update,
+        "_venv_python_version",
+        lambda python: ((3, 12, 3, "final", 0), "3.12.3"),
+        raising=False,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _install_lock_holder_restored():
+    """vhir update names itself the install lock's holder in the environment
+    (VHIR_INSTALL_LOCK_PID) for the commands it runs; no test leaves that set
+    for the next one."""
+    saved = os.environ.pop("VHIR_INSTALL_LOCK_PID", None)
+    yield
+    os.environ.pop("VHIR_INSTALL_LOCK_PID", None)
+    if saved is not None:
+        os.environ["VHIR_INSTALL_LOCK_PID"] = saved
+
+
+@pytest.fixture(autouse=True)
 def gateway_health(monkeypatch):
     """No test dials the gateway or sleeps for real while vhir waits for its
     /health: the gateway module gets the stand-in's transport and clock

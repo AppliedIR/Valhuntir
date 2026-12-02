@@ -5,8 +5,8 @@ Every package goes through one locked install (`-c`/`-b` with
 installed, even if the manifest doesn't record them, and so are the installed
 packages the lock names (`check-lock.py --installed`), so that it moves them.
 The venv is then checked against the lock (`deps/check-lock.py --strict`) and
-for conflicts (`--final`). uv older than 0.6.0 ignores the lock's hashes, so
-update refuses it before pulling.
+for conflicts (`--final`). update refuses uv older than 0.8.0 (the floor
+setup-sift.sh also holds) before pulling.
 subprocess is a stand-in that records each command.
 """
 
@@ -389,11 +389,13 @@ def test_a_failed_check_stops_the_update(box, capsys, mode):
         ("not uv", True),
         ("uv 0.6.0", True),
         ("uv 0.6.8", True),
-        ("uv 0.6.9", False),
+        ("uv 0.6.9", True),
+        ("uv 0.7.22", True),
+        ("uv 0.8.0", False),
         ("uv 0.12.20 (x86_64-unknown-linux-gnu)", False),
     ],
 )
-def test_uv_older_than_0_6_9_is_refused_before_anything_is_pulled(
+def test_uv_older_than_0_8_0_is_refused_before_anything_is_pulled(
     box, capsys, uv, refused
 ):
     calls, exited = _update(box, uv=uv)
@@ -401,7 +403,7 @@ def test_uv_older_than_0_6_9_is_refused_before_anything_is_pulled(
     if refused:
         assert exited is not None and exited.code == 1
         err = capsys.readouterr().err
-        assert "older than 0.6.9" in err and "--torch-backend" in err
+        assert "older than 0.8.0" in err
         assert not pulled and not _steps(calls)
     else:
         assert exited is None and pulled

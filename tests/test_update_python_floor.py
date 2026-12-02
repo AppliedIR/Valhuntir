@@ -1,0 +1,430 @@
+"""vhir update on a venv this release can't run on, and the install lock.
+
+Before it fetches or pulls anything, update asks the manifest venv's own
+python for its version (not the interpreter running vhir). It stops when that
+python is older than 3.11 or a pre-release, can't run, or setup-sift.sh left
+~/.vhir/python-rebuild.json, and when another install or update holds
+~/.vhir/install.lock. It exits 1 having changed nothing, and says what
+finishes the update: the setup-sift.sh re-run with the install's own choices
+(never -y), or the lock text. Otherwise it holds install.lock for its whole
+run, across the hand-over to the pulled code.
+
+The banner every other vhir command prints names setup-sift.sh in place of
+`vhir update` while the interpreter is older than 3.11 or a pre-release.
+"""
+
+from __future__ import annotations
+
+import collections
+import fcntl
+import json
+import os
+import platform
+import sys
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from tests import test_update, test_update_lock, test_update_reexec
+from vhir_cli.commands import update
+
+_update = test_update_lock._update
+box = test_update_lock.box
+manifest_dir = test_update.manifest_dir
+# The real probe, kept before conftest's stand-in replaces it for each test.
+REAL_PROBE = getattr(update, "_venv_python_version", None)
+
+VersionInfo = collections.namedtuple(
+    "VersionInfo", "major minor micro releaselevel serial"
+)
+PY310 = ((3, 10, 12, "final", 0), "3.10.12")
+PY311RC = ((3, 11, 0, "candidate", 1), "3.11.0rc1")
+PY311 = ((3, 11, 4, "final", 0), "3.11.4")
+PY312 = ((3, 12, 3, "final", 0), "3.12.3")
+PY313 = ((3, 13, 1, "final", 0), "3.13.1")
+
+LOCK_HELD = (
+    "Another Valhuntir install or update is running (~/.vhir/install.lock)."
+    " Let it finish, then re-run setup-sift.sh."
+)
+SETUP_LINE = (
+    "Valhuntir's environment runs Python {}; this release needs 3.11 or later."
+    " Run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+)
+
+
+def _refusal(version, rerun):
+    return (
+        f"This environment runs Python {version}; this release needs Python 3.11"
+        f" or later. Nothing was installed. To finish, run: {rerun}: it moves"
+        " Valhuntir's environment to a private Python 3.12 and keeps your cases"
+        " and settings. Running vhir update again prints this same step."
+    )
+
+
+def _venv_on(monkeypatch, py):
+    """The manifest venv's python answers `py`; returns the paths it was asked."""
+    asked = []
+
+    def probe(python):
+        asked.append(str(python))
+        return py
+
+    monkeypatch.setattr(update, "_venv_python_version", probe, raising=False)
+    return asked
+
+
+def _install(box, *, tier="recommended", torch="cpu", examiner="alice", quoted=True):
+    """What setup-sift.sh leaves: the manifest's tier and PyTorch build, and
+    config.yaml's examiner. Returns the manifest edit for _update."""
+    if examiner:
+        value = f'"{examiner}"' if quoted else examiner
+        (box.home / ".vhir" / "config.yaml").write_text(
+            f"# Valhuntir examiner configuration\nexaminer: {value}\n"
+        )
+
+    def edit(manifest):
+        for key, val in (("tier", tier), ("torch_variant", torch)):
+            if val:
+                manifest[key] = val
+        return manifest
+
+    return edit
+
+
+def _opensearch_in_venv(box):
+    info = (
+        box.home / "venv" / "lib" / "python3.10" / "site-packages"
+        / "opensearch_mcp-0.6.6.2.dist-info"
+    )  # fmt: skip
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("Name: opensearch-mcp\nVersion: 0.6.6.2\n")
+
+
+def _git(calls, verb):
+    return [c for c in calls if c[:2] == ["git", "-C"] and c[3:4] == [verb]]
+
+
+def _tree(root):
+    return sorted(
+        (str(p.relative_to(root)), p.read_bytes() if p.is_file() else b"")
+        for p in root.rglob("*")
+    )
+
+
+def _changed_nothing(box, calls, venv_before):
+    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+    assert not [c for c in calls if c[:3] == ["uv", "self", "update"]], calls
+    assert not [c for c in calls if c[:2] == ["uv", "pip"]], calls
+    assert not (box.home / ".vhir" / "update-state.json").exists()
+    assert _tree(box.home / "venv") == venv_before
+
+
+def _held_elsewhere(path):
+    """True when an exclusive flock on `path` from a new open file is refused,
+    as it is for setup-sift.sh or another update while this one holds it."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)  # drops the flock this took, if it took one
+    return False
+
+
+def _fds_on(path):
+    """This process's descriptors open on `path`."""
+    real = os.path.realpath(path)
+    fds = []
+    for name in os.listdir("/proc/self/fd"):
+        try:
+            if os.readlink(f"/proc/self/fd/{name}") == real:
+                fds.append(int(name))
+        except OSError:
+            continue
+    return fds
+
+
+@pytest.fixture
+def held(box):
+    """Another install or update holding the lock (an exclusive flock)."""
+    fd = os.open(box.home / ".vhir" / "install.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    yield
+    os.close(fd)
+
+
+# --- A venv this release can't run on -----------------------------------------
+
+
+@pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
+def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
+    box, capsys, monkeypatch, py
+):
+    asked = _venv_on(monkeypatch, py)
+    _opensearch_in_venv(box)
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=_install(box), opensearch=True)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    # the manifest venv's own python, not the one running vhir
+    assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
+    _changed_nothing(box, calls, before)
+    assert not (box.home / ".vhir" / "install.lock").exists()
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu --opensearch"
+    )
+    assert _refusal(py[1], rerun) in err, err
+
+
+def test_the_re_run_carries_a_custom_tier_and_the_gpu_build(box, capsys, monkeypatch):
+    _venv_on(monkeypatch, PY310)
+    edit = _install(box, tier="custom", torch="gpu", examiner="bob", quoted=False)
+    calls, exited = _update(box, manifest=edit, opensearch=False)
+    err = capsys.readouterr().err
+    rerun = f"{box.src}/setup-sift.sh --custom --examiner=bob --gpu"
+    assert exited is not None and exited.code == 1, err
+    assert _refusal("3.10.12", rerun) in err, err
+
+
+def test_the_re_run_leaves_out_what_the_install_never_recorded(
+    box, capsys, monkeypatch
+):
+    _venv_on(monkeypatch, PY310)
+    edit = _install(box, tier="quick", torch=None, examiner=None)
+    calls, exited = _update(box, manifest=edit, opensearch=False)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    assert _refusal("3.10.12", f"{box.src}/setup-sift.sh --quick") in err, err
+
+
+def test_an_opensearch_clone_alone_is_not_an_opensearch_install(
+    box, capsys, monkeypatch
+):
+    _venv_on(monkeypatch, PY310)
+    calls, exited = _update(box, manifest=_install(box), opensearch=False, os_clone=True)
+    err = capsys.readouterr().err
+    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu"
+    assert exited is not None and _refusal("3.10.12", rerun) in err, err
+
+
+def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
+    box, capsys, monkeypatch
+):
+    _venv_on(monkeypatch, None)
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu" in err, err
+
+
+def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
+    box, capsys, monkeypatch
+):
+    _venv_on(monkeypatch, PY312)
+    (box.home / ".vhir" / "python-rebuild.json").write_text(
+        json.dumps(
+            {
+                "old": str(box.home / "venv.old-py310-20261202T000000Z"),
+                "venv": str(box.home / "venv"),
+                "python": "/usr/bin/python3.12",
+                "gateway_stopped": False,
+            }
+        )
+    )
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu" in err, err
+    assert (box.home / ".vhir" / "python-rebuild.json").exists()  # setup's to clear
+
+
+@pytest.mark.parametrize("py", [PY311, PY312, PY313], ids=lambda p: p[1])
+def test_a_final_3_11_or_later_venv_goes_on_to_the_fetch_and_the_pull(
+    box, capsys, monkeypatch, py
+):
+    _venv_on(monkeypatch, py)
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is None, err
+    assert _git(calls, "fetch") and _git(calls, "pull"), calls
+    assert "setup-sift.sh" not in err, err
+
+
+# --- ~/.vhir/install.lock -------------------------------------------------------
+
+
+def test_a_held_install_lock_stops_update_before_the_fetch(box, capsys, held):
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert LOCK_HELD in err, err
+
+
+def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):
+    lock = box.home / ".vhir" / "install.lock"
+    seen = {}
+
+    def watch(cmd):
+        if cmd[:2] == ["git", "-C"] and cmd[3:4] == ["fetch"]:
+            seen.setdefault("at fetch", _held_elsewhere(lock))
+        elif len(cmd) > 2 and cmd[1].endswith("check-lock.py"):
+            if cmd[2] == "--installed":
+                seen["at --installed"] = _held_elsewhere(lock)
+                seen["holder"] = os.environ.get("VHIR_INSTALL_LOCK_PID")
+        return None  # the stand-in answers as usual
+
+    calls, exited = _update(box, data=watch)
+    err = capsys.readouterr().err
+    assert exited is None, err
+    assert seen == {
+        "at fetch": True,
+        "at --installed": True,
+        "holder": str(os.getpid()),  # the pulled --installed lets its holder on
+    }, seen
+    assert not _held_elsewhere(lock)  # given up when the run ends
+
+
+def test_the_lock_stays_held_and_is_inherited_across_the_hand_over(manifest_dir):
+    home = manifest_dir[0]
+    test_update_reexec._vhir_script(home)
+    lock = home / ".vhir" / "install.lock"
+    seen = {}
+
+    def execv(exe, argv):
+        seen["held"] = _held_elsewhere(lock)
+        seen["holder"] = os.environ.get("VHIR_INSTALL_LOCK_PID")
+        seen["inheritable"] = [os.get_inheritable(fd) for fd in _fds_on(lock)]
+        raise test_update_reexec.Execd
+
+    test_update_reexec._update(
+        home,
+        test_update_reexec._args(no_restart=True),
+        moves={"vhir": "v2"},
+        execv=MagicMock(side_effect=execv),
+    )
+    assert seen.get("held") is True, seen
+    assert seen["holder"] == str(os.getpid()), seen  # execv keeps the pid
+    assert True in seen["inheritable"], seen
+
+
+def test_the_pulled_code_goes_on_under_the_lock_it_inherited(
+    box, capsys, monkeypatch
+):
+    """After the hand-over the new process is the same pid, holding the lock
+    on the descriptor it inherited: it doesn't take the lock again (a second
+    flock from a new open file would be refused, even in one process)."""
+    lock = box.home / ".vhir" / "install.lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
+    handoff = json.dumps(
+        {
+            "pre_update_git": {"sift-mcp": "v1", "vhir": "v1"},
+            "torch_record": "cpu",
+            "human_steps": [],
+            "restart_owed": False,
+        }
+    )
+    try:
+        calls, exited = _update(box, after_pull=handoff)
+    finally:
+        os.close(fd)
+    err = capsys.readouterr().err
+    assert exited is None, err
+    assert LOCK_HELD not in err, err
+
+
+# --- The venv's python, asked ------------------------------------------------------
+
+
+def test_the_probe_asks_the_given_python_for_its_version():
+    assert REAL_PROBE is not None, "update has no probe of the venv's python"
+    assert REAL_PROBE(sys.executable) == (
+        tuple(sys.version_info[:5]),
+        platform.python_version(),
+    )
+
+
+def test_a_python_that_can_t_run_reads_as_no_version(tmp_path):
+    assert REAL_PROBE is not None, "update has no probe of the venv's python"
+    broken = tmp_path / "python"
+    broken.write_text("#!/bin/sh\nexit 1\n")
+    broken.chmod(0o755)
+    assert REAL_PROBE(str(broken)) is None
+    assert REAL_PROBE(str(tmp_path / "missing" / "python")) is None
+
+
+# --- The banner every other command prints ------------------------------------------
+
+
+def _banner(home, capsys, py):
+    info, version = py
+    with (
+        patch.object(sys, "version_info", VersionInfo(*info)),
+        patch.object(platform, "python_version", return_value=version),
+    ):
+        test_update_reexec._vhir(home, "portal")
+    return capsys.readouterr().err
+
+
+def _record(home, kind):
+    if kind == "pending":  # 0.6.6.1 and later write it before the pull
+        test_update_reexec._manifest(home)
+        test_update_reexec._state(
+            home, version="", status="pending", reason="The update stopped part-way."
+        )
+    elif kind == "pending, fix names vhir update":
+        test_update_reexec._manifest(home)
+        test_update_reexec._state(
+            home,
+            version="",
+            status="pending",
+            reason="The update stopped part-way.",
+            fix="Finish with: vhir update",
+        )
+    elif kind == "stale completed":  # 0.6.5-0.6.6 parents record their own version
+        test_update_reexec._manifest(home, updated_at="2026-10-03T00:00:00+00:00")
+        test_update_reexec._state(home, version="0.6.6")
+    else:  # no record: an updater before 0.6.4.1
+        test_update_reexec._manifest(home, updated_at="2026-10-03T00:00:00+00:00")
+
+
+KINDS = ["pending", "pending, fix names vhir update", "stale completed", "no record"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
+def test_the_banner_names_setup_sift_on_an_old_or_pre_release_python(
+    tmp_path, capsys, kind, py
+):
+    _record(tmp_path, kind)
+    err = _banner(tmp_path, capsys, py)
+    assert SETUP_LINE.format(py[1]) in err, err
+    assert "Run: vhir update" not in err, err
+
+
+@pytest.mark.parametrize("kind", ["pending", "stale completed", "no record"])
+def test_the_banner_on_3_12_still_says_vhir_update(tmp_path, capsys, kind):
+    _record(tmp_path, kind)
+    err = _banner(tmp_path, capsys, PY312)
+    assert "Run: vhir update" in err and "setup-sift.sh" not in err, err
+    if kind == "stale completed":
+        assert test_update_reexec.DIDNT_FINISH in err, err
+
+
+def test_a_matching_record_shows_no_banner_on_3_10_either(tmp_path, capsys):
+    test_update_reexec._manifest(tmp_path, updated_at="2026-10-02T00:00:00+00:00")
+    test_update_reexec._state(tmp_path)
+    err = _banner(tmp_path, capsys, PY310)
+    assert "setup-sift.sh" not in err and "Run: vhir update" not in err, err
