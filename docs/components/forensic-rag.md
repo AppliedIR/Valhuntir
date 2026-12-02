@@ -23,7 +23,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-rag-mcp).
 ## What it reads and writes
 
 - It reads a ChromaDB index in its data folder: the shipped knowledge, and a separate store for the examiner's own documents.
-- Downloading the index, or rebuilding it, never touches the examiner's store.
+- Downloading the index, or rebuilding it, doesn't replace the examiner's store: it first brings that store in line with the examiner's knowledge folder and commits it.
 - A build or refresh fetches the online sources over HTTPS, from GitHub and the other publishers' sites.
 - The examiner's documents come from its `knowledge/` folder: `.txt`, `.md`, `.json` and `.jsonl` files up to 10 MB each.
 - It writes an audit entry for every tool call, errors included, to `audit/forensic-rag-mcp.jsonl` in the case.
@@ -60,5 +60,5 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-rag-mcp).
 
 - Results are reference knowledge, not evidence from the case; detection rules need checking in the environment they're used in.
 - A full rebuild starts the shipped index from scratch.
-- If a release has no checksums file, the index download skips verification.
+- A release without a checksums file isn't used: the index download takes the newest release that has one, or, for a named release that lacks it, downloads nothing.
 - With an empty index, search returns nothing.

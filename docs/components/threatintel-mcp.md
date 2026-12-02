@@ -51,7 +51,7 @@ Settings go in the threat-intelligence backend's `env` block in `gateway.yaml`; 
 
 - Its tools only read from the platforms.
 - The OpenCTI token is held as a secret value that prints as `***`, and a token file that others can read or write is refused.
-- An HTTP (not HTTPS) OpenCTI address on another host is allowed, but logged as sending credentials in plain text.
+- An HTTP (not HTTPS) OpenCTI address is allowed. One on another host is logged as sending credentials in plain text, unless its address is private (`10.`, `172.16.` to `172.31.`, `192.168.`), which is treated as local and not logged.
 - Error reasons are written by the server from the kind of failure; no text from the platform or its error reaches the AI.
 - Private, loopback and link-local IP addresses aren't looked up; they return UNAVAILABLE.
 - Queries pass values as GraphQL variables; entity IDs must be UUIDs, and inputs and result counts are capped.

@@ -23,7 +23,7 @@
 
 ## Data it owns
 
-- Artifacts: 45 Windows, 8 Linux and 17 macOS entries. Each says where the artifact is, what it proves and doesn't prove, its timestamps, common misreadings, and what to corroborate it with.
+- Artifacts: 45 Windows, 8 Linux and 17 macOS entries. Each says where the artifact is, what it proves and doesn't prove, its timestamps, common misreadings, and what to corroborate it with, except two Windows entries, `hayabusa_alerts` and `volatility_memory`, which have none of these.
 - Tools: 56 entries in 17 categories, from browser and carving to Volatility and the Zimmerman tools.
 - Discipline: the investigation rules, checkpoints, confidence definitions, evidence standards, anti-patterns, the evidence template, the investigation framework, guidance on corroboration, false positives and tool interpretation, 4 collection checklists and 14 investigation playbooks.
 

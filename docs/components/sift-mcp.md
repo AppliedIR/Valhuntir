@@ -55,12 +55,12 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 - Commands run from an argument list, never through a shell.
 - A few programs are refused by exact name, whatever the path given: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat. Other names run, `mkfs.vfat` and `dd` among them, so the list doesn't stop writes to disks.
 - Arguments that chain commands (`;`, `&&`, `||`, backticks, `$(`, `${`) are refused, and so are options that run code (`--exec`, `--script` and similar) except for the tools that need them for other purposes.
-- Tool-specific options that write, delete or execute are refused, such as `find -exec` and `-delete`, `sed -i`, and `tar` extraction; `awk` programs that run commands or write files are refused.
+- Some tool-specific options that write, delete or execute are refused when given as a separate argument, such as `find -exec` and `-delete`, `sed -i`, and `tar -x`; combined forms such as `tar -xvf` or `sed -i.bak` aren't caught. `awk` program text is refused if it calls `system()` or `getline`, uses a pipe, or writes to a quoted file name; other writes, and a program file given with `-f`, aren't checked.
 - Input paths in system folders (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/vhir`) and in credential folders (`~/.vhir`, `~/.ssh`, the AI clients' own folders) are refused; `/dev` is allowed only for disk tools.
 - Output must go inside the active case; with no case, only `/tmp` and the working folder.
 - `rm` is refused on `/`, the cases folder and the active case. A best-effort check refuses rm, shred, unlink, truncate, tee, mv, cp, install and ln when they would delete or overwrite the case's records, its `audit/` folder or its evidence. Other programs that write files, such as dd, aren't checked.
 - A command is stopped at its timeout or output limit, and the audit entry says which.
-- Every reply is marked as tool output that may contain untrusted evidence, and carries a rotating discipline reminder.
+- Every `run_command` reply is marked as tool output that may contain untrusted evidence, and carries a rotating discipline reminder. The other tools' replies (`list_available_tools`, `get_tool_help`, `check_tools`, `suggest_tools`) carry neither.
 - The security policy is loaded when a command is checked, not at startup: the server starts without it, and a `run_command` fails while the policy can't be loaded.
 
 ## Limits and known gaps
@@ -68,5 +68,5 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 - The project's README says the path checks are defence in depth only: VM or container isolation is the security boundary, not command filtering.
 - Not checked: text inside `bash -c` and `python -c`, `dd`, a tool's own output options, recursive reads of a parent folder, and a symlinked home or client folder.
 - When parallel runs share an output folder, new files there are recorded for both runs.
-- A command that names no existing file records no inputs, and the reply says so.
+- A command that names no existing file records no inputs. The reply says so for a program outside the catalog, or a catalog tool that declares an input flag; for other catalog tools, such as `fls` or `grep`, it doesn't.
 - Without wintools-mcp, `suggest_tools` notes what the SIFT workstation can't do well alone, such as checking Authenticode signatures.

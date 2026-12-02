@@ -43,7 +43,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#windows-triage-mcp
 ## Security controls
 
 - The databases are opened read-only.
-- Every input is checked for length and for null bytes before a lookup, and hashes for their format.
+- Inputs are checked for length and for null bytes before a lookup, and hashes for their format, with exceptions: `os_version`, `user` and `value_name` aren't checked, and `check_process_tree`'s `path` and `check_service`'s `binary_path` are checked for length only.
 - It checks both required databases at start, and stops if either is missing or damaged.
 - Database errors are answered with a general message; detail goes to the server log.
 - Every result carries caveats and a note on how to read it (for example, that UNKNOWN is not suspicious).
@@ -56,4 +56,4 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#windows-triage-mcp
 - `check_registry` needs the optional registry database (about 12 GB), which the download script doesn't fetch; without it, the tool says no lookup was done.
 - `check_hash` looks only for vulnerable drivers, not malware in general.
 - `check_pipe` matches the pipe's name only, not the process serving it.
-- If a release has no checksums file, the database download skips verification.
+- A release without a checksums file isn't used: the database download takes the newest release that has every file it needs, or, for a named release that lacks one, downloads nothing.

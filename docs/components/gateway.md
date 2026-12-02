@@ -32,7 +32,7 @@
 - A Windows workstation's pinned certificate is saved in `~/.vhir/tls/wintools-cert.pem`.
 - Join codes are kept in `~/.vhir/.join_state.json`.
 - It reads `~/.vhir/active_case` and sends the active case to wintools-mcp.
-- It writes its audit entries to `audit/sift-gateway.jsonl` in the case. For remote (`http`) backends it writes the audit entry for each tool call; local backends write their own.
+- It writes its audit entries to `audit/sift-gateway.jsonl` in the case. For remote (`http`) backends it writes the audit entry for each tool call that returns a result, except `get_windows_run` status polls; a call that fails or times out gets no entry. Local backends write their own.
 - When a threat-intelligence `lookup_ioc` or a windows-triage check is answered, it saves the raw answer in the case at `extractions/<audit ID>/response.json` and records its SHA-256 in the audit entry.
 - When wintools-mcp reports output files it hasn't hashed, the gateway hashes them in the case on the SIFT workstation and logs the hashes.
 - Its operational log goes to `~/.vhir/logs/sift-gateway.jsonl`.
@@ -67,7 +67,7 @@
 - A call with text that can't be sent to a backend is refused, and the refusal audited.
 - Only the gateway owner's token (the first in `api_keys`) can create or revoke join codes.
 - Join codes are one-time and time-limited; after 3 failed join attempts in 15 minutes, further attempts from that address are refused (429).
-- An examiner name already in use is refused at join.
+- An examiner name already in use is refused at join, unless the owner bound the join code to that name; then the join replaces that name's earlier tokens.
 - A remote backend with a pinned certificate is checked against it.
 - `gateway.yaml`, the join state and pinned certificates are written atomically, readable only by their owner.
 

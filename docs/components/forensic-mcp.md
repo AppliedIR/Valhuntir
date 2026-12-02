@@ -35,7 +35,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-mcp).
 ## Data it owns
 
 - Findings, with IDs of the form `F-<examiner>-NNN`.
-- Timeline events, `T-<examiner>-NNN`. A finding with an event timestamp also creates a linked DRAFT timeline event.
+- Timeline events, `T-<examiner>-NNN`. A finding of type `finding` with an event timestamp also creates a linked DRAFT timeline event; the other types (`attribution`, `conclusion`, `exclusion`) don't.
 - IOCs, `IOC-<examiner>-NNN`. An IOC already in the case gains the new finding as a source instead of being recorded twice.
 - TODOs, `TODO-<examiner>-NNN`.
 - Each ID carries the examiner's name and a per-examiner number.
@@ -56,7 +56,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-mcp).
 ## Security controls
 
 - `record_finding` refuses a finding that doesn't say whether it was challenged by the finding skeptic; with no skeptic, the finding says so (`not_challenged`, with the reason).
-- A withdrawal is accepted only with a contradiction quoted from re-run tool output that isn't the finding's own evidence; otherwise the finding is staged for the examiner.
+- A withdrawal is accepted only with a contradiction stated and a check marked as contradicting that cites tool output in the case's audit trail other than the finding's own evidence; otherwise the finding is staged for the examiner. The server doesn't compare the contradiction's text with that output.
 - A finding with no evidence trail (no recognised audit ID and no supporting command) is refused.
 - Each cited artifact must name its source, extraction, content and audit ID, and the audit ID must exist in the case's audit trail; otherwise the whole call is refused.
 - Each finding gets a provenance grade from its artifacts: FULL, DECLARED, AMBIGUOUS, BROKEN or CITED-UNVERIFIED.

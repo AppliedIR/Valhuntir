@@ -30,7 +30,7 @@ Per-command detail is in the [CLI reference](../cli-reference.md).
 
 - Cases live in `~/cases` unless `VHIR_CASES_DIR` says otherwise; `case activate` writes the active case to `~/.vhir/active_case`.
 - In the case: `findings.json`, `timeline.json`, `todos.json`, `iocs.json`, `approvals.jsonl`, the evidence registry `evidence.json` and its access log `evidence_access.jsonl`.
-- `exec` writes its audit entries to `audit/cli-exec.jsonl`, and approvals also go to `audit/cli-approve.jsonl`.
+- `exec` writes its audit entries to `audit/cli-exec.jsonl`. An `approve` or `reject` refused because no examiner is at a terminal is recorded in `audit/cli-approve.jsonl`.
 - Signed decisions go to `/var/lib/vhir/ledger/<case ID>.jsonl`, and examiners' signing keys are in `/var/lib/vhir/keys/`.
 - The examiner's settings are in `~/.vhir/config.yaml`; it reads the local gateway's settings from `~/.vhir/gateway.yaml`.
 - `update` pulls the installed source with git and restarts the gateway service.
