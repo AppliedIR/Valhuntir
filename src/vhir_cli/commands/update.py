@@ -450,15 +450,36 @@ def _path_flags(manifest: dict) -> list[str]:
     return flags
 
 
-def _check_venv_python(manifest: dict, venv: str) -> None:
-    """Stop, changing nothing, unless the venv's python is final and 3.11+
-    and no setup-sift.sh rebuild was left unfinished. An old python's refusal
-    names the setup-sift.sh re-run with the install's own choices (never -y)."""
+def _setup_rerun(manifest: dict) -> str:
+    """The setup-sift.sh re-run with the install's own choices (never -y): its
+    tier, config.yaml's examiner, and the paths and port it was made with."""
     from vhir_cli import sift_tools
 
-    python = str(Path(venv) / "bin" / "python")
+    parts = []
+    if tier := manifest.get("tier"):
+        parts.append(f"--{tier}")
+    try:
+        config = (Path.home() / ".vhir" / "config.yaml").read_text()
+    except OSError:
+        config = ""
+    for line in config.splitlines():  # the examiner line setup-sift.sh writes
+        key, sep, value = line.partition(":")
+        if sep and key == "examiner":
+            if examiner := value.split(" #")[0].strip().strip("'\""):
+                parts.append(f"--examiner={examiner}")
+            break
+    parts += _path_flags(manifest)
     setup = sift_tools.installer()  # in the install's own source dir
-    run = f"Re-run: {setup}"
+    return " ".join([setup, *(shlex.quote(p) for p in parts)])
+
+
+def _check_venv_python(manifest: dict, venv: str) -> None:
+    """Stop, changing nothing, unless the venv's python is final and 3.11+
+    and no setup-sift.sh rebuild was left unfinished. Each stop names the same
+    setup-sift.sh re-run (_setup_rerun)."""
+    python = str(Path(venv) / "bin" / "python")
+    rerun = _setup_rerun(manifest)
+    run = f"Re-run: {rerun}"
     if (Path.home() / ".vhir" / "python-rebuild.json").exists():
         why = (
             "A previous setup-sift.sh run stopped while rebuilding Valhuntir's"
@@ -473,25 +494,10 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
     elif probe[0][3] == "final" and tuple(probe[0][:2]) >= (3, 11):
         return
     else:
-        parts = []
-        if tier := manifest.get("tier"):
-            parts.append(f"--{tier}")
-        try:
-            config = (Path.home() / ".vhir" / "config.yaml").read_text()
-        except OSError:
-            config = ""
-        for line in config.splitlines():  # the examiner line setup-sift.sh writes
-            key, sep, value = line.partition(":")
-            if sep and key == "examiner":
-                if examiner := value.split(" #")[0].strip().strip("'\""):
-                    parts.append(f"--examiner={examiner}")
-                break
-        parts += _path_flags(manifest)
         why = (
             f"This environment runs Python {probe[1]}; this release needs Python"
             " 3.11 or later. Nothing was installed."
         )
-        rerun = " ".join([setup, *(shlex.quote(p) for p in parts)])
         run = (
             f"To finish, run: {rerun}: it moves"
             " Valhuntir's environment to a private Python 3.12 and keeps your"
