@@ -16,6 +16,8 @@ Legacy aliases (backward compat):
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -187,8 +189,6 @@ def register_evidence_data(
             is not set.
         OSError: If registry write fails.
     """
-    from vhir_cli.case_io import _atomic_write
-
     # Absolute once, so every record path joined to it compares like the
     # absolute case folder's
     case_dir = Path(case_dir).absolute()
@@ -253,6 +253,33 @@ def register_evidence_data(
     if why:
         raise ValueError(why)
     entry_fields.update(acquired or {})  # an acquisition's output says so
+    with _registry_lock(case_dir):  # from the registry's read to its write
+        return _record_file(
+            case_dir,
+            resolved,
+            file_hash,
+            entry_fields,
+            examiner,
+            description,
+            force_reregister,
+            registered_via,
+        )
+
+
+def _record_file(
+    case_dir: Path,
+    resolved: Path,
+    file_hash: str,
+    entry_fields: dict,
+    examiner: str,
+    description: str,
+    force_reregister: bool,
+    registered_via: str | None,
+) -> dict:
+    """A hashed file's entry, read and written while the caller holds
+    _registry_lock: added, completed (it was pending), given stat fields, or
+    replaced with --force-reregister."""
+    from vhir_cli.case_io import _atomic_write
 
     # Record in evidence registry
     # Absent, 0-byte or whitespace-only means an empty registry. Anything else
@@ -419,25 +446,26 @@ def _record_pending(
 
     answer = {"status": "hashing", "job_id": job_id, "path": str(resolved)}
     reg_file = case_dir / "evidence.json"
-    registry = _read_registry(reg_file)
-    files = registry.setdefault("files", [])
-    existing = next((e for e in files if e.get("path") == str(resolved)), None)
-    if existing and existing.get("sha256"):
-        return answer
-    if existing:
-        existing["job_id"] = job_id
-    else:
-        entry = {
-            "path": str(resolved),
-            "description": description,
-            "registered_at": datetime.now(timezone.utc).isoformat(),
-            "registered_by": examiner,
-            "job_id": job_id,
-        }
-        if registered_via:
-            entry["registered_via"] = registered_via
-        files.append(entry)
-    _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+    with _registry_lock(case_dir):
+        registry = _read_registry(reg_file)
+        files = registry.setdefault("files", [])
+        existing = next((e for e in files if e.get("path") == str(resolved)), None)
+        if existing and existing.get("sha256"):
+            return answer
+        if existing:
+            existing["job_id"] = job_id
+        else:
+            entry = {
+                "path": str(resolved),
+                "description": description,
+                "registered_at": datetime.now(timezone.utc).isoformat(),
+                "registered_by": examiner,
+                "job_id": job_id,
+            }
+            if registered_via:
+                entry["registered_via"] = registered_via
+            files.append(entry)
+        _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
     return answer
 
 
@@ -758,6 +786,23 @@ def _not_an_original(case_dir: Path, real: str, sha256: str, recorded=None) -> t
     ), None
 
 
+@contextlib.contextmanager
+def _registry_lock(case_dir):
+    """Held by each writer of evidence.json from its read to its write (a
+    register, a verify that completes a pending entry, a prune): an exclusive
+    flock on evidence.json.lock beside it, so no writer writes over what
+    another wrote meanwhile. Hashing and moving files are done outside it. The
+    file holds nothing and is never evidence."""
+    lock = Path(case_dir) / "evidence.json.lock"
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(lock, flags, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # lets go of the lock
+
+
 def _read_registry(reg_file: Path) -> dict:
     registry = {"files": []}
     try:
@@ -880,47 +925,49 @@ def _register_folder(
     manifest_sha = hashlib.sha256(manifest).hexdigest()
 
     reg_file = case_dir / "evidence.json"
-    registry = _read_registry(reg_file)
-    existing = next((e for e in registry.get("files", [])
-                     if e.get("path") == str(folder)), None)  # fmt: skip
-    if existing and existing.get("manifest_sha256") == manifest_sha:
-        return {**existing, "note": "already registered (same path and manifest)"}
-    if existing and not force_reregister:
-        raise ValueError(
-            f"Folder already registered with a different manifest: its files "
-            f"changed since registration.\n  Path: {folder}\nRun 'vhir evidence "
-            f"verify' to review the case, then re-register with --force-reregister "
-            f"if the new content is the intended evidence."
-        )
-    manifests = case_dir / "evidence-manifests"
-    manifests.mkdir(exist_ok=True)
-    taken = [int(m.stem) for m in manifests.glob("*.json") if m.stem.isdigit()]
-    manifest_file = manifests / f"{max(taken, default=0) + 1}.json"
-    _atomic_write(manifest_file, manifest.decode())
-    entry = {
-        "kind": "folder",
-        "path": str(folder),
-        "manifest_path": str(manifest_file.relative_to(case_dir)),
-        "manifest_sha256": manifest_sha,
-        "file_count": len(rows),
-        "description": description,
-        "registered_at": datetime.now(timezone.utc).isoformat(),
-        "registered_by": examiner,
-    }
-    if registered_via:
-        entry["registered_via"] = registered_via
-    if recorded[1]:
-        entry["derivation_note"] = "derivation unchecked: " + "; ".join(recorded[1])
-    if existing:  # --force-reregister: the earlier manifest stays recoverable
-        previous = {k: existing.get(k) for k in
-                    ("manifest_path", "manifest_sha256", "registered_at", "registered_by")}  # fmt: skip
-        entry["previous_manifests"] = existing.get("previous_manifests", []) + [
-            previous
-        ]
-        registry["files"][registry["files"].index(existing)] = entry
-    else:
-        registry.setdefault("files", []).append(entry)
-    _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+    # Under the lock, the manifest's number too: two folders never take one
+    with _registry_lock(case_dir):
+        registry = _read_registry(reg_file)
+        existing = next((e for e in registry.get("files", [])
+                         if e.get("path") == str(folder)), None)  # fmt: skip
+        if existing and existing.get("manifest_sha256") == manifest_sha:
+            return {**existing, "note": "already registered (same path and manifest)"}
+        if existing and not force_reregister:
+            raise ValueError(
+                f"Folder already registered with a different manifest: its files "
+                f"changed since registration.\n  Path: {folder}\nRun 'vhir "
+                f"evidence verify' to review the case, then re-register with "
+                f"--force-reregister if the new content is the intended evidence."
+            )
+        manifests = case_dir / "evidence-manifests"
+        manifests.mkdir(exist_ok=True)
+        taken = [int(m.stem) for m in manifests.glob("*.json") if m.stem.isdigit()]
+        manifest_file = manifests / f"{max(taken, default=0) + 1}.json"
+        _atomic_write(manifest_file, manifest.decode())
+        entry = {
+            "kind": "folder",
+            "path": str(folder),
+            "manifest_path": str(manifest_file.relative_to(case_dir)),
+            "manifest_sha256": manifest_sha,
+            "file_count": len(rows),
+            "description": description,
+            "registered_at": datetime.now(timezone.utc).isoformat(),
+            "registered_by": examiner,
+        }
+        if registered_via:
+            entry["registered_via"] = registered_via
+        if recorded[1]:
+            entry["derivation_note"] = "derivation unchecked: " + "; ".join(recorded[1])
+        if existing:  # --force-reregister: the earlier manifest stays recoverable
+            previous = {k: existing.get(k) for k in
+                        ("manifest_path", "manifest_sha256", "registered_at", "registered_by")}  # fmt: skip
+            entry["previous_manifests"] = existing.get("previous_manifests", []) + [
+                previous
+            ]
+            registry["files"][registry["files"].index(existing)] = entry
+        else:
+            registry.setdefault("files", []).append(entry)
+        _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
     return entry
 
 
@@ -1151,7 +1198,7 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
         return {"results": [], "verified": 0, "modified": 0, "missing": 0, "errors": 0}
 
     results = []
-    completed = False  # a pending entry got its hash or a new job: written
+    changed = []  # pending entries given their hash or a new job: written
 
     for entry in files:
         notes = [entry[k] for k in ("hash_note", "derivation_note") if entry.get(k)]
@@ -1194,7 +1241,8 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
             elif result["status"] == "PENDING":
                 result.update(known)
             results.append(result)
-            completed = completed or done
+            if done:
+                changed.append(entry)
             continue
 
         try:
@@ -1224,10 +1272,8 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
             }
         )
 
-    if completed:
-        from vhir_cli.case_io import _atomic_write
-
-        _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+    if changed:
+        _write_changed(case_dir, changed)
     # a registered file's notes on its result (a folder's are set above)
     file_notes = {str(Path(e.get("path", ""))): [e[k] for k in ("hash_note", "derivation_note")
                   if e.get(k)] for e in files if e.get("kind") != "folder"}  # fmt: skip
@@ -1248,6 +1294,26 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
     if n["PENDING"]:
         summary["pending"] = n["PENDING"]
     return summary
+
+
+def _write_changed(case_dir: Path, changed: list[dict]) -> None:
+    """The pending entries a verify changed (completed, or given a new job's
+    id), written into evidence.json as it is now: read again under the lock,
+    each replaces the entry of its path while that is still pending. One
+    completed or removed meanwhile stays as it is, and so does every other
+    entry, a registration made while verify hashed included."""
+    from vhir_cli.case_io import _atomic_write
+
+    reg_file = case_dir / "evidence.json"
+    ours = {e.get("path"): e for e in changed}
+    with _registry_lock(case_dir):
+        registry = json.loads(read_regular(reg_file).decode())
+        files = registry.get("files", [])
+        for i, e in enumerate(files):
+            mine = ours.get(e.get("path"))
+            if mine is not None and e.get("kind") != "folder" and not e.get("sha256"):
+                files[i] = mine
+        _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
 
 
 def _verify_folder(case_dir: Path, entry: dict, hasher) -> list[dict]:

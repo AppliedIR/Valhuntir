@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from vhir_cli.case_io import DEFAULT_CASES_DIR, _atomic_write, get_case_dir
-from vhir_cli.commands.evidence import _log_evidence_action
+from vhir_cli.commands.evidence import _log_evidence_action, _registry_lock
 
 
 def cmd_prune_ingest_manifests(args, identity: dict) -> None:
@@ -126,16 +126,28 @@ def cmd_prune_ingest_manifests(args, identity: dict) -> None:
     # unregistered artifact that `evidence verify` and `evidence list` can
     # never see again. Missing-on-disk entries leave no such orphan, so they
     # are unregistered as before.
+    # Read again under the lock and drop only those paths: an entry another
+    # writer added or changed while the files moved stays as it wrote it.
     unregistered_paths = set(unregistered)
-    retained = [
-        entry
-        for entry in files
-        if not (isinstance(entry, dict) and entry.get("path") in unregistered_paths)
-    ]
+    with _registry_lock(case_dir):
+        try:
+            data = json.loads(evidence_file.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            print(f"Error reading {evidence_file}: {e}", file=sys.stderr)
+            sys.exit(1)
+        files = data.get("files", []) if isinstance(data, dict) else []
+        if not isinstance(files, list):
+            print(f"Unexpected evidence.json shape in {evidence_file}", file=sys.stderr)
+            sys.exit(1)
+        retained = [
+            entry
+            for entry in files
+            if not (isinstance(entry, dict) and entry.get("path") in unregistered_paths)
+        ]
 
-    if isinstance(data, dict):
-        data["files"] = retained
-    _atomic_write(evidence_file, json.dumps(data, indent=2, default=str))
+        if isinstance(data, dict):
+            data["files"] = retained
+        _atomic_write(evidence_file, json.dumps(data, indent=2, default=str))
 
     # Registry removals are chain-of-custody events, same as the "register"
     # records cmd_register_evidence writes for every addition.
