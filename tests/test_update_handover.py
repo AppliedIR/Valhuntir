@@ -381,6 +381,6 @@ def test_an_older_uv_is_refused_on_the_hand_over(manifest_dir, capsys):
     ):
         _update(home, _args(after_pull=OLDER, no_restart=True))
     assert exit_.value.code == 1 and not install.called
-    assert "uv 0.5.31 is older than 0.6.9" in capsys.readouterr().err
+    assert "uv 0.5.31 is older than 0.8.0" in capsys.readouterr().err
     state = json.loads((home / ".vhir" / "update-state.json").read_text())
     assert state["version"] == ""  # the next command shows "didn't finish"
