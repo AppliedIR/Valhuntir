@@ -782,10 +782,11 @@ def _warn_if_update_incomplete() -> None:
     if old:  # vhir update refuses this environment: only setup-sift.sh moves it
         import platform
 
+        from vhir_cli.sift_tools import installer
+
         run = (
             f"Valhuntir's environment runs Python {platform.python_version()};"
-            " this release needs 3.11 or later."
-            " Run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+            f" this release needs 3.11 or later. Run: {installer()}"
         )
     if state is not None:
         pending = state.get("status") == "pending"  # the gateway check didn't pass

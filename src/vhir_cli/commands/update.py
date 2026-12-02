@@ -428,12 +428,37 @@ def _venv_python_version(python: str) -> tuple[tuple, str] | None:
         return None
 
 
-def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
+def _path_flags(manifest: dict) -> list[str]:
+    """--install-dir, --venv and --port for each the install records with a
+    value other than setup-sift.sh's default (its :33, :113, :114). A key the
+    manifest lacks is taken as the default."""
+    home = Path.home() / ".vhir"
+    flags = []
+    for flag, key, default in (
+        ("--install-dir", "source", home / "src" / "sift-mcp"),
+        ("--venv", "venv", home / "venv"),
+    ):
+        # setup-sift.sh records each path as realpath -m gives it
+        value = manifest.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        if os.path.realpath(value) != os.path.realpath(default):
+            flags.append(f"{flag}={value}")
+    port = manifest.get("gateway_port")
+    if port is not None and str(port) != "4508":
+        flags.append(f"--port={port}")
+    return flags
+
+
+def _check_venv_python(manifest: dict, venv: str) -> None:
     """Stop, changing nothing, unless the venv's python is final and 3.11+
     and no setup-sift.sh rebuild was left unfinished. An old python's refusal
     names the setup-sift.sh re-run with the install's own choices (never -y)."""
+    from vhir_cli import sift_tools
+
     python = str(Path(venv) / "bin" / "python")
-    run = "Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+    setup = sift_tools.installer()  # in the install's own source dir
+    run = f"Re-run: {setup}"
     if (Path.home() / ".vhir" / "python-rebuild.json").exists():
         why = (
             "A previous setup-sift.sh run stopped while rebuilding Valhuntir's"
@@ -448,7 +473,7 @@ def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
     elif probe[0][3] == "final" and tuple(probe[0][:2]) >= (3, 11):
         return
     else:
-        parts = [f"{source}/setup-sift.sh"]
+        parts = []
         if tier := manifest.get("tier"):
             parts.append(f"--{tier}")
         try:
@@ -461,12 +486,14 @@ def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
                 if examiner := value.split(" #")[0].strip().strip("'\""):
                     parts.append(f"--examiner={examiner}")
                 break
+        parts += _path_flags(manifest)
         why = (
             f"This environment runs Python {probe[1]}; this release needs Python"
             " 3.11 or later. Nothing was installed."
         )
+        rerun = " ".join([setup, *(shlex.quote(p) for p in parts)])
         run = (
-            f"To finish, run: {' '.join(shlex.quote(p) for p in parts)}: it moves"
+            f"To finish, run: {rerun}: it moves"
             " Valhuntir's environment to a private Python 3.12 and keeps your"
             " cases and settings. Running vhir update again prints this same step."
         )
@@ -1187,7 +1214,7 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
     # is asked: while setup-sift.sh holds it, the venv may be mid-rebuild.
     _take_install_lock()
     if after_pull is None:  # the process that pulled checked it before the pull
-        _check_venv_python(manifest, source, venv)
+        _check_venv_python(manifest, venv)
 
     # Verify uv is available (installed by setup-sift.sh)
     try:
