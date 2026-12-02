@@ -293,7 +293,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument(
         "--verify",
         action="store_true",
-        help="Verify every signed decision; no passphrase needed",
+        help=(
+            "Verify every signed decision; no passphrase needed."
+            " Exit 0: every approved item verifies, with no failure; 2: a failure;"
+            " 3: no failure, but at least one item reads UNANCHORED; 5: a usage error"
+        ),
     )
     p_review.add_argument(
         "--mine",
