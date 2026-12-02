@@ -107,6 +107,22 @@ def state(examiner: str, config_path: Path) -> str:
     return "none"
 
 
+def _read_sha(examiner: str) -> str | None:
+    """The keys file's sha, taken before a writing command reads anything: its
+    write is refused if the file changed since (None: there was no file)."""
+    if not valid_name(examiner):
+        raise CredentialError(f"Invalid examiner name: {examiner!r}")
+    return keys.file_sha(examiner)
+
+
+def _changed(doing: str) -> CredentialError:
+    """The refusal when keys.save finds the file changed since `_read_sha`."""
+    return CredentialError(
+        f"The keys file changed while you were {doing} (another vhir command "
+        "wrote it); nothing was changed. Run it again."
+    )
+
+
 def _write_stub(examiner: str) -> None:
     approval_auth._save_password_entry(
         approval_auth._PASSWORDS_DIR,
@@ -225,6 +241,7 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
     """Set up a credential for an examiner who has none (an examiner who has one is refused).
     Keys this name signed with in local ledgers are recorded as retired,
     labelled "found in ledger, not confirmed": held here only once confirmed."""
+    sha = _read_sha(examiner)  # None: a create, refused if a file appears
     current = state(examiner, config_path)
     if current != "none":
         flags = (
@@ -246,7 +263,10 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
                             k.get("superseded_by")):  # fmt: skip
             _carry_confirmation(data["keys"][-1], k)
     _record_ledger_keys(examiner, data)
-    keys.save(examiner, data)
+    try:
+        keys.save(examiner, data, expect_sha=sha)
+    except keys.KeysFileChanged as e:
+        raise _changed("setting up") from e
     print(f"Passphrase and signing key set up for {examiner}.")
     _print_new_key(data)
     _say_found_keys_wait(examiner, data)
@@ -311,13 +331,15 @@ def _is_public_key(value) -> bool:
 
 
 def _replace_credential(examiner: str, data: dict, retired: list[str], reason: str,
-                        what: str) -> None:  # fmt: skip
+                        what: str, *, sha: str | None, doing: str) -> None:  # fmt: skip
     """Write `data` as the credential in one step: the keys it replaces are
     recorded as retired, the file it replaces is kept byte-identical as
     `.untrusted-<UTC>` (a hard link, made first), then the new file replaces
     it atomically and the 0.6 entry becomes a stub. An interruption before
     the replace leaves everything as it was, including a file that doesn't
-    load, which is replaced only because its copy was just made."""
+    load, which is replaced only because its copy was just made. `sha`: the
+    file as the command first read it; a file changed since is refused, and
+    the copy made for it removed."""
     new_fp = keys.key_fingerprint(keys.active(data))
     restored = _restore_records(examiner)
     for pub in retired:
@@ -334,14 +356,21 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
             os.link(path, target)
         except OSError:
             shutil.copy2(path, target)
+    try:
+        keys.save(examiner, data, set_aside=target, expect_sha=sha)
+    except keys.KeysFileChanged as e:
+        if target:
+            target.unlink(missing_ok=True)
+        raise _changed(doing) from e
+    if target:
         print(f"{what} was set aside: {target}")
-    keys.save(examiner, data, set_aside=target)
     _write_stub(examiner)
 
 
 def upgrade(examiner: str, config_path: Path, typed: str | None = None) -> bool:
     """Make the 0.6 credential a schema-3 one. `typed`: the 0.6 password if
     it was already typed. Returns True when a new passphrase was set."""
+    sha = _read_sha(examiner)
     current = state(examiner, config_path)
     if current == "schema3":
         print(f"{examiner} already has a signing key.")
@@ -381,7 +410,8 @@ def upgrade(examiner: str, config_path: Path, typed: str | None = None) -> bool:
         )
     data = keys.new_credential(examiner, new_pw)
     _replace_credential(examiner, data, _found_keys(examiner), "set aside at upgrade",
-                        "A signing-key file found beside your 0.6 passphrase")  # fmt: skip
+                        "A signing-key file found beside your 0.6 passphrase",
+                        sha=sha, doing="upgrading")  # fmt: skip
     print(f"Signing key made for {examiner} (Valhuntir {__version__}).")
     _print_new_key(data)
     return changed
@@ -390,6 +420,7 @@ def upgrade(examiner: str, config_path: Path, typed: str | None = None) -> bool:
 def reset(examiner: str, config_path: Path) -> None:
     """Change the passphrase. Schema 3: the same key re-wrapped (its public key
     unchanged). Legacy: a key pair is made. None: as setup."""
+    sha = _read_sha(examiner)
     current = state(examiner, config_path)
     if current == "none":
         enrol(examiner, config_path)
@@ -406,7 +437,8 @@ def reset(examiner: str, config_path: Path) -> None:
         pw = _new_passphrase(examiner)
         data = keys.new_credential(examiner, pw)
         _replace_credential(examiner, data, _found_keys(examiner), "set aside at upgrade",
-                            "A signing-key file found beside your 0.6 passphrase")  # fmt: skip
+                            "A signing-key file found beside your 0.6 passphrase",
+                            sha=sha, doing="changing the passphrase")  # fmt: skip
         print(f"Passphrase changed and signing key made for {examiner}.")
         _print_new_key(data)
         return
@@ -419,7 +451,10 @@ def reset(examiner: str, config_path: Path) -> None:
     approval_auth._clear_failures(examiner)
     pw = _new_passphrase(examiner)
     new = keys.rewrap(data, examiner, typed, pw)
-    keys.save(examiner, new)
+    try:
+        keys.save(examiner, new, expect_sha=sha)
+    except keys.KeysFileChanged as e:
+        raise _changed("changing the passphrase") from e
     print(f"Passphrase changed for {examiner}; the signing key is unchanged.")
     print(f"Signing key fingerprint: {keys.key_fingerprint(keys.active(new))}")
 
@@ -454,6 +489,7 @@ def forgot(examiner: str, config_path: Path) -> None:
     """A new key under a new passphrase; the old key is retired (public key
     kept). Prints both fingerprints and, for each local case it signed in,
     the bounded pin and head to record."""
+    sha = _read_sha(examiner)
     try:
         current = state(examiner, config_path)
     except keys.KeysFileInvalid:
@@ -469,7 +505,8 @@ def forgot(examiner: str, config_path: Path) -> None:
         _record_ledger_keys(examiner, data, held=found)
         _replace_credential(examiner, data, found,
                             "set aside: the keys file was invalid",
-                            "The keys file that couldn't be read")  # fmt: skip
+                            "The keys file that couldn't be read",
+                            sha=sha, doing="resetting")  # fmt: skip
         print(f"New signing key made for {examiner}.")
         _print_new_key(data)
         _say_found_keys_wait(examiner, data)
@@ -483,7 +520,8 @@ def forgot(examiner: str, config_path: Path) -> None:
         pw = _new_passphrase(examiner, current_checks=[same_as_0_6] if legacy else [])
         data = keys.new_credential(examiner, pw)
         _replace_credential(examiner, data, _found_keys(examiner), "set aside at upgrade",
-                            "A signing-key file found beside your 0.6 passphrase")  # fmt: skip
+                            "A signing-key file found beside your 0.6 passphrase",
+                            sha=sha, doing="resetting")  # fmt: skip
         print(f"New signing key made for {examiner}.")
         _print_new_key(data)
         return
@@ -493,7 +531,10 @@ def forgot(examiner: str, config_path: Path) -> None:
         examiner, current_checks=[lambda p: keys.check_password(data, p)]
     )
     new = keys.replace_key(data, examiner, pw, "forgotten-passphrase reset")
-    keys.save(examiner, new)
+    try:
+        keys.save(examiner, new, expect_sha=sha)
+    except keys.KeysFileChanged as e:
+        raise _changed("resetting") from e
     old_fp, new_fp = keys.key_fingerprint(old), keys.key_fingerprint(keys.active(new))
     print(f"Old signing key (retired): {old_fp}")
     print(f"New signing key:           {new_fp}")
@@ -515,9 +556,10 @@ def merge_restored_keys(examiner: str, public_keys: list[str]) -> list[str]:
     hold is appended as retired ("restored from a backup", no private key); a box with no
     credential gets a file of only those. A wrapped private key is never
     installed and a live credential never replaced. Returns the fingerprints
-    added."""
+    added. A keys file changed while this ran raises keys.KeysFileChanged."""
     if not valid_name(examiner):
         return []
+    sha = keys.file_sha(examiner)  # None: a create
     data = keys.load(examiner) or keys.public_only()
     added = []
     for pub in public_keys:
@@ -527,7 +569,7 @@ def merge_restored_keys(examiner: str, public_keys: list[str]) -> list[str]:
         except (TypeError, ValueError):
             continue
     if added:
-        keys.save(examiner, data)
+        keys.save(examiner, data, expect_sha=sha)
     return added
 
 
@@ -538,6 +580,7 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
     full fingerprint typed on the terminal, then their passphrase, and records
     confirmed_by/confirmed_at on that entry: the key is then held here.
     Anything else changes nothing."""
+    sha = _read_sha(examiner)
     try:
         current = state(examiner, config_path)
     except keys.KeysFileInvalid as e:
@@ -590,7 +633,10 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
     approval_auth._clear_failures(examiner)
     entry["confirmed_by"] = examiner
     entry["confirmed_at"] = _now()
-    keys.save(examiner, data)
+    try:
+        keys.save(examiner, data, expect_sha=sha)
+    except keys.KeysFileChanged as e:
+        raise _changed("confirming") from e
     print(f"Confirmed as {examiner}'s: {typed_fp}. Its approvals verify as held here.")
 
 

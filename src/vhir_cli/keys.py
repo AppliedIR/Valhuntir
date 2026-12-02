@@ -18,6 +18,7 @@ as the examiner, so they are a target for offline guessing (stated limit 2).
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -184,20 +185,70 @@ def load(examiner: str, keys_dir: Path | None = None) -> dict | None:
         raise KeysFileInvalid("malformed keys file") from e
 
 
+class KeysFileChanged(ValueError):
+    """The keys file isn't what the command read: another command wrote it
+    meanwhile (or made it, for a create). Nothing was written."""
+
+
+_UNCHECKED = object()
+
+
+def file_sha(examiner: str, keys_dir: Path | None = None) -> str | None:
+    """The SHA-256 of the keys file's bytes as they are now; None: no file."""
+    try:
+        return hashlib.sha256(keys_path(examiner, keys_dir).read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def lock_path(examiner: str, keys_dir: Path | None = None) -> Path:
+    """The lock every keys-file write holds: beside the file, made 0600."""
+    path = keys_path(examiner, keys_dir)
+    return path.with_name(f".{path.name}.lock")
+
+
 def save(
     examiner: str,
     data: dict,
     keys_dir: Path | None = None,
     set_aside: Path | None = None,
+    *,
+    expect_sha=_UNCHECKED,
 ) -> None:
     """Write atomically (0600 in a 0700 folder). Append-only: every key the
     file on disk holds must still be in `data`, by fingerprint. A file on
     disk that doesn't load is never overwritten, unless `set_aside` is a
     byte-identical copy of it just made (its keys are then recorded by the
-    caller as retired)."""
+    caller as retired).
+
+    `expect_sha`: the file_sha() the command took before it read the file;
+    None for a create. Under an exclusive lock on lock_path(), held from the
+    check through the replace, a file whose bytes no longer match (or that
+    exists, for a create) raises KeysFileChanged and nothing is written. The
+    lock is released when its descriptor closes, so a command that dies
+    leaves no stale lock."""
     _validate(data)
     path = keys_path(examiner, keys_dir)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW
+    lock = os.open(str(lock_path(examiner, keys_dir)), flags, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if expect_sha is not _UNCHECKED:
+            now = file_sha(examiner, keys_dir)
+            if now != expect_sha:
+                raise KeysFileChanged(
+                    f"{path} was made by another command meanwhile"
+                    if expect_sha is None
+                    else f"{path} changed after it was read"
+                )
+        _write(examiner, data, path, keys_dir, set_aside)
+    finally:
+        os.close(lock)
+
+
+def _write(examiner, data, path, keys_dir, set_aside) -> None:
+    """save()'s checks and atomic replace; the caller holds the lock."""
     try:
         on_disk = load(examiner, keys_dir)  # a file that doesn't load refuses the save
     except KeysFileInvalid as e:
