@@ -1456,8 +1456,8 @@ def _entry_for(registry: dict[str, dict], examiner: str, fp: str) -> dict | None
 
 def _held(registry: dict[str, dict], examiner: str, fp: str) -> bool:
     """Held here: the examiner's keys file holds the key as active, as retired
-    for any reason but a restore or a find in this box's ledger, or as such a
-    key they confirmed."""
+    for any reason but a restore, a find in this box's ledger or a keys file
+    set aside, or as such a key they confirmed."""
     from vhir_cli.keys import held_here
 
     entry = _entry_for(registry, examiner, fp)

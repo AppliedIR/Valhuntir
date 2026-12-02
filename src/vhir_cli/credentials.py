@@ -7,7 +7,7 @@ whether `keys/{x}.json` exists:
   decision, `--upgrade-key` or `--reset-password` makes a key pair (fresh
   salts) and writes a stub in its place. A `keys/` file found beside it is
   never adopted: it is set aside byte-identical as `.untrusted-<UTC>` and its
-  keys are recorded as retired;
+  keys are recorded as retired, held once confirmed (`--confirm-key`);
 - otherwise `keys/{x}.json` (schema 3) is the credential;
 - otherwise there is none.
 
@@ -317,7 +317,7 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
         if pub != keys.active(data)["public_key"]:
             was = restored.get(pub)
             why = f"{was['retired_reason']}; {reason}" if was else reason
-            if keys.add_retired(data, pub, why, superseded_by=new_fp) and was:
+            if keys.add_retired(data, pub, why, superseded_by=new_fp):
                 waiting.append(keys.key_fingerprint(data["keys"][-1]))
     path = keys.keys_path(examiner)
     target = None
@@ -464,7 +464,7 @@ def forgot(examiner: str, config_path: Path) -> None:
     if current == "invalid":  # set aside, then a new key
         pw = _new_passphrase(examiner)
         data = keys.new_credential(examiner, pw)
-        found = _found_keys(examiner)  # held as before; keys only in a ledger wait
+        found = _found_keys(examiner)  # these wait too, named as set aside
         _record_ledger_keys(examiner, data, held=found)
         _replace_credential(examiner, data, found,
                             "set aside: the keys file was invalid",
@@ -532,8 +532,8 @@ def merge_restored_keys(examiner: str, public_keys: list[str]) -> list[str]:
 
 def confirm_restored_key(examiner: str, config_path: Path) -> None:
     """`vhir config --confirm-key`: on a terminal only, the examiner confirms
-    as their own a key restored from a backup or found only in this box's
-    ledger. It shows each such key's record (not its fingerprint), takes the
+    as their own a key restored from a backup, found only in this box's
+    ledger, or from a keys file set aside. It shows each such key's record (not its fingerprint), takes the
     full fingerprint typed on the terminal, then their passphrase, and records
     confirmed_by/confirmed_at on that entry: the key is then held here.
     Anything else changes nothing."""
@@ -559,7 +559,7 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
         )
     print(
         f"Keys of {examiner} not yet confirmed as yours (restored from a backup, "
-        "or found in this box's ledger):"
+        "found in this box's ledger, or from a keys file set aside):"
     )
     for k in waiting:
         print(

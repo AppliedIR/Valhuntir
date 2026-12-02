@@ -393,15 +393,22 @@ def found_in_ledger(entry: dict) -> bool:
 
 def held_once_confirmed(entry: dict) -> bool:
     """A retired key held here only once its examiner confirms it on a
-    terminal: one a restore recorded, or one known only from this box's
-    ledger. Its own record can't tell the examiner's key from another's."""
-    return is_restored(entry) or found_in_ledger(entry)
+    terminal: one a restore recorded, one known only from this box's ledger,
+    or one from a keys file set aside (never adopted: "set aside ..."). Its
+    own record can't tell the examiner's key from another's."""
+    reason = entry.get("retired_reason")
+    from_set_aside = isinstance(reason, str) and reason.startswith("set aside")
+    return (
+        is_restored(entry)
+        or found_in_ledger(entry)
+        or (entry.get("status") == "retired" and from_set_aside)
+    )
 
 
 def held_here(entry: dict) -> bool:
-    """Held here: active, retired for any other reason than a restore or a
-    find in this box's ledger, or such a key its examiner confirmed on a
-    terminal (`vhir config --confirm-key`)."""
+    """Held here: active, retired for any other reason than a restore, a
+    find in this box's ledger or a keys file set aside, or such a key its
+    examiner confirmed on a terminal (`vhir config --confirm-key`)."""
     if entry.get("status") == "active":
         return True
     if entry.get("status") != "retired":
