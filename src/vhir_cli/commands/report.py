@@ -222,7 +222,8 @@ def _save_output(
     (`view` given) has every IOC of the case defanged, its block too: nothing
     reads its text back. JSON (`view` None) keeps them live: it is input for
     tools. A text report whose IOC files can't be read again just before the
-    write isn't written."""
+    write isn't written. A text report keeps a byte that isn't UTF-8 as its
+    escape (\\udcff), as report-mcp's save_report does."""
     if not save_path:
         return
     if view is not None:
@@ -231,6 +232,8 @@ def _save_output(
             print(case_io.not_saved_line(p for p, _ in unreadable), file=sys.stderr)
             sys.exit(1)
         content = defang.defang_iocs(content, _report_iocs(case_dir, view, read, again))
+        # the shown form save_report writes: a byte that isn't UTF-8 as its escape
+        content = content.encode("utf-8", "backslashreplace").decode("utf-8")
     out = Path(save_path)
     if not out.is_absolute():
         reports_dir = case_dir / "reports"
