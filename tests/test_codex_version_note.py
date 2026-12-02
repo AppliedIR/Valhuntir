@@ -76,3 +76,24 @@ def test_every_other_test_gets_the_no_op_note(box, monkeypatch, capsys):
     tcs._setup()
     assert TESTED not in capsys.readouterr().out
     assert not (fake / "calls").exists()  # never run
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"echo no first line names an interpreter\n",
+     b"#!/bin/sh\nprintf 'codex-cli 0.\\377\\n'\n"],
+    ids=["wont-exec", "not-utf-8"],
+)  # fmt: skip
+def test_a_codex_that_cant_be_run_or_read_stops_before_anything_is_written(box, real, monkeypatch, body):  # fmt: skip
+    fake = box.home / "fakebin"
+    fake.mkdir()
+    (fake / "codex").write_bytes(body)
+    (fake / "codex").chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake))
+    before = {p: p.read_bytes() for p in box.home.rglob("*") if p.is_file()}
+    with pytest.raises(SystemExit) as e:
+        tcs._setup()
+    said = str(e.value.code)
+    assert f"{fake / 'codex'} --version" in said and "Nothing was written" in said, said
+    assert {p: p.read_bytes() for p in box.home.rglob("*") if p.is_file()} == before
+    assert not box.etc.exists() and box.sudo == []

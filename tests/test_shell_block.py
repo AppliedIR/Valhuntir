@@ -399,3 +399,64 @@ def test_an_update_keeps_the_old_installs_cases_folder(sh, monkeypatch, where):
         assert 'export VHIR_CASES_DIR="/old/cases"' in _block(rc)
     assert "VHIR_CASES_DIR" not in (sh.home / where).read_text().split(END)[-1]
     assert _src(sh).splitlines()[1].startswith("/old/cases|")
+
+
+# --- Claude Code's CA line is vhir's too: carried, never dropped or added ------
+
+# the base installer's line
+NODE_OLD = "export NODE_EXTRA_CA_CERTS=/old/ca.pem  # vhir-gateway-ca\n"
+CODEX_OLD = "export CODEX_CA_CERTIFICATE=/old/ca.pem  # vhir-gateway-ca\n"
+
+
+def _node(path: Path) -> list[str]:
+    return [x for x in path.read_text().splitlines() if "NODE_EXTRA_CA_CERTS" in x]
+
+
+@pytest.mark.parametrize("before", [".bashrc", ".zshrc", "block"])
+def test_vhirs_claude_code_ca_line_stays_in_the_block_with_the_ca_now(sh, before):
+    """An older install's line (either file) moves into each block; a block's
+    line (the bash installer's) stays; both name the gateway's CA now."""
+    _zsh(sh)
+    sh.rc.write_text(SKEL)
+    if before == "block":
+        line = "export NODE_EXTRA_CA_CERTS='/old/ca.pem'"
+        for f in (sh.rc, sh.zshenv):
+            f.write_text(f"{BEGIN}\nexport VHIR_EXAMINER='ex1'\n{line}\n{END}\n" + SKEL)
+    else:
+        old = SKEL if before == ".bashrc" else ZSHRC
+        (sh.home / before).write_text(old + NODE_OLD)
+    _setup(sift="https://127.0.0.1:4508")
+    for rc in (sh.rc, sh.zshenv):
+        assert _node(rc) == [f"export NODE_EXTRA_CA_CERTS='{sh.ca}'"], rc.read_text()
+        assert _node(rc)[0] in _block(rc)
+    assert not [x for x in _lines(sh) if "vhir-gateway-ca" in x]
+    assert _src(sh, show='printf "%s" "$NODE_EXTRA_CA_CERTS"') == str(sh.ca)
+
+
+def test_no_claude_code_ca_line_is_added_where_vhir_wrote_none(sh):
+    sh.rc.write_text(SKEL)
+    _setup(sift="https://127.0.0.1:4508")
+    assert sh.ca.is_file() and _node(sh.rc) == []
+
+
+def test_a_users_own_node_line_is_left_alone(sh):
+    own = "export NODE_EXTRA_CA_CERTS=/my/bundle.pem\n"
+    sh.rc.write_text(SKEL + own)
+    _setup(sift="https://127.0.0.1:4508")
+    assert sh.rc.read_text().endswith("\n" + SKEL + own)
+    assert _node(sh.rc) == [own.strip()]
+
+
+@pytest.mark.parametrize("rerun", [False, True], ids=["old-lines", "after-setup"])
+def test_removing_codexs_ca_leaves_claude_codes(sh, monkeypatch, rerun):
+    sh.rc.write_text(SKEL + NODE_OLD + CODEX_OLD)
+    if rerun:
+        _setup(sift="https://127.0.0.1:4508")
+    monkeypatch.setattr(cs, "_prompt_yn_strict", lambda *a, **k: True)
+    cs._uninstall_codex_ca()
+    assert "CODEX_CA_CERTIFICATE" not in sh.rc.read_text()
+    if rerun:
+        assert _node(sh.rc) == [f"export NODE_EXTRA_CA_CERTS='{sh.ca}'"]
+        assert _node(sh.rc)[0] in _block(sh.rc)
+    else:
+        assert _node(sh.rc) == [NODE_OLD.rstrip("\n")]

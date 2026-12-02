@@ -19,7 +19,18 @@ from .test_client_scripts_codex import (
     _codex_block,
     run,
 )
-from .test_shell_block import BEGIN, END, RUN, SKEL, ZSH, ZSHRC, _block, _exe
+from .test_shell_block import (
+    BEGIN,
+    END,
+    NODE_OLD,
+    RUN,
+    SKEL,
+    ZSH,
+    ZSHRC,
+    _block,
+    _exe,
+    _node,
+)
 
 VHIR = ("VHIR_", "CODEX_CA", "NODE_EXTRA", "vhir-gateway-ca", "Valhuntir")
 
@@ -43,8 +54,10 @@ def _shells(run, bash=True, zsh=False):
             (b / name).symlink_to(real) if real else _exe(b / name)
 
 
-def _install(run, script, examiner="ex1", url="https://sift.example:4508", answer=""):
-    """The examiner step, then Codex's block, then Claude Code's CA block."""
+def _install(
+    run, script, examiner="ex1", url="https://sift.example:4508", answer="", claude=True
+):
+    """The examiner step, then Codex's block, then Claude Code's CA block (claude)."""
     (run.home / ".vhir").mkdir(exist_ok=True)
     text = SCRIPTS[script]
     head = (
@@ -54,7 +67,7 @@ def _install(run, script, examiner="ex1", url="https://sift.example:4508", answe
         "CA_CERT=\n"
     )
     body = head + _examiner(text) + "CLIENT=codex\n" + _codex_block(text)
-    body += "CLIENT=claude-code\n" + _claude_block(text)
+    body += ("CLIENT=claude-code\n" + _claude_block(text)) if claude else ""
     code, out = run.go(script, body)
     assert code == 0, out
     return out
@@ -266,3 +279,39 @@ def test_an_older_installs_zshrc_lines_go_and_it_gets_no_block(run, script, link
         assert "export VHIR_EXAMINER='ex1'" in _block(run.home / ".zshenv")
     else:
         assert zshrc.read_text() == ZSHRC and _block(run.home / ".zshenv")
+
+
+@pytest.mark.parametrize("before", [".bashrc", ".zshrc", "block"])
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_a_codex_rerun_keeps_claude_codes_ca_line_in_the_block(run, script, before):
+    """An older install's line (either file) moves into each block; a block's
+    line (the Python writer's) stays."""
+    _shells(run, zsh=True)
+    rc, zshenv = run.home / ".bashrc", run.home / ".zshenv"
+    rc.write_text(SKEL)
+    want = "export NODE_EXTRA_CA_CERTS=/old/ca.pem"
+    if before == "block":
+        want = "export NODE_EXTRA_CA_CERTS='/py/ca.pem'"
+        for f in (rc, zshenv):
+            f.write_text(f"{BEGIN}\nexport VHIR_EXAMINER='ex0'\n{want}\n{END}\n" + SKEL)
+    else:
+        old = SKEL if before == ".bashrc" else ZSHRC
+        (run.home / before).write_text(old + NODE_OLD)
+    _ca(run.home)
+    _install(run, script, claude=False)
+    for f in (rc, zshenv):
+        assert _node(f) == [want] and want in _block(f), f.read_text()
+    assert not [x for x in _vhir_lines(run) if "vhir-gateway-ca" in x]
+    assert _env(run).split("|")[2] == want.split("=", 1)[1].strip("'")
+
+
+@pytest.mark.parametrize("own", ["", "export NODE_EXTRA_CA_CERTS=/my/bundle.pem\n"])
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_a_codex_run_adds_no_node_line_and_leaves_the_users(run, script, own):
+    _shells(run)
+    rc = run.home / ".bashrc"
+    rc.write_text(SKEL + own)
+    _ca(run.home)
+    _install(run, script, claude=False)
+    assert rc.read_text().endswith("\n" + SKEL + own)
+    assert _node(rc) == own.split("\n")[:-1]

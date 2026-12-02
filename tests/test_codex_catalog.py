@@ -144,6 +144,25 @@ def test_update_keeps_an_operator_window(box, server):  # 002g
     assert _stored(box)["windows"]["g"] == {"window": 100000, "source": "operator"}
 
 
+@pytest.mark.parametrize("now,line", [(256000, None), (32768, "above the 32768"),
+                                      (None, "not served")])  # fmt: skip
+def test_a_rerun_keeps_a_stored_operator_window_with_one_line(box, server, capsys, now, line):  # fmt: skip
+    """The examiner's window is kept; setup says so when the server measures
+    less, or no longer serves the model, and is silent otherwise."""
+    server.models = {"g": 256000, "k": 256000}
+    _setup(server, "--model", "g", "--model-context-window", "g=100000")
+    if now is None:
+        del server.models["g"]
+    else:
+        server.models["g"] = now
+    capsys.readouterr()
+    _setup(server)  # no --model-context-window
+    assert _entry(box, "g")["context_window"] == 100000
+    assert _stored(box)["windows"]["g"] == {"window": 100000, "source": "operator"}
+    said = [x for x in capsys.readouterr().out.splitlines() if " 100000 " in f"{x} "]
+    assert said == [] if line is None else (len(said) == 1 and line in said[0]), said
+
+
 @pytest.mark.parametrize("gone", ["server", "model"])
 def test_update_keeps_the_catalog_when_it_cannot_check(
     box, server, capsys, gone
