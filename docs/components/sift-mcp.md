@@ -31,7 +31,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 
 ## Data it owns
 
-- The tool catalog: 9 YAML files listing 66 tools, by category (analysis, file analysis, malware, network, The Sleuth Kit, timeline, Volatility, Zimmerman tools and others).
+- The tool catalog: YAML files listing the cataloged tools by category (analysis, file analysis, malware, network, The Sleuth Kit, timeline, Volatility, Zimmerman tools and others).
 - The security policy, `security.yaml`: blocked programs, dangerous options, and per-tool allowed, blocked and output options.
 - The saved output and audit entries of its runs.
 
@@ -61,7 +61,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 - `rm` is refused on `/`, the cases folder and the active case. Commands that would delete or overwrite the case's records, its `audit/` folder or its evidence are refused.
 - A command is stopped at its timeout or output limit, and the audit entry says which.
 - Every reply is marked as tool output that may contain untrusted evidence, and carries a rotating discipline reminder.
-- It won't start without its security policy.
+- The security policy is loaded when a command is checked, not at startup: the server starts without it, and a `run_command` fails while the policy can't be loaded.
 
 ## Limits and known gaps
 

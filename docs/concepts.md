@@ -40,7 +40,7 @@ An MCP server behind the gateway. Most run on the SIFT workstation as programs t
 
 ## Audit trail
 
-The case's `audit/` folder: one JSONL file per backend, with an entry for every tool call. Each entry has a unique audit ID of the form `<backend>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
+The case's `audit/` folder: one JSONL file per backend. Most tool calls write an entry there, with a unique audit ID of the form `<backend>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. Some read-only status and list calls write none, for example case-mcp's `case_status`, `case_list`, `evidence_list` and `audit_summary`, and forensic-mcp's `get_findings` and `get_timeline`; sift-mcp logs `list_available_tools` and `check_tools` to `~/.vhir/logs/lookups.jsonl` instead. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
 
 ```mermaid
 --8<-- "diagrams/d-g-case-folder-audit.mmd"

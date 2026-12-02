@@ -578,7 +578,7 @@ The LLM can export and import bundles through case-mcp. The CLI is not required.
 
 ## Audit Trail
 
-Every MCP tool call is logged to a per-backend JSONL file in the case `audit/` directory with a unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{ULID}`).
+Most MCP tool calls are logged to a per-backend JSONL file in the case `audit/` directory with a unique evidence ID (`{backend}-{examiner}-{YYYYMMDD}-{ULID}`). Some read-only status and list calls aren't; see [Concepts](concepts.md#audit-trail).
 
 ```bash
 vhir audit log                       # Recent audit entries

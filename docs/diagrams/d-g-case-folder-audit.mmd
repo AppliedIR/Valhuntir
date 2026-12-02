@@ -3,7 +3,7 @@ flowchart TB
         direction LR
         fm["forensic-mcp"]:::onbox
         cm["case-mcp"]:::onbox
-        mcps["Every backend<br/>and the gateway"]:::onbox
+        mcps["The backends<br/>and the gateway"]:::onbox
         hook["Claude Code hook<br/>after each shell command"]:::onbox
         portal["Examiner Portal"]:::onbox
         cli["vhir CLI"]:::onbox
@@ -30,7 +30,7 @@ flowchart TB
     fm --> activity
     cm -->|"evidence_register"| evid
     cm -->|"record_action"| activity
-    mcps -->|"an entry for every call,<br/>with its audit_id"| audit
+    mcps -->|"an entry for most calls,<br/>with its audit_id"| audit
     mcps -->|"tool output"| work
     hook --> audit
     portal -->|"staged decisions"| review
