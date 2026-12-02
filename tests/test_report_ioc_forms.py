@@ -16,6 +16,7 @@ import re
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from tests.signing import hold
 from tests.test_report import _make_args, case_dir, identity  # noqa: F401
 from vhir_cli import ioc_types, keys, ledger
 from vhir_cli.case_io import load_iocs, save_findings, signed_text
@@ -99,6 +100,7 @@ def _case(case_dir, name: str, forms: list[str], status: str, text="o") -> list[
             r.update(approved_by="tester", approved_at=AT)
     key = Ed25519PrivateKey.generate()
     pub = keys.b64(keys.public_raw(key))
+    hold("tester", pub)  # the approver's key is held here, so its items count
     decisions = [{"item_id": FINDING, "type": "finding", "decision": "approve",
                   "status_after": "APPROVED", "coupled_from": None,
                   "content_snapshot": signed_text(finding, "finding"),

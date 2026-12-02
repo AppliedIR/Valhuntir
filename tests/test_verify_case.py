@@ -2,8 +2,9 @@
 
 Each row builds a case and a signed chain with the real ledger code (keys in
 memory, the chain under tmp), then changes one thing the way a file write
-could, and checks the verdict and the exit code. Exit 0 needs no anchors;
-with them the output says `anchored`. A failure anywhere exits 2.
+could, and checks the verdict and the exit code. Exit 0 needs no anchors
+when the signing keys are held here; with them the output says `anchored`.
+A failure anywhere exits 2.
 """
 
 from __future__ import annotations
@@ -32,18 +33,20 @@ from vhir_cli.ledger_verify import (
     verify_case,
 )
 
-from .signing import NOT_CHECKED, with_checks
+from .signing import NOT_CHECKED, hold, with_checks
 
 AT = "2026-10-08T10:00:00+00:00"
 AT2 = "2026-10-08T11:00:00+00:00"
 
 
 class Examiner:
-    def __init__(self, name: str):
+    def __init__(self, name: str, held: bool = False):
         self.name = name
         self.key = Ed25519PrivateKey.generate()
         self.pub = keys.b64(keys.public_raw(self.key))
         self.fp = keys.fingerprint(keys.public_raw(self.key))
+        if held:  # an unpinned key anchors only when this box holds it
+            hold(name, self.pub)
 
     def pin(self, chain=None, first=1, last=None) -> Pin:
         return Pin(self.name, self.fp, chain, first, last)
@@ -51,7 +54,9 @@ class Examiner:
 
 @pytest.fixture
 def steve():
-    return Examiner("steve")
+    """steve's key, held here as an approving examiner's is; a second key made
+    in a row (Examiner("steve")) isn't held, so key-change rows still apply."""
+    return Examiner("steve", held=True)
 
 
 @pytest.fixture

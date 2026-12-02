@@ -19,6 +19,8 @@ from vhir_cli import keys, ledger
 from vhir_cli.case_io import signed_text
 from vhir_cli.ledger_verify import approved_view
 
+from .signing import hold
+
 FINDING = "F-tester-001"  # the approved finding
 SOURCES = {  # how it names the value: its iocs field, the record's value, type
     "a plain string": (["plain.example.net"], "plain.example.net", "domain-name"),
@@ -192,6 +194,7 @@ def _sign(case: Path, record: dict, line: str, approved=()) -> None:
     decision = "approve" if line.startswith("approve") else "reject"
     key = Ed25519PrivateKey.generate()
     pub = keys.b64(keys.public_raw(key))
+    hold("tester", pub)  # the signer's key is held here, so verify reads VALID
     ledger.LEDGER_DIR.mkdir(parents=True, exist_ok=True)
     signed = {**record, "status": "APPROVED" if decision == "approve" else "REJECTED"}
     decisions = [{"item_id": record["id"], "type": "ioc", "decision": decision,

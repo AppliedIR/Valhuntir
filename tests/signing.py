@@ -38,12 +38,33 @@ def enrol(examiner: str, passphrase: str = PASSPHRASE) -> dict:
         data = _CREDENTIALS[(examiner, passphrase)] = keys.new_credential(
             examiner, passphrase
         )
-    keys.save(examiner, json.loads(json.dumps(data)))
+    fresh = json.loads(json.dumps(data))
+    # enrolment keeps the retired records already on file (a signing key held here)
+    have = {keys.key_fingerprint(k) for k in fresh["keys"]}
+    fresh["keys"] += [
+        k for k in ((keys.load(examiner) or {}).get("keys") or [])
+        if k.get("status") == "retired" and keys.key_fingerprint(k) not in have
+    ]  # fmt: skip
+    keys.save(examiner, fresh)
     ledger.LEDGER_DIR.mkdir(parents=True, exist_ok=True)
     return data
 
 
-def sign_approved(case_dir: Path, examiner: str = "tester") -> None:
+HELD_REASON = "test signing key, held here"
+
+
+def hold(examiner: str, public_b64: str) -> None:
+    """Record a signing key as held here (a retired record, not a restore), as
+    an approving examiner's key is: an approval signed with a key this box
+    doesn't hold, and that no pin covers, reads UNANCHORED."""
+    data = keys.load(examiner) or keys.public_only()
+    if keys.add_retired(data, public_b64, HELD_REASON):
+        keys.save(examiner, data)
+
+
+def sign_approved(case_dir: Path, examiner: str = "tester", *, held: bool = True) -> None:
+    """Sign every APPROVED item; the signing key is held here unless `held`
+    is False (an approval this box can't anchor)."""
     case_id = load_case_meta(case_dir).get("case_id") or case_dir.name
     key = _KEYS.setdefault((str(case_dir), examiner), Ed25519PrivateKey.generate())
     pub = keys.b64(keys.public_raw(key))
@@ -68,8 +89,11 @@ def sign_approved(case_dir: Path, examiner: str = "tester") -> None:
             continue
         by = {i["approved_by"] for i in approved}
         assert len(by) == 1, "one examiner per file in this helper"
+        signer = by.pop()
+        if held:
+            hold(signer, pub)
         bodies = ledger.prepare(
-            case_id, [with_checks(d) for d in decisions], by.pop(), pub, "cli", AT
+            case_id, [with_checks(d) for d in decisions], signer, pub, "cli", AT
         )
         with ledger.case_lock(case_id) as lock:
             ledger.commit(lock, bodies, [ledger.sign_body(b, key) for b in bodies], pub)

@@ -856,5 +856,6 @@ def _report(case_id, every, head, examiner, public) -> None:
     fp = keys.fingerprint(keys.unb64(public))
     print(f"{ledger.format_head(one_line(case_id), head)} | {examiner} {fp}")
     print(
-        f"  Optional, to anchor later: --expect-head {head[0]}:{head[1]} --expect-key {examiner}={fp}"
+        "  Optional, to anchor later: vhir review --findings --verify "
+        f"--expect-head {head[0]}:{head[1]} --expect-key {examiner}={fp}"
     )

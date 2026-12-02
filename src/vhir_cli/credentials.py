@@ -212,8 +212,9 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
     pw = _new_passphrase(examiner)
     data = keys.new_credential(examiner, pw)
     for k in (keys.load(examiner) or {"keys": []})["keys"]:  # restored records kept
-        keys.add_retired(data, k["public_key"], k.get("retired_reason") or "restored",
-                         k.get("superseded_by"))  # fmt: skip
+        if keys.add_retired(data, k["public_key"], k.get("retired_reason") or "restored",
+                            k.get("superseded_by")):  # fmt: skip
+            _carry_confirmation(data["keys"][-1], k)
     for pub in _ledger_keys(examiner):
         if pub != keys.active(data)["public_key"]:
             keys.add_retired(data, pub, "found in ledger, not confirmed")
@@ -249,6 +250,29 @@ def _found_keys(examiner: str) -> list[str]:
     return kept
 
 
+def _restore_records(examiner: str) -> dict[str, dict]:
+    """The restored entries of the keys file on disk, by public key (read
+    raw, so a file that doesn't load still gives them): a set-aside keeps
+    their restore reason and any confirmation."""
+    try:
+        found = json.loads(keys.keys_path(examiner).read_text())
+        entries = [k for k in found.get("keys", []) if isinstance(k, dict)]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+    return {
+        k["public_key"]: k
+        for k in entries
+        if isinstance(k.get("public_key"), str) and keys.is_restored(k)
+    }
+
+
+def _carry_confirmation(entry: dict, was: dict) -> None:
+    """A restored key's confirmation goes with it into a new record."""
+    for f in ("confirmed_by", "confirmed_at"):
+        if isinstance(was.get(f), str) and was[f]:
+            entry[f] = was[f]
+
+
 def _is_public_key(value) -> bool:
     try:
         return isinstance(value, str) and len(keys.unb64(value)) == 32
@@ -265,9 +289,13 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
     the replace leaves everything as it was, including a file that doesn't
     load, which is replaced only because its copy was just made."""
     new_fp = keys.key_fingerprint(keys.active(data))
+    restored = _restore_records(examiner)
     for pub in retired:
         if pub != keys.active(data)["public_key"]:
-            keys.add_retired(data, pub, reason, superseded_by=new_fp)
+            was = restored.get(pub)
+            why = f"{was['retired_reason']}; {reason}" if was else reason
+            if keys.add_retired(data, pub, why, superseded_by=new_fp) and was:
+                _carry_confirmation(data["keys"][-1], was)
     path = keys.keys_path(examiner)
     target = None
     if path.exists():
@@ -366,23 +394,28 @@ def reset(examiner: str, config_path: Path) -> None:
     print(f"Signing key fingerprint: {keys.key_fingerprint(keys.active(new))}")
 
 
-def _confirm_new_key() -> None:
-    """`NEW KEY`, typed on the terminal, confirms a forgotten-password reset."""
+def _tty_answer(what: str, prompt: str) -> str:
+    """A line typed on the terminal (/dev/tty), never stdin; no terminal
+    refuses with `what` named."""
     try:
         tty = open("/dev/tty")
     except OSError as e:
-        raise CredentialError(
-            "A forgotten-passphrase reset needs a terminal (/dev/tty)."
-        ) from e
+        raise CredentialError(f"{what} needs a terminal (/dev/tty).") from e
     try:
-        sys.stderr.write(
-            "This makes a new signing key; your old key is kept as retired. "
-            "Type NEW KEY to continue: "
-        )
+        sys.stderr.write(prompt)
         sys.stderr.flush()
-        answer = tty.readline().strip()
+        return tty.readline().strip()
     finally:
         tty.close()
+
+
+def _confirm_new_key() -> None:
+    """`NEW KEY`, typed on the terminal, confirms a forgotten-password reset."""
+    answer = _tty_answer(
+        "A forgotten-passphrase reset",
+        "This makes a new signing key; your old key is kept as retired. "
+        "Type NEW KEY to continue: ",
+    )
     if answer != "NEW KEY":
         raise CredentialError("Nothing was changed.")
 
@@ -435,7 +468,10 @@ def forgot(examiner: str, config_path: Path) -> None:
     print(FINGERPRINT_NOTE)
     for case_id, last, head in _ledgers_signed_by(examiner, old["public_key"]):
         print(f"  Case {case_id}: the old key signed up to seq {last}.")
-        print(f"    Record this pin: --expect-key {examiner}={old_fp}:1-{last}")
+        print(
+            "    Record this pin: vhir review --findings --verify "
+            f"--expect-key {examiner}={old_fp}:1-{last}"
+        )
         if head:
             print(
                 f"    Current head: {ledger.format_head(case_id, head)}; record the head after your next approval."
@@ -461,6 +497,63 @@ def merge_restored_keys(examiner: str, public_keys: list[str]) -> list[str]:
     if added:
         keys.save(examiner, data)
     return added
+
+
+def confirm_restored_key(examiner: str, config_path: Path) -> None:
+    """`vhir config --confirm-key`: on a terminal only, the examiner confirms
+    a key restored from a backup as their own. It shows each restored key's
+    record (not its fingerprint), takes the full fingerprint typed on the
+    terminal, then their passphrase, and records confirmed_by/confirmed_at on
+    that entry: the key is then held here. Anything else changes nothing."""
+    try:
+        current = state(examiner, config_path)
+    except keys.KeysFileInvalid as e:
+        raise CredentialError(f"The keys file doesn't load ({e}); nothing was changed.") from e
+    if current != "schema3":
+        raise CredentialError(
+            "Confirming a restored key needs your own signing credential on this box "
+            "(`vhir config --setup-password`, or `vhir config --upgrade-key` for a 0.6 "
+            "passphrase). Nothing was changed."
+        )
+    data = keys.load(examiner)
+    waiting = [
+        k for k in data["keys"] if keys.is_restored(k) and not keys.held_here(k)
+    ]
+    if not waiting:
+        raise CredentialError(
+            f"{examiner} has no restored key waiting for confirmation. Nothing was changed."
+        )
+    print(f"Restored keys of {examiner} not yet confirmed as yours:")
+    for k in waiting:
+        print(
+            f"  retired {one_line(str(k.get('retired_at', '?')))} "
+            f"({one_line(str(k.get('retired_reason', '')))})"
+        )
+        signed = _ledgers_signed_by(examiner, k["public_key"])
+        for case_id, last, _ in signed:
+            print(f"    signed in case {one_line(case_id)} up to seq {last}")
+        if not signed:
+            print("    signed in no ledger on this box")
+    print(
+        "Compare each with your own record (an earlier report, export or backup), "
+        "then type the full fingerprint of the key you confirm as yours."
+    )
+    typed_fp = _tty_answer("Confirming a restored key", "Fingerprint (SHA256:...): ")
+    entry = next((k for k in waiting if keys.key_fingerprint(k) == typed_fp), None)
+    if entry is None:
+        raise CredentialError(
+            "That isn't the fingerprint of a restored key waiting for confirmation. "
+            "Nothing was changed."
+        )
+    approval_auth._check_lockout(examiner)
+    if not keys.check_password(data, approval_auth.getpass_prompt("Your passphrase: ")):
+        approval_auth._record_failure(examiner)
+        raise CredentialError("Incorrect passphrase. Nothing was changed.")
+    approval_auth._clear_failures(examiner)
+    entry["confirmed_by"] = examiner
+    entry["confirmed_at"] = _now()
+    keys.save(examiner, data)
+    print(f"Confirmed as {examiner}'s: {typed_fp}. Its approvals verify as held here.")
 
 
 # --- Signing commands ---------------------------------------------------------------------

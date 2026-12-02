@@ -76,10 +76,12 @@ def test_two_examiners_verify_with_no_prompt_and_no_credential(case, capsys):
     assert not list(approval_auth._PASSWORDS_DIR.glob("*.json"))
     assert not list(keys.KEYS_DIR.glob("*.json"))
     out, code = _verify(capsys)
-    assert re.search(r"F-alice-001\s+VALID", out) and re.search(
-        r"F-steve-001\s+VALID", out
+    # Keys no credential file here holds, and no pin covers, are
+    # unanchored: each item reads UNANCHORED and verify exits 3 (was VALID, 0)
+    assert re.search(r"F-alice-001\s+UNANCHORED", out) and re.search(
+        r"F-steve-001\s+UNANCHORED", out
     )
-    assert code == 0 and "not registered here" in out
+    assert code == 3 and "not registered here" in out
 
 
 def test_a_changed_item_fails_with_no_prompt(case, capsys):

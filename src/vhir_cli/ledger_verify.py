@@ -2,12 +2,16 @@
 
 It reads the case's items and every ledger copy it can find, and needs no
 password, terminal or credential file. Each line is checked with the public
-key it carries; trust in a key comes only from `--expect-key` pins, or from
-comparing the printed fingerprints with a copy kept off this machine.
+key it carries. An item counts only when its latest line's key is anchored:
+held here (the examiner's keys file holds it as active, as retired for any
+reason but a restore, or as a restored key its examiner confirmed), or
+covered by an `--expect-key` pin. An otherwise-VALID item whose key isn't
+anchored is UNANCHORED.
 
 Exit codes: 0 when every APPROVED item is VALID, VALID (re-attested),
 VALID (cascade) or approved before 0.6.4, and there is no case-level failure;
-2 on any failure; 5 for a usage error (raised by the parser, never here).
+2 on any failure; else 3 on any UNANCHORED item; 5 for a usage error (raised
+by the parser, never here).
 
 Rules that apply to every line (they block exit 0 wherever the line is):
 the signature, links and parsing, the key pin and its range, a retired
@@ -186,8 +190,16 @@ RECOVERY = {
         "`vhir approve --reattest`"
     ),
     "KEY_CHANGED": (
-        "If the new key is yours (a forgotten-passphrase reset), pin it with --expect-key "
-        "after comparing it with your record; otherwise treat the line as KEY_NOT_PINNED"
+        "If the new key is yours (a forgotten-passphrase reset), compare it with your "
+        "record, then pin it: `vhir review --findings --verify --expect-key "
+        "NAME=SHA256:...`; otherwise treat the line as KEY_NOT_PINNED"
+    ),
+    "UNANCHORED": (
+        "The key that signed it isn't held here or pinned (an imported or merged case, a "
+        "case copy, or a box restored from a backup). Compare its fingerprint with your "
+        "record. If it's a restored key of yours, confirm it on a terminal with `vhir "
+        "config --confirm-key`; otherwise pin it: `vhir review --findings --verify "
+        "--expect-key NAME=SHA256:...`"
     ),
     "CASE_FILE_UNREADABLE": "Restore the case file from a backup",
 }
@@ -322,8 +334,10 @@ class Result:
 
     @property
     def exit_code(self) -> int:
-        failed = self.failures or any(v.status in _FAIL_ITEM for v in self.items)
-        return 2 if failed else 0
+        """2 on any failure, else 3 on any UNANCHORED item, else 0."""
+        if self.failures or any(v.status in _FAIL_ITEM for v in self.items):
+            return 2
+        return 3 if any(v.status == "UNANCHORED" for v in self.items) else 0
 
     def verdict(self, item_id: str) -> ItemVerdict | None:
         return next((v for v in self.items if v.item_id == item_id), None)
@@ -874,7 +888,8 @@ def verify_case(
     """Verify every decided or APPROVED item of the case against the ledger.
 
     `ledger_paths`: chain copies to read instead of the box chain and the
-    case's copies. `registry`: examiner → keys file, for labels only.
+    case's copies. `registry`: examiner → keys file, the source of "held
+    here" (None: the keys files on this box).
     """
     case_id, source = _case_id(case_dir)
     result = Result(case_id, source)
@@ -903,6 +918,11 @@ def verify_case(
 
     every_line = [ln for c in chains.values() for ln in c.lines]
     pinned_names = {p.examiner for p in pins}
+    if registry is None:  # the keys files here: what is held here
+        registry = keys_registry({str(ln.obj.get("examiner")) for ln in every_line})
+
+    def held(examiner: str, fp: str) -> bool:
+        return _held(registry, examiner, fp)
 
     def pinned(ln: Line) -> bool:
         return any(
@@ -1000,7 +1020,8 @@ def verify_case(
                     )
 
     # More than one key for one examiner, across every chain presented, whatever
-    # their order: a warning and a failure unless every one of the keys is pinned.
+    # their order: a warning and a failure unless every one of the keys is
+    # anchored (pinned, or held here: a confirmed restored key beside a new one).
     keys_of: dict[str, dict[str, list[Line]]] = {}
     for ln in every_line:
         keys_of.setdefault(str(ln.obj.get("examiner")), {}).setdefault(
@@ -1010,7 +1031,7 @@ def verify_case(
         if len(by_key) < 2:
             continue
         pinned_fps = {p.fingerprint for p in pins if p.examiner == ex}
-        if all(fp in pinned_fps for fp in by_key):
+        if all(fp in pinned_fps or held(ex, fp) for fp in by_key):
             continue
         firsts = sorted(
             (min(ln.seq for ln in lines), lines[0].chain, fp)
@@ -1069,6 +1090,17 @@ def verify_case(
             source = line.obj.get("coupled_from") if line else None
             if v.status == "VALID" and source:  # labelled once every verdict is in
                 cascade_sources[item_id] = str(source)
+            if (
+                v.status == "VALID"
+                and line is not None
+                and not pinned(line)
+                and not held(str(line.obj.get("examiner")), line.fp)
+            ):
+                v.status = "UNANCHORED"
+                v.detail.append(
+                    f"signed by {line.obj.get('examiner')} {line.fp}, a key that isn't "
+                    "held here or pinned"
+                )
         elif item_id in legacy_by_item and status == "APPROVED":
             v = _legacy_verdict(item_id, kind, item, legacy_by_item[item_id])
             v.view = 0
@@ -1129,9 +1161,7 @@ def verify_case(
             "verify with --expect-head."
         )
 
-    if registry is None:  # the credential files here, for labels only
-        registry = keys_registry({str(ln.obj.get("examiner")) for ln in every_line})
-    _keys(result, chains, registry)
+    _keys(result, chains, registry, pinned)
     _anchor(result, chains, heads, pins, every_line, pinned)
     return result
 
@@ -1410,9 +1440,55 @@ def _legacy_verdict(item_id, kind, item, lines) -> ItemVerdict:
     return ItemVerdict(item_id, kind, "APPROVED_UNDER_0_6")
 
 
-def _keys(result: Result, chains: dict[str, Chain], registry: dict[str, dict]) -> None:
+def _entry_for(registry: dict[str, dict], examiner: str, fp: str) -> dict | None:
+    """The examiner's keys-file entry for the key `fp`, if their file holds it."""
     from vhir_cli.keys import key_fingerprint
 
+    for e in (registry.get(examiner) or {}).get("keys", []):
+        try:
+            if isinstance(e, dict) and key_fingerprint(e) == fp:
+                return e
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def _held(registry: dict[str, dict], examiner: str, fp: str) -> bool:
+    """Held here: the examiner's keys file holds the key as active, as retired
+    for any reason but a restore, or as a restored key they confirmed."""
+    from vhir_cli.keys import held_here
+
+    entry = _entry_for(registry, examiner, fp)
+    return entry is not None and held_here(entry)
+
+
+def _key_label(entry: dict | None) -> str:
+    from vhir_cli.keys import held_here, is_restored
+
+    if entry is None:
+        return "not registered here"
+    if entry.get("status") == "active":
+        return "registered here (active, from the credential file)"
+    reason = entry.get("retired_reason", "")
+    if not is_restored(entry):
+        return f"registered here (retired: {reason}, from the credential file)"
+    if held_here(entry):
+        return (
+            f"registered here (retired: {reason}; restored, confirmed by "
+            f"{entry.get('confirmed_by')} at {entry.get('confirmed_at')}, from the "
+            "credential file)"
+        )
+    return (
+        f"registered here (retired: {reason}, from the credential file; restored and "
+        "not confirmed, so not held here: `vhir config --confirm-key`)"
+    )
+
+
+def _keys(result: Result, chains: dict[str, Chain], registry: dict[str, dict],
+          pinned) -> None:  # fmt: skip
+    """Each signing key with its ranges, its label and whether it's anchored:
+    held here, or every line it signed pinned."""
+    every_pinned: dict[tuple[str, str], bool] = {}
     seen: dict[tuple[str, str], dict] = {}
     for c in chains.values():
         for ln in c.lines:
@@ -1429,23 +1505,11 @@ def _keys(result: Result, chains: dict[str, Chain], registry: dict[str, dict]) -
             first, last = k["ranges"].get(c.chain_id, (ln.seq, ln.seq))
             k["ranges"][c.chain_id] = (min(first, ln.seq), max(last, ln.seq))
             k["lines"] += 1
+            key = (str(ln.obj.get("examiner")), ln.fp)
+            every_pinned[key] = every_pinned.get(key, True) and pinned(ln)
     for (ex, fp), k in seen.items():
-        entry = next(
-            (
-                e
-                for e in (registry.get(ex) or {}).get("keys", [])
-                if key_fingerprint(e) == fp
-            ),
-            None,
-        )
-        if entry is None:
-            k["label"] = "not registered here"
-        elif entry.get("status") == "active":
-            k["label"] = "registered here (active, from the credential file)"
-        else:
-            k["label"] = (
-                f"registered here (retired: {entry.get('retired_reason', '')}, from the credential file)"
-            )
+        k["label"] = _key_label(_entry_for(registry, ex, fp))
+        k["anchored"] = _held(registry, ex, fp) or every_pinned[(ex, fp)]
         result.keys.append(k)
 
 
@@ -1543,7 +1607,8 @@ def render(result: Result) -> str:
             f"chain {cid} seq {a}–{b}" for cid, (a, b) in k["ranges"].items()
         )
         out.append(
-            f"  {s(k['examiner'])} {k['fingerprint']} ({ranges}; {k['lines']} lines; {k['label']})"
+            f"  {s(k['examiner'])} {k['fingerprint']} ({ranges}; {k['lines']} lines; "
+            f"{k['label']}; {_anchored_word(k)})"
         )
     if not result.keys:
         out.append("  none")
@@ -1554,7 +1619,7 @@ def render(result: Result) -> str:
         out.append(f"  {s(v.item_id):<24} {shown}{label}")
         for d in v.detail:
             out.append(f"      {s(d)}")
-        if v.status in RECOVERY and v.status in _FAIL_ITEM:
+        if v.status in RECOVERY and (v.status in _FAIL_ITEM or v.status == "UNANCHORED"):
             out.append(f"      Recovery: {RECOVERY[v.status]}")
             if v.status in _RESTORE_ROWS:
                 out.append(f"      {REPLACE_NOTE}")
@@ -1574,13 +1639,17 @@ def render(result: Result) -> str:
         out.append(NOT_ANCHORED)
         out += [f"  {s(m)}" for m in result.missing]
     out += [s(x) for x in result.after_head]
-    out.append(LIMITS if result.exit_code == 0 else FAILED_FOOTER)
+    out.append(FAILED_FOOTER if result.exit_code == 2 else LIMITS)
     out.append(f"Exit {result.exit_code}")
     return "\n".join(out)
 
 
+def _anchored_word(k: dict) -> str:
+    return "anchored" if k.get("anchored") else "not anchored"
+
+
 def keys_registry(examiners: set[str]) -> dict[str, dict]:
-    """The credential files on this box, for key labels only."""
+    """The credential files on this box: what is held here, and the key labels."""
     from vhir_cli.keys import KeysFileInvalid, load
 
     out = {}
@@ -1659,7 +1728,10 @@ def verification_block(view: dict) -> list[str]:
         ranges = "; ".join(
             f"chain {cid} seq {a}–{b}" for cid, (a, b) in k["ranges"].items()
         )
-        lines.append(f"  {k['examiner']} {k['fingerprint']} ({ranges}; {k['label']})")
+        lines.append(
+            f"  {k['examiner']} {k['fingerprint']} ({ranges}; {k['label']}; "
+            f"{_anchored_word(k)})"
+        )
     if not result.keys:
         lines.append("  none")
     lines += _heads(result) or ["Ledger head: no signed chain"]
@@ -1687,6 +1759,7 @@ def verification_json(view: dict) -> dict:
                 "last_seq": max(b for _, b in k["ranges"].values()),
                 "chains": {cid: [a, b] for cid, (a, b) in k["ranges"].items()},
                 "label": k["label"],
+                "anchored": bool(k.get("anchored")),
             }
             for k in result.keys
         ],

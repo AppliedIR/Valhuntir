@@ -357,6 +357,27 @@ def public_only() -> dict:
     }
 
 
+def is_restored(entry: dict) -> bool:
+    """A key a restore recorded ("restored", "restored from a backup"); a
+    set-aside keeps that reason first."""
+    reason = entry.get("retired_reason")
+    return (
+        entry.get("status") == "retired"
+        and isinstance(reason, str)
+        and reason.startswith("restored")
+    )
+
+
+def held_here(entry: dict) -> bool:
+    """Held here: active, retired for any reason but a restore, or a restored
+    key its examiner confirmed on a terminal (`vhir config --confirm-key`)."""
+    if entry.get("status") == "active":
+        return True
+    if entry.get("status") != "retired":
+        return False
+    return not is_restored(entry) or bool(entry.get("confirmed_by"))
+
+
 def add_retired(
     data: dict, public_b64: str, reason: str, superseded_by: str | None = None
 ) -> bool:

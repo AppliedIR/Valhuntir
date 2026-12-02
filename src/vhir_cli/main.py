@@ -570,6 +570,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Make the signing key for a 0.6 passphrase (prints the fingerprint if done)",
     )
+    p_config.add_argument(
+        "--confirm-key",
+        action="store_true",
+        help="Confirm a key restored from a backup as yours (on a terminal only: "
+        "its full fingerprint, then your passphrase)",
+    )
 
     # enrol
     p_enrol = sub.add_parser(

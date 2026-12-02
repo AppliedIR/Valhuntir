@@ -188,6 +188,7 @@ def _sign_v3(d: Path, monkeypatch) -> None:
         (str(d), "old"), signing.Ed25519PrivateKey.generate()
     )
     pub = keys.b64(keys.public_raw(key))
+    signing.hold("analyst1", pub)  # the signer's key is held here, so it counts
     with monkeypatch.context() as m:
         m.setattr(ledger, "VERSION", 3)
         m.setattr(ledger, "VIEW", 1)
@@ -290,6 +291,7 @@ def _line_with(case, monkeypatch, **fields) -> None:
         (str(case), "lines"), signing.Ed25519PrivateKey.generate()
     )
     pub = keys.b64(keys.public_raw(key))
+    signing.hold("analyst1", pub)  # the signer's key is held here, so it counts
     d0 = {"item_id": FID, "type": "finding", "decision": "approve",
           "status_after": "APPROVED", "coupled_from": None,
           "content_snapshot": signed_text(f, "finding"), "checks": signing.NOT_CHECKED}  # fmt: skip

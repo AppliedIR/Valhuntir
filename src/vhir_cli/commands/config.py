@@ -64,6 +64,9 @@ def cmd_config(args, identity: dict) -> None:
     if getattr(args, "upgrade_key", False):
         _credential(credentials.upgrade, examiner, config_path)
         return
+    if getattr(args, "confirm_key", False):
+        _credential(credentials.confirm_restored_key, examiner, config_path)
+        return
 
     if args.show:
         if config_path.exists():

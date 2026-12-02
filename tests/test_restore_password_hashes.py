@@ -187,7 +187,8 @@ def _signed_backup(box, tmp_path, before_backup=None):
     (case / "findings.json").write_text(json.dumps([
         {"id": "F-steve-001", "title": "t", "status": "APPROVED", "created_by": "steve"}
     ]))  # fmt: skip
-    sign_approved(case, "steve")
+    # signed on another box: this one doesn't hold the key until a restore adds it
+    sign_approved(case, "steve", held=False)
     signer = verify_case(case).keys[0]
     if before_backup:
         before_backup(case)
@@ -209,8 +210,10 @@ def test_a_restore_adds_the_case_s_keys_as_retired_on_a_box_with_no_credential(
     ]
     assert credentials.state("steve", tmp_path / "cfg") == "none"  # still to enrol
     result = verify_case(case)
+    # A restored key isn't held until confirmed, so its item is
+    # UNANCHORED and verify exits 3 (was 0)
     assert (
-        result.exit_code == 0
+        result.exit_code == 3
         and "registered here (retired: restored from a backup" in str(result.keys)
     )
     replies = iter([PASSPHRASE, PASSPHRASE])
@@ -278,7 +281,8 @@ def test_a_restore_refuses_another_case_s_chain(box, tmp_path, capsys):
     assert "Ledger copy not restored: ledger/chains/0123456789abcdef.jsonl" in err
     assert "is case 'another-case', not hashes" in err
     assert not (case / "ledger" / "chains" / "0123456789abcdef.jsonl").exists()
-    assert verify_case(case).exit_code == 0
+    # The restored, unconfirmed key's item is UNANCHORED (was 0)
+    assert verify_case(case).exit_code == 3
 
 
 @pytest.mark.parametrize(
