@@ -69,6 +69,7 @@ REBUILD_LEFT = (
     " Nothing more was changed. Re-run: {}"
 )
 NO_PYTHON = "Virtual environment corrupted — python not found. Re-run: {}"
+NO_UV = "uv not found. Re-run: {}"
 # What the process that pulled hands to the pulled code (--after-pull).
 HANDOFF = json.dumps(
     {
@@ -288,8 +289,15 @@ def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
     assert NO_RUN.format(python, rerun) in err, err
 
 
+def _no_uv(cmd):
+    """uv isn't on PATH: running it raises, as subprocess.run does."""
+    if cmd[:2] == ["uv", "--version"]:
+        raise FileNotFoundError(2, "No such file or directory", "uv")
+    return None
+
+
 @pytest.mark.parametrize(
-    "why", ["old python", "can't run", "rebuild left", "no python"]
+    "why", ["old python", "can't run", "rebuild left", "no python", "no uv"]
 )
 def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
     box, capsys, monkeypatch, why
@@ -297,7 +305,7 @@ def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
     """An install made with --install-dir, --venv and --port: each text names
     each (setup-sift.sh would otherwise use its defaults), the source dir is
     where the re-run's setup-sift.sh is, and no text recreates the venv at
-    setup-sift.sh's default."""
+    setup-sift.sh's default. No uv is one of them: setup-sift.sh installs it."""
     src = box.home / "opt" / "vhir src"  # a space: quoted for the shell
     src.mkdir(parents=True)
     tier = _install(box)
@@ -312,7 +320,8 @@ def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
         _rebuild_left(box)
     elif why == "no python":
         (box.home / "venv" / "bin" / "python").unlink()
-    calls, exited = _update(box, manifest=edit)
+    data = _no_uv if why == "no uv" else None
+    calls, exited = _update(box, manifest=edit, data=data)
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     rerun = " ".join(
@@ -329,6 +338,7 @@ def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
         "can't run": NO_RUN.format(python, rerun),
         "rebuild left": REBUILD_LEFT.format(rerun),
         "no python": NO_PYTHON.format(rerun),
+        "no uv": NO_UV.format(rerun),
     }[why]
     assert text in err, err
 
