@@ -208,6 +208,51 @@ def test_guard_two_verifies_completing_one_entry_keep_the_first_write(
     assert _registry(case) == first["registry"]
 
 
+def _hashing_now(case_dir, paths):
+    """case-mcp's hasher once it hashes the bytes as they are now."""
+    return {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths}, ""
+
+
+def test_a_verify_never_reports_ok_for_a_hash_another_verify_kept_out(
+    case, monkeypatch
+):
+    """Two verifies through case-mcp's hasher complete one pending entry, and
+    the bytes change between their hashes. The one that writes first keeps
+    its hash; the other's is never stored, so it reports MODIFIED against the
+    kept hash, naming both, not OK against its own."""
+    _register(case, "pending", "pending")
+    pending = _path(case, "pending", "pending")
+    old = hashlib.sha256(b"bytes of pending").hexdigest()
+    new = hashlib.sha256(b"bytes changed after the first hash").hexdigest()
+    real_write = ev._write_changed
+    started: list = []
+    first: dict = {}
+
+    def writing(case_dir, changed):
+        if not started:  # this verify has hashed the old bytes, not written
+            started.append(True)
+            Path(pending).write_bytes(b"bytes changed after the first hash")
+            other = _in_thread(
+                lambda: verify_evidence_data(case, folder_hasher=_hashing_now)
+            )
+            first["result"] = _finished(*other)
+            first["registry"] = _registry(case)
+        return real_write(case_dir, changed)
+
+    monkeypatch.setattr(ev, "_write_changed", writing)
+    v = verify_evidence_data(case, folder_hasher=_hashing_now)
+    assert started, "verify never completed the pending entry"
+    assert first["result"]["verified"] == 1, first["result"]
+    kept = [e for e in first["registry"] if e["path"] == pending]
+    assert [e.get("sha256") for e in kept] == [new], kept
+    assert (v["verified"], v["modified"]) == (0, 1), v
+    (r,) = v["results"]
+    assert (r["status"], r["expected_hash"], r["actual_hash"]) == (
+        "MODIFIED", new, old), r  # fmt: skip
+    assert any(new in n and old in n for n in r.get("notes", [])), r
+    assert _registry(case) == first["registry"]
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
