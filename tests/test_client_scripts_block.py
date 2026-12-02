@@ -363,3 +363,22 @@ def test_claude_codes_ca_line_is_the_blocks_last(run, script, before):
         _install(run, script)
         for f in (rc, zshenv):
             assert _block(f) == want, f.read_text()
+
+
+@pytest.mark.parametrize("claude", [True, False], ids=["all-steps", "no-claude-step"])
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_a_blocks_node_line_before_codexs_moves_last(run, script, claude):
+    # as an earlier install or a hand edit left it
+    _shells(run, zsh=True)
+    rc, zshenv = run.home / ".bashrc", run.home / ".zshenv"
+    ca = _ca(run.home)
+    node = f"export NODE_EXTRA_CA_CERTS='{ca}'"
+    codex = f"export CODEX_CA_CERTIFICATE='{ca}'"
+    ex = "export VHIR_EXAMINER='ex1'"
+    for f in (rc, zshenv):
+        f.write_text("\n".join([BEGIN, ex, node, codex, END]) + "\n" + SKEL)
+    want = [BEGIN, ex, codex, node, END]
+    for _ in range(2):  # the install, then a rerun
+        _install(run, script, claude=claude)
+        for f in (rc, zshenv):
+            assert _block(f) == want, f.read_text()
