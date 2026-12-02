@@ -197,9 +197,7 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
     _changed_nothing(box, calls, before)
     assert not (box.home / ".vhir" / "install.lock").exists()
-    rerun = (
-        f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu --opensearch"
-    )
+    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu --opensearch"
     assert _refusal(py[1], rerun) in err, err
 
 
@@ -228,7 +226,9 @@ def test_an_opensearch_clone_alone_is_not_an_opensearch_install(
     box, capsys, monkeypatch
 ):
     _venv_on(monkeypatch, PY310)
-    calls, exited = _update(box, manifest=_install(box), opensearch=False, os_clone=True)
+    calls, exited = _update(
+        box, manifest=_install(box), opensearch=False, os_clone=True
+    )
     err = capsys.readouterr().err
     rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu"
     assert exited is not None and _refusal("3.10.12", rerun) in err, err
@@ -300,10 +300,13 @@ def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):
     def watch(cmd):
         if cmd[:2] == ["git", "-C"] and cmd[3:4] == ["fetch"]:
             seen.setdefault("at fetch", _held_elsewhere(lock))
-        elif len(cmd) > 2 and cmd[1].endswith("check-lock.py"):
-            if cmd[2] == "--installed":
-                seen["at --installed"] = _held_elsewhere(lock)
-                seen["holder"] = os.environ.get("VHIR_INSTALL_LOCK_PID")
+        elif (
+            len(cmd) > 2
+            and cmd[1].endswith("check-lock.py")
+            and cmd[2] == "--installed"
+        ):
+            seen["at --installed"] = _held_elsewhere(lock)
+            seen["holder"] = os.environ.get("VHIR_INSTALL_LOCK_PID")
         return None  # the stand-in answers as usual
 
     calls, exited = _update(box, data=watch)
@@ -340,9 +343,7 @@ def test_the_lock_stays_held_and_is_inherited_across_the_hand_over(manifest_dir)
     assert True in seen["inheritable"], seen
 
 
-def test_the_pulled_code_goes_on_under_the_lock_it_inherited(
-    box, capsys, monkeypatch
-):
+def test_the_pulled_code_goes_on_under_the_lock_it_inherited(box, capsys, monkeypatch):
     """After the hand-over the new process is the same pid, holding the lock
     on the descriptor it inherited: it doesn't take the lock again (a second
     flock from a new open file would be refused, even in one process)."""
