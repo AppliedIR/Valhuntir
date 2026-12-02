@@ -28,6 +28,8 @@ from vhir_cli.case_io import load_no_terminal, no_terminal_line
 from vhir_cli.commands import audit_cmd, evidence
 from vhir_cli.commands.evidence import register_evidence_data
 
+from .test_audit_summary_requested import _line as _codex
+
 NOISE = 1000
 
 
@@ -60,6 +62,7 @@ SUMMARY = {
     "by_tool": {"alpha-mcp": {"Bash (hook)": 1, "add": 1, "zip": 1},
                 "vhir-cli": {"approval": 1},
                 "zeta-mcp": {"run_command": NOISE + 1}},
+    "requested_entries": 0,  # no Codex requested line in this trail
 }  # fmt: skip
 
 
@@ -94,6 +97,22 @@ def test_the_summary_lists_its_counts_by_name(tmp_path):
     # one order, by name, for the CLI and for case-mcp's reply alike
     assert list(data["by_mcp"]) == list(data["by_tool"]) == ["alpha-mcp", "vhir-cli", "zeta-mcp"]  # fmt: skip
     assert list(data["by_tool"]["alpha-mcp"]) == ["Bash (hook)", "add", "zip"]
+
+
+@pytest.mark.parametrize("n, m", [(3, 2), (0, 2), (2, 0)])
+def test_the_summary_counts_requested_lines_as_it_reads(tmp_path, held, n, m):
+    """n completed Codex calls, each with its requested line, and m requested
+    lines with no completion: counted in the one pass, with no entry held."""
+    c = tmp_path / "case"
+    (c / "audit").mkdir(parents=True)
+    lines = []
+    for i in range(n):
+        lines += [_codex(f"C{i}", "requested"), _codex(f"C{i}", "shell", i + 1)]
+    lines += [_codex(f"R{i}", "requested") for i in range(m)]
+    (c / "audit" / "claude-code.jsonl").write_text(_lines(*lines))
+    data = audit_cmd.audit_summary_data(c)
+    assert data["total_entries"] == n and data["requested_entries"] == n + m
+    assert held == [0], held  # held: no entry
 
 
 def _refused(ts, ids, tool="approve"):
