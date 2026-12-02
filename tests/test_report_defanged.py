@@ -123,10 +123,13 @@ IN_A_URL = [  # the URL, the URL as a report writes it
     ("http://http://evil.example", "hxxp://hxxp://evil[.]example"),
     ("http://evil.example/r?u=hTtPs://x.example/",
      "hxxp://evil[.]example/r?u=hxxPs://x[.]example/"),
+    ("http://evil.example/r?a=http://one.example&b=https://two.example/",
+     "hxxp://evil[.]example/r?a=hxxp://one[.]example&b=hxxps://two[.]example/"),
 ]  # fmt: skip
 IN_A_URL_IDS = ["in-the-query", "in-the-path", "two-nested", "encoded-left-as-written",
                 "in-the-fragment", "an-empty-user", "three-slashes",
-                "a-scheme-as-the-host", "a-mixed-case-scheme"]  # fmt: skip
+                "a-scheme-as-the-host", "a-mixed-case-scheme",
+                "a-host-read-up-to-the-next-scheme"]  # fmt: skip
 
 
 @pytest.mark.parametrize("url,written", IN_A_URL, ids=IN_A_URL_IDS)
