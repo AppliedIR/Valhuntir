@@ -1,4 +1,5 @@
-"""One owner picks which value a report defangs: `defang.select_network_ioc`.
+"""One owner picks which value a report defangs: `defang.select_network_ioc`,
+but for a network-typed value it refuses that holds a byte that isn't UTF-8.
 An IPv4 address with a port is defanged as its bare address when its type is
 any spelling of ipv4-addr; under any other type, or a type that isn't text,
 it is never the bare address. The rule is looked up through the module, as

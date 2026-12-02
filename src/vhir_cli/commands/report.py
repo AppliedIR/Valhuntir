@@ -202,7 +202,7 @@ def _report_iocs(
     ]
     for value, network, nearest in walked:
         v = defang.select_network_ioc(value, nearest, network=network)
-        s = str(value).strip()  # a typed name holding a byte isn't UTF-8 text
+        s = defang.live(value)  # a typed name holding a byte isn't UTF-8 text
         if v is None and network is True and s != s.encode("utf-8", "replace").decode():
             v = s
         if v is not None:

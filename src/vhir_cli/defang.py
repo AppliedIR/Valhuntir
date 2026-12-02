@@ -166,11 +166,16 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
     return text
 
 
+def live(value) -> str:
+    """`value` as a report defangs it: stripped, refanged, unbracketed."""
+    return ioc_types.unbracket(refang(ioc_types.unbracket(str(value).strip())))
+
+
 def network_ioc(value, typed: bool) -> str | None:
     """`value` live, if it is a URL, an IPv4 address, or (`typed`: its IOC type
     names a domain) a domain name; else None. An untyped name like a.exe could
     be a file."""
-    v = ioc_types.unbracket(refang(ioc_types.unbracket(str(value).strip())))
+    v = live(value)
     base, _, prefix = v.partition("/")
     if prefix.isdigit() and len(prefix) <= 2 and _IPV4.fullmatch(base):
         v = base  # a range (a.b.c.d/nn): its base address
@@ -277,10 +282,12 @@ def select_network_ioc(value, type=None, *, network=...) -> str | None:
     encloses it; any other type leaves it out, as before. Otherwise a value
     the walk says is network is picked as a typed one, and any other as an
     untyped one: a URL or an IPv4 address is picked whatever its type, as in
-    0.6.6, and a name only when the walk says network."""
+    0.6.6, and a name only when the walk says network. One exception: a
+    report also defangs a network-typed value this refuses that holds a byte
+    that isn't UTF-8, live (commands/report.py _report_iocs)."""
     if network is ...:
         network = _verdict([type])
-    v = ioc_types.unbracket(refang(ioc_types.unbracket(str(value).strip())))
+    v = live(value)
     if _PORT.fullmatch(v) and ioc_types.is_ipv4(v):
         if _absent(type) or ioc_types.canonical(type) == "ipv4-addr":
             return v.rpartition(":")[0]
