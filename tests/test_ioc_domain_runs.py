@@ -131,6 +131,10 @@ def test_a_cut_across_a_longer_name_over_506_gives_the_part_in_the_piece():
     assert _domains("-" * 300 + ACROSS + "-" * 237) == ["domain.evil.com"]
     assert _domains("-" * 241 + DOTTED + "-" * 300) == ["sub.evil.com"]
     assert _domains("-" * 300 + ACROSS + "-" * 240) == ["evil.com"]  # tail
+    # The head cut between two a's gives the name up to an earlier TLD
+    head = "-" * 60 + "evil.com." + "a" * 190 + ".net" + "-" * 300
+    assert _whole(head) == [head[60:263]]
+    assert _domains(head) == ["evil.com"]
 
 
 # A domain wholly within a piece past 506, where the piece's first match runs
