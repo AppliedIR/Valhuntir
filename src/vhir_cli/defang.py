@@ -70,6 +70,8 @@ _IPV4 = re.compile(
     r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 )
 _URL = re.compile(r"(?i)(https?)://([^/\s:?#]+)(\S*)")
+# A URL _URL matches, split as userinfo with its last @ (or none), host, rest
+_AUTHORITY = re.compile(r"(?i)https?://((?:[^/\s?#]*@)?)([^/\s:?#]*)(\S*)")
 _DOMAIN = re.compile(
     r"(?i)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]"
 )
@@ -78,12 +80,14 @@ _NETWORK_TYPES = ("domain", "ipv4", "url")  # an IOC type naming one of these
 
 def _defanged(text: str) -> str:
     """One IOC occurrence written defanged: http(s) -> hxxp(s), keeping its
-    case, and every dot of the host -> [.]; a URL's path is left as it is."""
+    case, and every dot of the host and of any userinfo before it -> [.]; a
+    URL's port and path are left as they are."""
     m = _URL.fullmatch(text)
     if m:
         scheme = m.group(1)
         scheme = scheme[0] + ("XX" if scheme[1:3].isupper() else "xx") + scheme[3:]
-        return f"{scheme}://{m.group(2).replace('.', '[.]')}{m.group(3)}"
+        userinfo, host, rest = _AUTHORITY.fullmatch(text).groups()
+        return f"{scheme}://{(userinfo + host).replace('.', '[.]')}{rest}"
     return text.replace(".", "[.]")
 
 
@@ -210,12 +214,14 @@ def network_ioc(value, typed: bool) -> str | None:
 
 
 def url_host(value: str) -> str | None:
-    """The host a live URL names, after any user@, if it is a domain name or
-    an IPv4 address; else None. A report defangs it too: a citation that
-    defanged only the scheme, or a [@] the defanger doesn't read, leaves the
-    host's dots live, and the URL alone no longer matches there."""
-    m = _URL.fullmatch(value)
-    return network_ioc(m.group(2).rpartition("@")[2], True) if m else None
+    """The host a live URL names, after the last @ of any userinfo and without
+    a :port, if it is a domain name or an IPv4 address; else None. A report
+    defangs it too: a citation that defanged only the scheme, or a [@] the
+    defanger doesn't read, leaves the host's dots live, and the URL alone no
+    longer matches there."""
+    if not _URL.fullmatch(value):
+        return None
+    return network_ioc(_AUTHORITY.fullmatch(value).group(2), True)
 
 
 def _network_type(t) -> bool:
