@@ -226,6 +226,21 @@ def test_a_begin_with_no_end_leaves_that_file_and_warns(run, script):
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_a_whole_block_then_one_with_no_end_leaves_the_file_and_warns(run, script):
+    # the warning names the BEGIN left open, not the whole block's before it
+    rc = run.home / ".bashrc"
+    whole = f"{BEGIN}\nexport VHIR_EXAMINER='ex1'\n{END}\n"
+    broken = whole + SKEL + f"{BEGIN}\nexport VHIR_EXAMINER='ex2'\n" + "alias x=y\n"
+    rc.write_text(broken)
+    out = _remove(run, script)
+    assert rc.read_bytes() == broken.encode()
+    line = (whole + SKEL).count("\n") + 1
+    msg = "has no END line: this file is left unchanged; remove the block by hand"
+    want = f"WARN {rc} line {line}: '{BEGIN[:31]}' {msg}"
+    assert [x for x in out.splitlines() if "has no END" in x] == [want], out
+
+
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
 def test_a_changed_value_rewrites_the_one_block(run, script):  # 003q
     _shells(run, zsh=True)
     (run.home / ".bashrc").write_text(SKEL)
