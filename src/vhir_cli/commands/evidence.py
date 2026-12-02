@@ -456,11 +456,37 @@ def _job_result(job_id: str):
     return hasher
 
 
+JOB_ENDED = "its hash job ended without a result: register it again"
+NO_RESULT = (
+    "no result recorded for its job; if case-mcp has restarted since, register "
+    "it again (vhir evidence register <path>) or verify through case-mcp"
+)
+
+
+def _unfinished(case_dir, path: str, job_id: str) -> dict:
+    """What's known of the job a pending entry waits on: {} while it can still
+    record the hash, or once a result is recorded (verify takes it);
+    {"error": JOB_ENDED} when the process that ran it is gone and no result was
+    recorded; {"hint": NO_RESULT} when that can't be judged from here (a job
+    started on another host, or no record of its start)."""
+    fi = _file_identity()
+    states = getattr(fi, "hash_job_states", None)
+    state = states(case_dir, [job_id]).get(job_id) if states else "undecided"
+    # the results are read after the state: a result recorded before the
+    # process ended is seen, so that job is never called ended
+    if fi is not None and fi.completed_hashes(case_dir, [path]):
+        return {}
+    if state == "ended":
+        return {"error": JOB_ENDED}
+    return {} if state == "running" else {"hint": NO_RESULT}
+
+
 def _verify_single(case_dir: Path, entry: dict, hasher) -> tuple[dict, bool]:
     """A single file's status through the hasher, as a folder member's: OK,
     MODIFIED, ERROR, or PENDING with its job id while a job hashes it. An entry
-    still pending is completed by its hash (checked as registration checks it):
-    (the result, whether the entry was completed)."""
+    still pending is completed by its hash (checked as registration checks it),
+    or takes the id of a new job that hashes it: (the result, whether the entry
+    changed)."""
     p, expected = entry.get("path", ""), entry.get("sha256", "")
     result = {
         "path": p,
@@ -475,7 +501,11 @@ def _verify_single(case_dir: Path, entry: dict, hasher) -> tuple[dict, bool]:
     if error:
         return {**result, "error": error}, False
     if sha is None:
-        return {**result, "status": "PENDING", "job_id": job_id}, False
+        # a pending entry follows the job hashing it now, not one that ended
+        moved = not expected and bool(job_id) and entry.get("job_id") != job_id
+        if moved:
+            entry["job_id"] = job_id
+        return {**result, "status": "PENDING", "job_id": job_id}, moved
     if expected:
         status = "OK" if sha == expected else "MODIFIED"
         return {**result, "status": status, "actual_hash": sha}, False
@@ -1020,7 +1050,10 @@ def list_evidence_data(case_dir) -> dict:
         case_dir: Path to the active case directory.
 
     Returns:
-        Dict with "evidence" list and "registry_exists" bool.
+        Dict with "evidence" list and "registry_exists" bool. A file recorded
+        pending (a job id, no hash) has "hash_status": PENDING, with a "hint"
+        when its job can't be judged from here, or ERROR, with the "error",
+        when its job ended without a result, as verify says.
 
     Raises:
         OSError: If registry can't be read.
@@ -1032,7 +1065,18 @@ def list_evidence_data(case_dir) -> dict:
         return {"evidence": [], "registry_exists": False}
 
     registry = json.loads(read_regular(reg_file).decode())
-    return {"evidence": registry.get("files", []), "registry_exists": True}
+    files = [_listed(case_dir, e) for e in registry.get("files", [])]
+    return {"evidence": files, "registry_exists": True}
+
+
+def _listed(case_dir: Path, entry):
+    """An entry as listed: a copy of one recorded pending says how its hash
+    stands; the registry is never written."""
+    if not isinstance(entry, dict) or entry.get("sha256") or not entry.get("job_id"):
+        return entry
+    known = _unfinished(case_dir, entry.get("path", ""), str(entry["job_id"]))
+    status = "ERROR" if "error" in known else "PENDING"
+    return {**entry, "hash_status": status, **known}
 
 
 def cmd_list_evidence(args, identity: dict) -> None:
@@ -1058,12 +1102,20 @@ def cmd_list_evidence(args, identity: dict) -> None:
     print("-" * 80)
     for i, raw in enumerate(files, 1):
         entry = display_safe(raw)  # for printing inline
-        sha = entry.get("sha256", "?")[:16] + "..."
+        state = raw.get("hash_status")  # recorded pending: no hash yet
+        if state:
+            sha = "ERROR" if state == "ERROR" else "hashing"
+        else:
+            sha = entry.get("sha256", "?")[:16] + "..."
         by = entry.get("registered_by", "?")
         path = entry.get("path", "?")
         print(f"{i:<4} {sha:<20} {by:<15} {path}")
         if entry.get("description"):
             print(f"     Description: {indent_lines(raw['description'], ' ' * 18)}")
+        if state and entry.get("error"):
+            print(f"     Error: {entry['error']}")
+        if state and entry.get("hint"):
+            print(f"     Note: {entry['hint']}")
 
     print(f"\n{len(files)} evidence file(s) registered")
 
@@ -1075,7 +1127,10 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
         case_dir: Path to the active case directory.
         folder_hasher: as for register_evidence_data. A folder root is verified
             file by file against its manifest; a file still hashing is PENDING,
-            with its job id.
+            with its job id. Without one (the CLI), a file recorded pending
+            whose job's process ended with no result is an ERROR saying to
+            register it again, and one whose job can't be judged from here is
+            PENDING with a `hint` saying what to do.
 
     Returns:
         Dict with "results" list and summary counts (verified, modified,
@@ -1096,7 +1151,7 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
         return {"results": [], "verified": 0, "modified": 0, "missing": 0, "errors": 0}
 
     results = []
-    completed = False  # a pending entry got its hash: the registry is written
+    completed = False  # a pending entry got its hash or a new job: written
 
     for entry in files:
         notes = [entry[k] for k in ("hash_note", "derivation_note") if entry.get(k)]
@@ -1124,11 +1179,20 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
 
         # through the hasher, as a folder's files are; a pending entry (no
         # hash yet) waits for its job's, even from the CLI
-        pending_job = "" if expected_hash else entry.get("job_id", "")
+        pending_job = "" if expected_hash else str(entry.get("job_id") or "")
         if folder_hasher is not None or pending_job:
+            # the CLI starts no job: one whose process ended is an error,
+            # judged before its result is read (as _unfinished says)
+            known = {}
+            if folder_hasher is None:
+                known = _unfinished(case_dir, entry.get("path", ""), pending_job)
             result, done = _verify_single(
                 case_dir, entry, folder_hasher or _job_result(pending_job)
             )
+            if result["status"] == "PENDING" and "error" in known:
+                result = {**result, "status": "ERROR", **known}
+            elif result["status"] == "PENDING":
+                result.update(known)
             results.append(result)
             completed = completed or done
             continue
@@ -1245,6 +1309,8 @@ def cmd_verify_evidence(args, identity: dict) -> None:
             print(f"             Actual:   {r['actual_hash']}")
         elif raw["status"] == "ERROR" and raw.get("error"):
             print(f"             Error: {r['error']}")
+        elif raw["status"] == "PENDING" and raw.get("hint"):
+            print(f"             Note: {r['hint']}")
         for note in r.get("notes") or []:
             print(f"             WARNING: {note}")
 
