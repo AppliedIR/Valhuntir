@@ -2379,9 +2379,11 @@ def _codex_provider(args, client: str, store: bool) -> dict | None:
 
 def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
     """Each model's context window: the listing's max_model_len, else the limit
-    error to an over-long request, else the operator's (given; never above a
-    measured one; kept once stored). With none, setup stops before anything is
-    written; an old window that can't be checked is kept, with one line."""
+    error to an over-long request, else the operator's (given: never above a
+    measured one). A stored operator window is the examiner's choice and is
+    kept, with one line when it is above the measured window or the server no
+    longer serves the model. With none, setup stops before anything is written;
+    an old window that can't be checked is kept, with one line."""
     url, old = provider["url"], provider.get("windows") or {}
     windows, unchecked, listed = {}, False, None
     status, body = _http(f"{url}/models")
@@ -2395,14 +2397,30 @@ def _context_windows(provider: dict, given: dict, setup: bool) -> dict:
     kept = f"  Kept:      {codex_catalog_path()}: "
     for m in provider["models"]:
         before = old.get(m)
-        if before and before["source"] == "operator" and m not in given:
-            windows[m] = before
-            continue
-        if setup and listed is not None and m not in listed:
-            sys.exit(f"Error: {m} is not served by {url}; served: {', '.join(listed)}.")
+        mine = before and before["source"] == "operator" and m not in given
+        if listed is not None and m not in listed:
+            if mine:
+                w = before["window"]
+                print(
+                    f"  Note: {m} is not served by {url}; its stored window {w} is kept."
+                )
+                windows[m] = before
+                continue
+            if setup:
+                sys.exit(
+                    f"Error: {m} is not served by {url}; served: {', '.join(listed)}."
+                )
         n, source = (listed or {}).get(m), "server field"
         if listed is not None and not (isinstance(n, int) and n > 0):
-            n, source = _probe(url, m), "probe"
+            # vhir update doesn't probe for a stored operator window
+            n, source = (_probe(url, m) if setup or not mine else None), "probe"
+        if mine:
+            windows[m], w = before, before["window"]
+            if n and w > n:
+                print(
+                    f"  Note: {m}: the stored window {w} is above the {n} {url} reports; kept."
+                )
+            continue
         if m in given and n and given[m] > n:
             sys.exit(
                 f"Error: --model-context-window {m}={given[m]} is above the {n} {url} reports."
