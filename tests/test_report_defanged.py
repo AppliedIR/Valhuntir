@@ -9,6 +9,7 @@ defanged one isn't twice."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -73,9 +74,11 @@ HOSTILE = [  # the URL, its host, the URL as a report writes it
      "hxxp://u:p@203[.]0[.]113[.]7:8080/x"),
     ("http://evil.example/u@x?from=a@b", "evil.example",
      "hxxp://evil[.]example/u@x?from=a@b"),
+    ("HTTPS://u:p@evil.example/", "evil.example", "HXXPS://u:p@evil[.]example/"),
 ]  # fmt: skip
 HOSTILE_IDS = ["several-ats", "a-password-with-dots", "an-ipv4-host",
-               "an-at-only-in-the-path-and-query"]  # fmt: skip
+               "an-at-only-in-the-path-and-query",
+               "upper-case-https-with-userinfo"]  # fmt: skip
 USERINFO = [
     ("http://user:pw@evil.example/x", "evil.example",
      "hxxp://user:pw@evil[.]example/x"),
@@ -99,6 +102,48 @@ def test_a_urls_host_is_the_name_after_its_userinfo(  # noqa: F811
     saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
     assert f"Beacon {written} then {host.replace('.', '[.]')} again." in saved
     assert url not in saved and host not in saved
+
+
+IN_A_URL = [  # the URL, the URL as a report writes it
+    ("http://evil.example/r?u=http://bank.example/",
+     "hxxp://evil[.]example/r?u=hxxp://bank[.]example/"),
+    ("http://evil.example/go/https://u:p.w@bank.example/x",
+     "hxxp://evil[.]example/go/hxxps://u:p[.]w@bank[.]example/x"),
+    ("http://evil.example/r?a=http://one.example/&b=https://two.example/",
+     "hxxp://evil[.]example/r?a=hxxp://one[.]example/&b=hxxps://two[.]example/"),
+    ("http://evil.example/r?u=http%3A%2F%2Fbank.example%2F",
+     "hxxp://evil[.]example/r?u=http%3A%2F%2Fbank.example%2F"),
+    ("http://evil.example/p#http://bank.example/",
+     "hxxp://evil[.]example/p#hxxp://bank[.]example/"),
+]  # fmt: skip
+IN_A_URL_IDS = ["in-the-query", "in-the-path", "two-nested", "encoded-left-as-written",
+                "in-the-fragment"]  # fmt: skip
+
+
+@pytest.mark.parametrize("url,written", IN_A_URL, ids=IN_A_URL_IDS)
+def test_a_url_nested_in_a_urls_path_or_query_is_written_defanged(  # noqa: F811
+    case_dir, identity, url, written  # noqa: F811
+):  # fmt: skip
+    """A URL in a recorded URL's path, query or fragment is a link too: defanged
+    the same way, its userinfo included. An encoded one isn't a link: left as
+    written."""
+    finding = {**APPROVED, "observation": f"Beacon {url} then.", "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert f"Beacon {written} then." in saved
+
+
+def test_2000_nested_urls_save_defanged_in_time(case_dir, identity):  # noqa: F811
+    """A value is evidence: a deep one can't crash or stall a save. 2000 nested
+    URLs, each written defanged, in under 2 s."""
+    nested = "".join(f"http://n{i}.example/?u=" for i in range(2000))
+    written = "".join(f"hxxp://n{i}[.]example/?u=" for i in range(2000))
+    url = f"http://evil.example/r?u={nested}"
+    finding = {**APPROVED, "observation": f"Beacon {url} then.", "iocs": [url]}
+    start = time.monotonic()
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert time.monotonic() - start < 2
+    assert f"Beacon hxxp://evil[.]example/r?u={written} then." in saved
+    assert "http://n" not in saved
 
 
 def test_a_saved_report_holds_no_live_host_of_these_urls(case_dir, identity):  # noqa: F811
