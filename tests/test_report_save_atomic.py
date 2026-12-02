@@ -23,8 +23,9 @@ def _case(tmp_path):
 
 def test_a_save_that_raises_leaves_the_old_report_whole(tmp_path):
     case, report = _case(tmp_path)
+    new = "NEW REPORT naming evil\udcff.example.com\n"
     with contextlib.suppress(UnicodeEncodeError):
-        rep._save_output(case, "r.txt", "NEW REPORT naming evil\udcff.example.com\n", None)
+        rep._save_output(case, "r.txt", new, None)
     assert report.read_bytes() == PRIOR
     assert sorted(p.name for p in report.parent.iterdir()) == ["r.txt"]
 

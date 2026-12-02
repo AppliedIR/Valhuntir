@@ -64,7 +64,8 @@ def test_an_ioc_decided_with_its_finding_shows_its_byte_line(case, capsys, value
     f = {"id": "F-steve-001", "title": "Beacon", "observation": "o", "interpretation": "i",
          "confidence": "MEDIUM", "status": "DRAFT", "iocs": [value]}  # fmt: skip
     (case / "findings.json").write_text(json.dumps([f]))
-    (case / "iocs.json").write_text(json.dumps([_ioc(value, source_findings=["F-steve-001"])]))
+    iocs = [_ioc(value, source_findings=["F-steve-001"])]
+    (case / "iocs.json").write_text(json.dumps(iocs))
     A._approve_specific(case, ["F-steve-001"], IDENT, case / "cfg")
     out = capsys.readouterr().out
     shown = _shown(out)[out.index("decided with them") :]  # the cascaded IOC
@@ -76,7 +77,8 @@ def test_an_ioc_decided_with_its_finding_shows_its_byte_line(case, capsys, value
 
 @pytest.mark.parametrize(("value", "want"), [(BYTE, 1), ("evil.example.com", 0)])
 def test_a_reattest_shows_an_iocs_byte_line(case, capsys, value, want):
-    approved = _ioc(value, status="APPROVED", approved_by="eve", approved_at=NOW)  # no line
+    # approved, with no signed line
+    approved = _ioc(value, status="APPROVED", approved_by="eve", approved_at=NOW)
     (case / "iocs.json").write_text(json.dumps([approved]))
     A._reattest(case, ["IOC-steve-001"], IDENT, case.parent / "c.yaml")
     shown = _shown(capsys.readouterr().out)
