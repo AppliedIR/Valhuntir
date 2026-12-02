@@ -226,6 +226,15 @@ def test_a_non_network_type_stays_live(tmp_path, monkeypatch, capsys, t, v, rout
     _live(_saved(tmp_path, monkeypatch, capsys, f"Seen: {v} .", iocs, recs), v)
 
 
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_domain_typed_value_that_isnt_a_domain_stays_live(
+    tmp_path, monkeypatch, capsys, route
+):
+    """It holds no byte that isn't UTF-8, so the selector's refusal stands."""
+    iocs, recs = _route(route, "domain-name", "1.2.3")
+    _live(_saved(tmp_path, monkeypatch, capsys, "Seen: 1.2.3 .", iocs, recs), "1.2.3")
+
+
 # (value, its own type, the network key another finding or record holds it under)
 COLLATERAL = (("a.ps1", "file:name", "urls"), ("svc.pipe.example", "named-pipe", "urls"),
               ("ws01.corp.example", "hostname", "domain"), ("svc.backup", "user-account", "url"),
