@@ -394,7 +394,6 @@ def _stop_part_way(args) -> NoReturn:
 # Only setup-sift.sh changes the venv's Python; update stops before the fetch
 # when the venv needs that, and holds install.lock for its whole run.
 
-_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
     " Let it finish, then re-run setup-sift.sh."
@@ -422,59 +421,53 @@ def _venv_python_version(python: str) -> tuple[tuple, str] | None:
         return None
 
 
-def _config_examiner() -> str:
-    """config.yaml's examiner, as setup-sift.sh writes it; "" when absent."""
-    try:
-        text = (Path.home() / ".vhir" / "config.yaml").read_text()
-    except OSError:
-        return ""
-    for line in text.splitlines():
-        key, sep, value = line.partition(":")
-        if sep and key == "examiner":
-            return value.split(" #")[0].strip().strip("'\"")
-    return ""
-
-
-def _rerun(manifest: dict, source: Path, venv: str) -> str:
-    """The setup-sift.sh re-run with the install's own choices (never -y)."""
-    parts = [f"{source}/setup-sift.sh"]
-    if tier := manifest.get("tier"):
-        parts.append(f"--{tier}")
-    if examiner := _config_examiner():
-        parts.append(f"--examiner={examiner}")
-    if (torch := manifest.get("torch_variant")) in ("cpu", "gpu"):
-        parts.append(f"--{torch}")
-    if any(Path(venv).glob("lib/python*/site-packages/opensearch_mcp-*.dist-info")):
-        parts.append("--opensearch")
-    return " ".join(shlex.quote(p) for p in parts)
-
-
 def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
     """Stop, changing nothing, unless the venv's python is final and 3.11+
-    and no setup-sift.sh rebuild was left unfinished."""
+    and no setup-sift.sh rebuild was left unfinished. An old python's refusal
+    names the setup-sift.sh re-run with the install's own choices (never -y)."""
+    python = str(Path(venv) / "bin" / "python")
+    run = "Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
     if (Path.home() / ".vhir" / "python-rebuild.json").exists():
-        _stop(
+        why = (
             "A previous setup-sift.sh run stopped while rebuilding Valhuntir's"
             " environment and it couldn't be put back automatically"
             " (~/.vhir/python-rebuild.json). Nothing more was changed."
-            f" Re-run: {_SETUP}"
         )
-    python = str(Path(venv) / "bin" / "python")
-    probe = _venv_python_version(python)
-    if probe is None:
-        _stop(
+    elif (probe := _venv_python_version(python)) is None:
+        why = (
             f"Valhuntir's environment Python ({python}) doesn't run."
-            f" Nothing was changed. Re-run: {_SETUP}"
+            " Nothing was changed."
         )
-    info, version = probe
-    if info[3] != "final" or tuple(info[:2]) < (3, 11):
-        _stop(
-            f"This environment runs Python {version}; this release needs Python"
-            " 3.11 or later. Nothing was installed. To finish, run:"
-            f" {_rerun(manifest, source, venv)}: it moves Valhuntir's environment"
-            " to a private Python 3.12 and keeps your cases and settings."
-            " Running vhir update again prints this same step."
+    elif probe[0][3] == "final" and tuple(probe[0][:2]) >= (3, 11):
+        return
+    else:
+        parts = [f"{source}/setup-sift.sh"]
+        if tier := manifest.get("tier"):
+            parts.append(f"--{tier}")
+        try:
+            config = (Path.home() / ".vhir" / "config.yaml").read_text()
+        except OSError:
+            config = ""
+        for line in config.splitlines():  # the examiner line setup-sift.sh writes
+            key, sep, value = line.partition(":")
+            if sep and key == "examiner":
+                if examiner := value.split(" #")[0].strip().strip("'\""):
+                    parts.append(f"--examiner={examiner}")
+                break
+        if (torch := manifest.get("torch_variant")) in ("cpu", "gpu"):
+            parts.append(f"--{torch}")
+        if any(Path(venv).glob("lib/python*/site-packages/opensearch_mcp-*.dist-info")):
+            parts.append("--opensearch")
+        why = (
+            f"This environment runs Python {probe[1]}; this release needs Python"
+            " 3.11 or later. Nothing was installed."
         )
+        run = (
+            f"To finish, run: {' '.join(shlex.quote(p) for p in parts)}: it moves"
+            " Valhuntir's environment to a private Python 3.12 and keeps your"
+            " cases and settings. Running vhir update again prints this same step."
+        )
+    _stop(f"{why} {run}")
 
 
 def _take_install_lock() -> None:
