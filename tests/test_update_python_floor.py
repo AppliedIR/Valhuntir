@@ -1,13 +1,13 @@
 """vhir update on a venv this release can't run on, and the install lock.
 
-Before it fetches or pulls anything, update asks the manifest venv's own
-python for its version (not the interpreter running vhir). It stops when that
-python is older than 3.11 or a pre-release, can't run, or setup-sift.sh left
-~/.vhir/python-rebuild.json, and when another install or update holds
-~/.vhir/install.lock. It exits 1 having changed nothing, and says what
-finishes the update: the setup-sift.sh re-run with the install's own choices
-(never -y), or the lock text. Otherwise it holds install.lock for its whole
-run, across the hand-over to the pulled code.
+Before it fetches or pulls anything, update takes ~/.vhir/install.lock and
+stops when another install or update holds it. Then it asks the manifest
+venv's own python for its version (not the interpreter running vhir). It
+stops when that python is older than 3.11 or a pre-release, can't run, or
+setup-sift.sh left ~/.vhir/python-rebuild.json. It exits 1 having changed
+nothing, and says what finishes the update: the lock text, or the
+setup-sift.sh re-run with the install's own choices (never -y). Otherwise it
+holds install.lock for its whole run, across the hand-over to the pulled code.
 
 The banner every other vhir command prints names setup-sift.sh in place of
 `vhir update` while the interpreter is older than 3.11 or a pre-release.
@@ -114,6 +114,20 @@ def _install(box, *, tier="recommended", torch="cpu", examiner="alice", quoted=T
     return edit
 
 
+def _rebuild_left(box):
+    """The record setup-sift.sh leaves when a rebuild it couldn't undo stopped."""
+    (box.home / ".vhir" / "python-rebuild.json").write_text(
+        json.dumps(
+            {
+                "old": str(box.home / "venv.old-py310-20261202T000000Z"),
+                "venv": str(box.home / "venv"),
+                "python": "/usr/bin/python3.12",
+                "gateway_stopped": False,
+            }
+        )
+    )
+
+
 def _opensearch_in_venv(box):
     info = (
         box.home / "venv" / "lib" / "python3.10" / "site-packages"
@@ -196,7 +210,9 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     # the manifest venv's own python, not the one running vhir
     assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
     _changed_nothing(box, calls, before)
-    assert not (box.home / ".vhir" / "install.lock").exists()
+    # update took the lock before it asked the venv (B16); this process still
+    # holds it, as a real one does until it exits
+    assert _held_elsewhere(box.home / ".vhir" / "install.lock")
     # setup-sift.sh finds the PyTorch build and opensearch itself
     rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice"
     assert _refusal(py[1], rerun) in err, err
@@ -239,16 +255,7 @@ def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
     box, capsys, monkeypatch
 ):
     _venv_on(monkeypatch, PY312)
-    (box.home / ".vhir" / "python-rebuild.json").write_text(
-        json.dumps(
-            {
-                "old": str(box.home / "venv.old-py310-20261202T000000Z"),
-                "venv": str(box.home / "venv"),
-                "python": "/usr/bin/python3.12",
-                "gateway_stopped": False,
-            }
-        )
-    )
+    _rebuild_left(box)
     before = _tree(box.home / "venv")
     calls, exited = _update(box, manifest=_install(box))
     err = capsys.readouterr().err
@@ -280,6 +287,37 @@ def test_a_held_install_lock_stops_update_before_the_fetch(box, capsys, held):
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
     assert LOCK_HELD in err, err
+
+
+def test_a_held_lock_stops_update_on_an_old_venv_with_the_lock_text(
+    box, capsys, monkeypatch, held
+):
+    """The lock is taken before the venv is asked (B16): while setup-sift.sh
+    holds it, a 3.10 venv may be the one it is replacing."""
+    asked = _venv_on(monkeypatch, PY310)
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert LOCK_HELD in err, err
+    assert asked == [] and "3.10.12" not in err, err
+
+
+def test_a_held_lock_stops_update_with_a_rebuild_left_with_the_lock_text(
+    box, capsys, monkeypatch, held
+):
+    """python-rebuild.json while setup-sift.sh holds the lock is that run's own
+    record: the lock text, not the left-unfinished one (B16)."""
+    _venv_on(monkeypatch, PY312)
+    _rebuild_left(box)
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert LOCK_HELD in err and REBUILD_LEFT not in err, err
+    assert (box.home / ".vhir" / "python-rebuild.json").exists()
 
 
 def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):
