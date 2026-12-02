@@ -7,6 +7,8 @@ lines. The CA-only remover cleans every candidate file. Under tmp_path."""
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
 import subprocess
 import sys
@@ -497,3 +499,81 @@ def test_claude_code_setup_carries_the_line_as_it_was(sh):
     assert _node(sh.rc) == [NODE_KEPT] and NODE_KEPT in _block(sh.rc)
     assert "vhir-gateway-ca" not in sh.rc.read_text()
     assert _src(sh, show='printf "%s" "$NODE_EXTRA_CA_CERTS"') == "/old/ca.pem"
+
+
+# --- a write failing partway: the files as they were, and a rerun moves the lines --
+
+FAULTS = ["write", "rename"]
+
+
+def _fault(monkeypatch, name: str, how: str):
+    """The write of ~/name fails partway: its new text half written and then
+    the disk full, or the rename over it refused. Returns what ends the fault."""
+    on = [True]
+    if how == "write":
+        real_write = Path.write_bytes
+
+        def write_bytes(self, data):
+            if on[0] and self.name == name + ".vhir-new":
+                real_write(self, data[: len(data) // 2])
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(self, data)
+
+        monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    else:
+        real_replace = os.replace
+
+        def replace(src, dst, *a, **k):
+            if on[0] and Path(dst).name == name:
+                raise OSError(errno.EBUSY, "Device or resource busy")
+            return real_replace(src, dst, *a, **k)
+
+        monkeypatch.setattr(os, "replace", replace)
+    return lambda: on.clear() or on.append(False)
+
+
+def _bytes(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
+@pytest.mark.parametrize("how", FAULTS)
+def test_a_write_failing_partway_leaves_the_shell_file_as_it_was(sh, monkeypatch, how):
+    """The old lines move into the block in one write of the file: when it
+    fails, the file is byte for byte as before, and a rerun moves them."""
+    sh.rc.write_text(SKEL + OLD + NODE_OLD)
+    before = sh.rc.read_bytes()
+    stop = _fault(monkeypatch, ".bashrc", how)
+    cs._write_shell_block("ex1", str(sh.ca))
+    assert sh.rc.read_bytes() == before
+    stop()
+    cs._write_shell_block("ex1", str(sh.ca))
+    assert _node(sh.rc) == [f"export NODE_EXTRA_CA_CERTS='{sh.ca}'"]
+    assert _node(sh.rc)[0] in _block(sh.rc)
+    assert "vhir-gateway-ca" not in sh.rc.read_text()
+
+
+@pytest.mark.parametrize("how", FAULTS)
+@pytest.mark.parametrize("failing", [".bashrc", ".zshenv"])
+def test_a_failed_block_write_leaves_the_old_lines_where_they_were(
+    sh, monkeypatch, failing, how
+):
+    """An older install's lines in ~/.zshrc move into each block. When a
+    block's write fails partway (bash alone, or zsh too), ~/.zshrc and the
+    failing file are byte for byte as before: the lines aren't dropped from
+    every file a shell reads. A rerun moves them."""
+    if failing == ".zshenv":
+        _zsh(sh)
+    blocks = [sh.rc, sh.zshenv] if failing == ".zshenv" else [sh.rc]
+    sh.rc.write_text(SKEL)
+    sh.zshrc.write_text(ZSHRC + OLD + NODE_OLD)
+    before = {p: _bytes(p) for p in (sh.zshrc, sh.home / failing)}
+    stop = _fault(monkeypatch, failing, how)
+    cs._write_shell_block("ex1", str(sh.ca))
+    assert {p: _bytes(p) for p in before} == before
+    stop()
+    cs._write_shell_block("ex1", str(sh.ca))
+    rest = ZSHRC + '\neval "$(register-python-argcomplete vhir)"\n'
+    assert sh.zshrc.read_text() == rest
+    for rc in blocks:
+        assert _node(rc) == [f"export NODE_EXTRA_CA_CERTS='{sh.ca}'"], rc
+        assert _node(rc)[0] in _block(rc)
