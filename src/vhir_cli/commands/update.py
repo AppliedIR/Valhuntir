@@ -229,7 +229,8 @@ def _ensure_signing_dirs() -> None:
 def _offer_signing_key(identity: dict) -> None:
     """After an update: the examiner's signing credential, as the installer
     reports it. A 0.6 password is offered the upgrade; none is told how to
-    set one up; a signing key's fingerprint is printed."""
+    set one up; a signing key's fingerprint is printed, and each key that
+    waits for confirmation is named with the command."""
     from vhir_cli import credentials, keys
 
     examiner = identity.get("examiner", "")
@@ -242,8 +243,13 @@ def _offer_signing_key(identity: dict) -> None:
         )
         return
     if current == "schema3":
-        fp = keys.key_fingerprint(keys.active(keys.load(examiner)))
+        data = keys.load(examiner)
+        fp = keys.key_fingerprint(keys.active(data))
         print(f"  Signing key for {examiner}: {fp}")
+        for k in data["keys"]:  # e.g. one an earlier version set aside
+            if keys.held_once_confirmed(k) and not keys.held_here(k):
+                waits = credentials.key_waits_line(examiner, keys.key_fingerprint(k))
+                human_steps.add(f"  {waits}")
         return
     if current == "none":
         human_steps.add(

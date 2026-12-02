@@ -331,11 +331,16 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
     keys.save(examiner, data, set_aside=target)
     _write_stub(examiner)
     for fp in waiting:
-        print(
-            f"Signing key {fp}, from the file set aside, waits for confirmation; "
-            "the approvals it signed read UNANCHORED until then. Confirm it with: "
-            f"VHIR_EXAMINER={examiner} vhir config --confirm-key"
-        )
+        print(key_waits_line(examiner, fp, ", from the file set aside,"))
+
+
+def key_waits_line(examiner: str, fp: str, origin: str = "") -> str:
+    """The line naming a key that waits for confirmation, and the command."""
+    return (
+        f"Signing key {fp}{origin} waits for confirmation; the approvals it "
+        "signed read UNANCHORED until then. Confirm it with: "
+        f"VHIR_EXAMINER={examiner} vhir config --confirm-key"
+    )
 
 
 def upgrade(examiner: str, config_path: Path, typed: str | None = None) -> bool:

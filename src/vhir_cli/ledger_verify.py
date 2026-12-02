@@ -196,9 +196,10 @@ RECOVERY = {
     ),
     "UNANCHORED": (
         "The key that signed it isn't held here or pinned (an imported or merged case, a "
-        "case copy, a box restored from a backup, or a key enrolment found only in this "
-        "box's ledger). Compare its fingerprint with your record. If it's a key of yours "
-        "restored or found in the ledger, confirm it on a terminal with `vhir config "
+        "case copy, a box restored from a backup, a key enrolment found only in this "
+        "box's ledger, or a key from a keys file vhir set aside). Compare its "
+        "fingerprint with your record. If it's a key of yours restored, found in the "
+        "ledger or set aside, confirm it on a terminal with `vhir config "
         "--confirm-key`; otherwise pin it: `vhir review --findings --verify "
         "--expect-key NAME=SHA256:...`"
     ),
