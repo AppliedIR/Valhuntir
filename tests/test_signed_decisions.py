@@ -904,7 +904,8 @@ def test_an_error_after_the_review_saves_the_decisions_and_never_tracebacks(
 
 def _missing_lock_dir(case_id, *a, **k):
     raise ledger.LockDirMissing(
-        "the case lock directory is missing; run `vhir update` to create it"
+        "the case lock directory is missing; `vhir update`, run by the examiner, "
+        "creates it"
     )
 
 
