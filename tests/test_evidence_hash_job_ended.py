@@ -218,13 +218,23 @@ def test_evidence_list_says_a_file_still_hashing_is_pending(
     ), e
 
 
-def test_guard_evidence_list_of_a_hashed_file_and_the_registry_are_unchanged(
+def test_evidence_list_of_a_file_whose_job_ended_says_error_until_registered_again(
+    case,
+    monkeypatch,
+):
+    _sift(monkeypatch, _FileIdentity({JOB: "ended"}))
+    assert _listed(case).get("hash_status") == "ERROR"
+    register_evidence_data(case, _disk(case), "tester")
+    assert "hash_status" not in _listed(case)
+
+
+def test_guard_evidence_list_never_writes_the_registry_and_a_hashed_file_has_no_status(
     case,
     monkeypatch,
 ):
     _sift(monkeypatch, _FileIdentity({JOB: "ended"}))
     before = (case / "evidence.json").read_text()
-    assert _listed(case).get("hash_status") == "ERROR"
+    _listed(case)
     assert (case / "evidence.json").read_text() == before  # listed, never written
     register_evidence_data(case, _disk(case), "tester")
     assert "hash_status" not in _listed(case)
