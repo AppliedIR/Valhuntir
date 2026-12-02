@@ -53,7 +53,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 ## Security controls
 
 - Commands run from an argument list, never through a shell.
-- Some programs are always refused, whatever the path given: mkfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat.
+- A few programs are refused by exact name, whatever the path given: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat. Other names run, `mkfs.vfat` and `dd` among them, so the list doesn't stop writes to disks.
 - Arguments that chain commands (`;`, `&&`, `||`, backticks, `$(`, `${`) are refused, and so are options that run code (`--exec`, `--script` and similar) except for the tools that need them for other purposes.
 - Tool-specific options that write, delete or execute are refused, such as `find -exec` and `-delete`, `sed -i`, and `tar` extraction; `awk` programs that run commands or write files are refused.
 - Input paths in system folders (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/vhir`) and in credential folders (`~/.vhir`, `~/.ssh`, the AI clients' own folders) are refused; `/dev` is allowed only for disk tools.

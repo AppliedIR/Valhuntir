@@ -200,7 +200,7 @@ These layers reinforce each other through consistent, contextual repetition acro
 | forensic-mcp | SIFT | (via gateway) | Findings, timeline, evidence, TODOs, IOCs, discipline |
 | case-mcp | SIFT | (via gateway) | Case management, audit queries, evidence registration, backup |
 | report-mcp | SIFT | (via gateway) | Report generation with profiles, IOC aggregation, MITRE mapping |
-| sift-mcp | SIFT | (via gateway) | Denylist-protected forensic tool execution on Linux/SIFT |
+| sift-mcp | SIFT | (via gateway) | Forensic tool execution on Linux/SIFT |
 | opensearch-mcp | SIFT | (via gateway) | Evidence indexing, structured querying, enrichment. Optional. |
 | forensic-rag-mcp | SIFT | (via gateway) | Semantic search across Sigma, MITRE ATT&CK, Atomic Red Team, and more |
 | windows-triage-mcp | SIFT | (via gateway) | Offline Windows baseline validation |

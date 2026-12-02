@@ -218,7 +218,7 @@ Both enrichments are programmatic — zero LLM tokens consumed. After enrichment
 
 ### SIFT Tools (via sift-mcp)
 
-sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist blocks destructive binaries (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). All other tools can execute. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
+sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist refuses a few programs by exact name: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat. All other tools can execute, `dd` and `mkfs.vfat` included. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
 
 Examples of what you can ask the LLM:
 

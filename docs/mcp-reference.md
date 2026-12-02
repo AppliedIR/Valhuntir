@@ -133,7 +133,7 @@ Report generation with data-driven profiles and Zeltser IR Writing integration. 
 
 ## sift-mcp
 
-Forensic tool execution on Linux/SIFT. A denylist blocks destructive system commands (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat). All other binaries can execute. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
+Forensic tool execution on Linux/SIFT. A denylist refuses a few programs by exact name: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat. All other binaries can execute, `dd` and `mkfs.vfat` included. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
