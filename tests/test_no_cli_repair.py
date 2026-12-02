@@ -1,18 +1,23 @@
 """No CLI repair for the AI, one row per site that offered one.
 
-These errors reach the AI too: case-mcp's evidence_register and import_bundle
-return their text. A command in that text is named as the examiner's, never
-offered to the AI to run; where an MCP tool does the same check, the text
-names it. The examiner at the CLI reads the same lines.
+These errors reach the AI too: case-mcp's evidence_register, import_bundle,
+case_init and case_activate return their text. A command in that text is named
+as the examiner's, never offered to the AI to run; where an MCP tool does the
+same check, the text names it. The examiner at the CLI reads the same lines.
 """
 
 from __future__ import annotations
 
+import grp
+import os
 import re
+import types
 
 import pytest
+import yaml
 
-from vhir_cli import ledger
+from vhir_cli import ledger, main
+from vhir_cli.commands import join
 from vhir_cli.commands.evidence import register_evidence_data
 
 # A command offered as the repair (compared lowercased).
@@ -76,3 +81,60 @@ def test_a_missing_lock_directory_names_the_examiners_command():
     text = str(raised.value)
     assert "missing or not writable" in text, text
     _examiner_form(text)
+
+
+@pytest.fixture
+def share_box(tmp_path, monkeypatch):
+    """`share_box(samba, gids)`: a home whose samba.yaml is `samba`, a group
+    database of `gids` (this process in none of them); returns the case."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".vhir").mkdir()
+
+    def make(samba: dict, gids: dict):
+        (tmp_path / ".vhir" / "samba.yaml").write_text(yaml.safe_dump(samba))
+
+        def getgrnam(name):
+            if name not in gids:
+                raise KeyError(name)
+            return types.SimpleNamespace(gr_gid=gids[name])
+
+        monkeypatch.setattr(grp, "getgrnam", getgrnam)
+        monkeypatch.setattr(os, "getgroups", lambda: [os.getegid()])
+        case = tmp_path / "cases" / "CASE-1"
+        (case / "extractions").mkdir(parents=True)
+        (case / "audit").mkdir()
+        return case
+
+    return make
+
+
+OWN_SHARE = {"share_name": join.SHARE_NAME, "force_user": "examiner"}
+OLD_SHARE = {"share_name": "cases", "force_user": "examiner"}
+
+
+# main.py: _set_case_wintools_permissions, the group the share writes as is gone
+def test_a_missing_share_group_names_the_examiners_command(share_box):
+    case = share_box({**OWN_SHARE, "force_group": "gone"}, {})
+    with pytest.raises(RuntimeError) as raised:
+        main._set_case_wintools_permissions(case)
+    text = str(raised.value)
+    assert "which the share writes as, not found" in text, text
+    _examiner_form(text)
+
+
+# main.py: _set_case_wintools_permissions, the old share's sift group is gone
+def test_a_missing_sift_group_names_the_examiners_command(share_box):
+    case = share_box(OLD_SHARE, {})
+    with pytest.raises(RuntimeError) as raised:
+        main._set_case_wintools_permissions(case)
+    text = str(raised.value)
+    assert "Group 'sift' not found" in text, text
+    _examiner_form(text)
+
+
+# main.py: _set_case_wintools_permissions, the process lacks the sift group
+def test_a_process_without_the_sift_group_names_the_examiners_command(share_box):
+    case = share_box(OLD_SHARE, {"sift": 2222})
+    warning = main._set_case_wintools_permissions(case) or ""
+    assert "Group permissions not applied" in warning, warning
+    _examiner_form(warning)
