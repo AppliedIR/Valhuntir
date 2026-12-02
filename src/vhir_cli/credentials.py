@@ -577,14 +577,17 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
             "Nothing was changed."
         )
     approval_auth._check_lockout(examiner)
-    if not keys.check_password(data, approval_auth.getpass_prompt("Your passphrase: ")):
+    password = approval_auth.getpass_prompt("Your passphrase: ")
+    try:  # read again: a reset or forgot meanwhile retires the passphrase typed
+        data = keys.load(examiner)
+    except keys.KeysFileInvalid:
+        data = None
+    if data is None:
+        raise CredentialError("The keys file no longer loads. Nothing was changed.")
+    if not keys.check_password(data, password):
         approval_auth._record_failure(examiner)
         raise CredentialError("Incorrect passphrase. Nothing was changed.")
     approval_auth._clear_failures(examiner)
-    try:  # read again: another vhir command may have written it during the prompt
-        data = keys.load(examiner) or {"keys": []}
-    except keys.KeysFileInvalid:
-        data = {"keys": []}
     entry = next((k for k in data["keys"] if keys.key_fingerprint(k) == typed_fp
                   and keys.held_once_confirmed(k) and not keys.held_here(k)), None)  # fmt: skip
     if entry is None:
