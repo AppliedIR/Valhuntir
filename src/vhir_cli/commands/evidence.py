@@ -320,9 +320,10 @@ def _record_file(
                         f"  Path:       {resolved}\n"
                         f"  Registered: {existing.get('sha256')}\n"
                         f"  Current:    {file_hash}\n"
-                        f"Run 'vhir evidence verify' to review the case, then "
-                        f"re-register with --force-reregister if the new "
-                        f"content is the intended evidence."
+                        f"The examiner reviews the case with 'vhir evidence "
+                        f"verify' (the evidence_verify tool runs the same "
+                        f"check), then re-registers with --force-reregister "
+                        f"if the new content is the intended evidence."
                     )
                 # Keep the superseded hash so the original baseline stays
                 # recoverable from evidence.json.
@@ -940,9 +941,10 @@ def _register_folder(
         if existing and not force_reregister:
             raise ValueError(
                 f"Folder already registered with a different manifest: its files "
-                f"changed since registration.\n  Path: {folder}\nRun 'vhir "
-                f"evidence verify' to review the case, then re-register with "
-                f"--force-reregister if the new content is the intended evidence."
+                f"changed since registration.\n  Path: {folder}\nThe examiner reviews "
+                f"the case with 'vhir evidence verify' (the evidence_verify tool runs "
+                f"the same check), then re-registers with --force-reregister if the "
+                f"new content is the intended evidence."
             )
         manifests = case_dir / "evidence-manifests"
         manifests.mkdir(exist_ok=True)

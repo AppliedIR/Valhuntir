@@ -454,7 +454,8 @@ class CaseLock:
         except OSError as e:
             raise LockDirMissing(
                 f"the case lock directory {LEDGER_DIR}/ is missing or not writable "
-                f"({e.strerror or e}); run `vhir update` to create it"
+                f"({e.strerror or e}); `vhir update`, run by the examiner, "
+                f"creates it"
             ) from e
         deadline = None if self.timeout is None else time.monotonic() + self.timeout
         waited = False

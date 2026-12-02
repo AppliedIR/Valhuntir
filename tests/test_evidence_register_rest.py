@@ -686,7 +686,7 @@ def test_the_cli_still_prints_a_multi_line_refusal_as_its_own_lines(
     for line in (
         "    Registered: ",
         "    Current:    ",
-        "  Run 'vhir evidence verify'",
+        "  The examiner reviews the case with 'vhir evidence",
     ):
         assert any(got.startswith(line) for got in err.split("\n"))
 
