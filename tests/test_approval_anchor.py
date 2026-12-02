@@ -437,6 +437,62 @@ def test_a_reset_during_the_passphrase_check_changes_nothing_here(
     assert _sha(keys.keys_path("steve")) == seen["sha"]
 
 
+def _saved_as(kind: str, raw: bytes) -> bytes:
+    """The keys file's bytes as an editor might save them again."""
+    if kind == "utf-8-bom":
+        return b"\xef\xbb\xbf" + raw
+    return raw.decode("utf-8").encode("utf-16")  # with its byte-order mark
+
+
+@pytest.mark.parametrize("left", ["a-folder", "utf-8-bom", "utf-16"])
+def test_a_keys_file_unreadable_or_saved_again_after_the_prompt_changes_nothing(
+    case, config, monkeypatch, left
+):
+    """While the passphrase is typed the keys file becomes a folder (the re-read
+    raises OSError), or the same keys are saved with a UTF-8 byte-order mark or
+    as UTF-16, which the keys file's own load refuses: confirm refuses as for
+    an invalid file, writes nothing, and the failure count stays as it was."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    approval_auth._record_failure("steve")
+    path = keys.keys_path("steve")
+    raw = path.read_bytes()
+
+    def prompt(text=""):
+        path.unlink()
+        if left == "a-folder":
+            path.mkdir()
+        else:
+            path.write_bytes(_saved_as(left, raw))
+        return PW
+
+    monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
+    message = "The keys file no longer loads. Nothing was changed."
+    with pytest.raises(credentials.CredentialError, match=f"^{re.escape(message)}$"):
+        credentials.confirm_restored_key("steve", config)
+    if left == "a-folder":
+        assert path.is_dir() and not any(path.iterdir())
+    else:
+        assert path.read_bytes() == _saved_as(left, raw)
+    assert len(approval_auth._load_failures()["steve"]) == 1
+
+
+@pytest.mark.parametrize("kind", ["utf-8-bom", "utf-16"])
+def test_a_keys_file_saved_again_before_confirm_is_refused_before_any_prompt(
+    case, config, monkeypatch, kind
+):
+    old = _restored_box(case)
+    path = keys.keys_path("steve")
+    path.write_bytes(_saved_as(kind, path.read_bytes()))
+    before = _sha(path)
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    message = "The keys file doesn't load (malformed keys file); nothing was changed."
+    with pytest.raises(credentials.CredentialError, match=f"^{re.escape(message)}$"):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(path) == before
+
+
 def test_vhir_config_takes_confirm_key():
     from vhir_cli.main import build_parser
 
