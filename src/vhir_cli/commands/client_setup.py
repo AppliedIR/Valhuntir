@@ -3009,6 +3009,8 @@ _OLD_RC = re.compile(  # an older install's lines, wherever they are
     r"# Valhuntir Platform|# ValiHuntIR Platform|export VHIR_(EXAMINER|CASES_DIR)=[^$]*$"
     r"|.*# vhir-(path|gateway-ca)\s*$"
 )
+_NODE = "NODE_EXTRA_CA_CERTS"  # Claude Code's CA, which the bash installer sets
+_OLD_NODE = re.compile(rf"(export {_NODE}=.*?)\s*{_CODEX_CA_MARK}\s*$")
 
 
 def _block_span(lines: list[str]) -> tuple[int, int]:
@@ -3019,9 +3021,14 @@ def _block_span(lines: list[str]) -> tuple[int, int]:
 
 
 def _our_ca(lines: list[str]) -> set[int]:
-    """vhir's CA lines: the block's, and an older install's (# vhir-gateway-ca)."""
+    """vhir's Codex CA lines: the block's, and an older install's (# vhir-gateway-ca);
+    never Claude Code's NODE_EXTRA_CA_CERTS line."""
     i, j = _block_span(lines)
-    old = {k for k, x in enumerate(lines) if x.rstrip().endswith(_CODEX_CA_MARK)}
+    old = {
+        k
+        for k, x in enumerate(lines)
+        if x.startswith("export CODEX_CA_") and x.rstrip().endswith(_CODEX_CA_MARK)
+    }
     return old | {k for k in range(i, j) if lines[k].startswith("export CODEX_CA_")}
 
 
@@ -3040,7 +3047,10 @@ def _rc_lines(rc: Path) -> list[str]:
 
 def _write_shell_block(examiner: str | None, ca: str | None) -> None:
     """Valhuntir's block, first in ~/.bashrc if bash is on PATH and ~/.zshenv if
-    zsh is: PATH and the values, single-quoted (None keeps one, "" drops it)."""
+    zsh is: PATH and the values, single-quoted (None keeps one, "" drops it).
+    Claude Code's CA line, if vhir wrote one (in a block, or an older install's
+    `# vhir-gateway-ca` line), stays in the block, naming ca when given; none
+    is added, and a line of the user's own is left alone."""
     if sys.platform == "win32":
         return
     shells = (("bash", ".bashrc"), ("zsh", ".zshenv"))
@@ -3070,6 +3080,8 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
             for x in _rc_lines(rc) if rc.exists() else []:
                 if x.startswith("export VHIR_CASES_DIR=") and _OLD_RC.match(x):
                     keep["VHIR_CASES_DIR"] = x.rstrip("\r\n") + "\n"
+                if m := _OLD_NODE.match(x):
+                    keep.setdefault(_NODE, m[1] + "\n")
     for rc in rcs:
         try:
             lines = _rc_lines(rc) if rc.exists() else []
@@ -3077,6 +3089,8 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
             cur = {**keep, **{x[7:].partition("=")[0]: x for x in lines[i:j]}}
             body = [cur.get(n, "") if v is None else f"export {n}={q(v)}\n"
                     for n, v in want.items() if v != ""]  # fmt: skip
+            if _NODE in cur:
+                body.append(f"export {_NODE}={q(ca)}\n" if ca else cur[_NODE])
             rest = [x for x in lines[:i] + lines[j:] if not _OLD_RC.match(x)]
             new = [f"{_BEGIN}\n", path, *body, f"{_END}\n", *rest]
             new = new if rc in blocks else rest
