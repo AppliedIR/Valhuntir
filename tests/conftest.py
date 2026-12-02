@@ -185,7 +185,7 @@ def venv_python_3_12(monkeypatch):
         update,
         "_venv_python_version",
         lambda python: ((3, 12, 3, "final", 0), "3.12.3"),
-        raising=False,
+        raising=True,
     )
 
 

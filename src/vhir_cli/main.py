@@ -767,6 +767,16 @@ def _warn_if_update_incomplete() -> None:
     git = manifest.get("git")
     commit = git.get("vhir", "") if isinstance(git, dict) else ""
     detail = []
+    run = "Run: vhir update"
+    old = sys.version_info[:2] < (3, 11) or sys.version_info.releaselevel != "final"
+    if old:  # vhir update refuses this environment: only setup-sift.sh moves it
+        import platform
+
+        run = (
+            f"Valhuntir's environment runs Python {platform.python_version()};"
+            " this release needs 3.11 or later."
+            " Run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+        )
     if state is not None:
         pending = state.get("status") == "pending"  # the gateway check didn't pass
         if pending:
@@ -780,13 +790,13 @@ def _warn_if_update_incomplete() -> None:
         )
         line = f"Your update to {__version__} didn't finish."
         # only vhir update clears the record: say so unless the fix already does
-        if not (pending and "vhir update" in str(state.get("fix") or "")):
-            line += " Run: vhir update"
+        if old or not (pending and "vhir update" in str(state.get("fix") or "")):
+            line += f" {run}"
     else:
         # No record that counts: an updater before 0.6.4.1 wrote updated_at
         # and no record. (Every updater 0.6.0-0.6.4 writes updated_at.)
         stale = "updated_at" in manifest
-        line = f"Your update to {__version__} has one step left. Run: vhir update"
+        line = f"Your update to {__version__} has one step left. {run}"
     if stale:
         bar = "=" * 72
         body = "\n".join(f"  {text}" for text in [line, *detail])

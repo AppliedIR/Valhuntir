@@ -10,6 +10,7 @@ command — they would need to re-run their client setup script.
 from __future__ import annotations
 
 import datetime
+import fcntl
 import importlib.metadata
 import json
 import os
@@ -337,8 +338,9 @@ def _module_installed(module: str) -> bool:
 
 
 # 0.6.9 is the first with --torch-backend, which the CPU PyTorch lock needs;
-# hash checks of the lock need 0.6.0.
-_UV_FLOOR = (0, 6, 9)
+# hash checks of the lock need 0.6.0; 0.8.0 is setup-sift.sh's floor, the first
+# with the private Python's --no-bin.
+_UV_FLOOR = (0, 8, 0)
 
 _TORCH_INDEX_HINT = (
     "  CPU PyTorch comes from download.pytorch.org; if you use a package mirror,"
@@ -367,8 +369,9 @@ def _check_uv_floor() -> None:
     if uv_version is None or uv_version < _UV_FLOOR:
         shown = ".".join(map(str, uv_version)) if uv_version else "unknown"
         human_steps.add(
-            f"uv {shown} is older than 0.6.9, which vhir update needs for"
-            " --torch-backend and hash checks.\n"
+            f"uv {shown} is older than 0.8.0, which vhir update needs for"
+            " --torch-backend and hash checks, and setup-sift.sh for its"
+            " private Python.\n"
             "Update it: uv self update   (or reinstall: "
             "curl -LsSf https://astral.sh/uv/install.sh | sh)",
         )
@@ -385,6 +388,121 @@ def _stop_part_way(args) -> NoReturn:
         f" vhir update{flag}",
     )
     sys.exit(1)
+
+
+# --- The venv's Python and ~/.vhir/install.lock -------------------------------
+# Only setup-sift.sh changes the venv's Python; update stops before the fetch
+# when the venv needs that, and holds install.lock for its whole run.
+
+_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
+LOCK_HELD = (
+    "Another Valhuntir install or update is running (~/.vhir/install.lock)."
+    " Let it finish, then re-run setup-sift.sh."
+)
+_LOCK_PID = "VHIR_INSTALL_LOCK_PID"  # the holder's pid, for the commands it runs
+_lock_fd: int | None = None
+
+
+def _venv_python_version(python: str) -> tuple[tuple, str] | None:
+    """(sys.version_info[:5], platform.python_version()) as `python` itself
+    reports them; None when it doesn't run."""
+    code = (
+        "import json, platform, sys;"
+        "print(json.dumps([list(sys.version_info[:5]), platform.python_version()]))"
+    )
+    try:
+        out = subprocess.run(
+            [python, "-I", "-c", code], capture_output=True, text=True, timeout=30
+        )
+        if out.returncode != 0:
+            return None
+        info, version = json.loads(out.stdout)
+        return tuple(info), str(version)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return None
+
+
+def _config_examiner() -> str:
+    """config.yaml's examiner, as setup-sift.sh writes it; "" when absent."""
+    try:
+        text = (Path.home() / ".vhir" / "config.yaml").read_text()
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key == "examiner":
+            return value.split(" #")[0].strip().strip("'\"")
+    return ""
+
+
+def _rerun(manifest: dict, source: Path, venv: str) -> str:
+    """The setup-sift.sh re-run with the install's own choices (never -y)."""
+    parts = [f"{source}/setup-sift.sh"]
+    if tier := manifest.get("tier"):
+        parts.append(f"--{tier}")
+    if examiner := _config_examiner():
+        parts.append(f"--examiner={examiner}")
+    if (torch := manifest.get("torch_variant")) in ("cpu", "gpu"):
+        parts.append(f"--{torch}")
+    if any(Path(venv).glob("lib/python*/site-packages/opensearch_mcp-*.dist-info")):
+        parts.append("--opensearch")
+    return " ".join(shlex.quote(p) for p in parts)
+
+
+def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
+    """Stop, changing nothing, unless the venv's python is final and 3.11+
+    and no setup-sift.sh rebuild was left unfinished."""
+    if (Path.home() / ".vhir" / "python-rebuild.json").exists():
+        _stop(
+            "A previous setup-sift.sh run stopped while rebuilding Valhuntir's"
+            " environment and it couldn't be put back automatically"
+            " (~/.vhir/python-rebuild.json). Nothing more was changed."
+            f" Re-run: {_SETUP}"
+        )
+    python = str(Path(venv) / "bin" / "python")
+    probe = _venv_python_version(python)
+    if probe is None:
+        _stop(
+            f"Valhuntir's environment Python ({python}) doesn't run."
+            f" Nothing was changed. Re-run: {_SETUP}"
+        )
+    info, version = probe
+    if info[3] != "final" or tuple(info[:2]) < (3, 11):
+        _stop(
+            f"This environment runs Python {version}; this release needs Python"
+            " 3.11 or later. Nothing was installed. To finish, run:"
+            f" {_rerun(manifest, source, venv)}: it moves Valhuntir's environment"
+            " to a private Python 3.12 and keeps your cases and settings."
+            " Running vhir update again prints this same step."
+        )
+
+
+def _take_install_lock() -> None:
+    """Hold install.lock until this run ends, on a descriptor the pulled code
+    inherits across the hand-over (same pid). A process this run starts sees
+    the holder's pid, not its own, so another update there stops."""
+    global _lock_fd
+    if os.environ.get(_LOCK_PID) == str(os.getpid()):
+        return  # handed over: the descriptor came with this process
+    lock = Path.home() / ".vhir" / "install.lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        _stop(LOCK_HELD)
+    os.set_inheritable(fd, True)
+    os.environ[_LOCK_PID] = str(os.getpid())
+    _lock_fd = fd
+
+
+def _release_install_lock() -> None:
+    global _lock_fd
+    if _lock_fd is not None:
+        os.close(_lock_fd)
+        _lock_fd = None
+    if os.environ.get(_LOCK_PID) == str(os.getpid()):
+        del os.environ[_LOCK_PID]
 
 
 def _check_lock(args, venv_python: str, checker: Path, lock: Path, mode: str) -> None:
@@ -1029,6 +1147,7 @@ def cmd_update(args, identity: dict) -> None:
     try:
         _update(args, identity, after_pull)
     finally:  # a successful exec never gets here: the new process prints it
+        _release_install_lock()
         human_steps.finish(terminal)
 
 
@@ -1078,6 +1197,9 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             "Virtual environment corrupted — python not found.\n"
             "Re-run setup-sift.sh to rebuild."
         )
+    if after_pull is None:  # the process that pulled checked it before the pull
+        _check_venv_python(manifest, source, venv)
+    _take_install_lock()  # released in cmd_update; kept across the hand-over
 
     # Verify uv is available (installed by setup-sift.sh)
     try:

@@ -92,7 +92,7 @@ def _venv_on(monkeypatch, py):
         asked.append(str(python))
         return py
 
-    monkeypatch.setattr(update, "_venv_python_version", probe, raising=False)
+    monkeypatch.setattr(update, "_venv_python_version", probe, raising=True)
     return asked
 
 
