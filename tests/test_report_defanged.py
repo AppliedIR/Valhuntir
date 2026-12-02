@@ -64,14 +64,27 @@ def test_a_url_is_written_defanged_before_its_own_host(case_dir, identity):  # n
     assert "evil-s.example.com" not in saved
 
 
-USERINFO = [  # the URL, its host, the URL as a report writes it
+HOSTILE = [  # the URL, its host, the URL as a report writes it
+    ("http://a@b.example@evil.example/x", "evil.example",
+     "hxxp://a@b[.]example@evil[.]example/x"),
+    ("http://user:p.a.ss@evil.example/", "evil.example",
+     "hxxp://user:p[.]a[.]ss@evil[.]example/"),
+    ("http://u:p@203.0.113.7:8080/x", "203.0.113.7",
+     "hxxp://u:p@203[.]0[.]113[.]7:8080/x"),
+    ("http://evil.example/u@x?from=a@b", "evil.example",
+     "hxxp://evil[.]example/u@x?from=a@b"),
+]  # fmt: skip
+HOSTILE_IDS = ["several-ats", "a-password-with-dots", "an-ipv4-host",
+               "an-at-only-in-the-path-and-query"]  # fmt: skip
+USERINFO = [
     ("http://user:pw@evil.example/x", "evil.example",
      "hxxp://user:pw@evil[.]example/x"),
     ("http://www.good.com:x@evil.example/", "evil.example",
      "hxxp://www[.]good[.]com:x@evil[.]example/"),
     ("http://host.example:8080/p", "host.example", "hxxp://host[.]example:8080/p"),
+    *HOSTILE,
 ]  # fmt: skip
-USERINFO_IDS = ["user-and-password", "a-host-in-the-userinfo", "a-port"]
+USERINFO_IDS = ["user-and-password", "a-host-in-the-userinfo", "a-port", *HOSTILE_IDS]
 
 
 @pytest.mark.parametrize("url,host,written", USERINFO, ids=USERINFO_IDS)
@@ -86,6 +99,28 @@ def test_a_urls_host_is_the_name_after_its_userinfo(  # noqa: F811
     saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
     assert f"Beacon {written} then {host.replace('.', '[.]')} again." in saved
     assert url not in saved and host not in saved
+
+
+def test_a_saved_report_holds_no_live_host_of_these_urls(case_dir, identity):  # noqa: F811
+    """End to end: the hostile URLs recorded as the case's IOC records and
+    cited with their hosts. The saved report holds no host of theirs live, nor
+    any name in a userinfo before the host."""
+    urls = [url for url, _, _ in HOSTILE]
+    text = f"Beacon {' '.join(urls)}; then evil.example and 203.0.113.7 again."
+    records = [
+        {"id": f"I-tester-{i:03}", "type": "url", "value": url, "status": "DRAFT",
+         "source_findings": ["F-tester-001"]}
+        for i, url in enumerate(urls, 1)
+    ]  # fmt: skip
+    finding = {**APPROVED, "observation": text, "iocs": []}
+    saved = _saved(
+        case_dir, identity, [finding], records, report_findings="F-tester-001"
+    )
+    for _, _, written in HOSTILE:
+        assert written in saved, written
+    assert "then evil[.]example and 203[.]0[.]113[.]7 again." in saved
+    for name in ("evil.example", "b.example", "203.0.113.7", "p.a.ss"):
+        assert name not in saved, name
 
 
 def test_the_block_writes_them_defanged_too(case_dir, identity):  # noqa: F811
