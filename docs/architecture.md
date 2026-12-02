@@ -322,20 +322,6 @@ Findings recorded via `record_finding()` are classified by provenance tier based
 --8<-- "diagrams/d-b-tool-call.mmd"
 ```
 
-Every tool call on sift-mcp and wintools-mcp follows the same pipeline:
-
-```text
-MCP tool call
-    → Denylist check (sift: 17 binaries; wintools: 20+)
-    → Catalog check (sift: optional enrichment; wintools: required allowlist)
-    → Argument sanitization (dangerous flags; wintools: shell metacharacters too)
-    → subprocess.run(shell=False)
-    → Parse output (CSV, JSON, text)
-    → FK enrichment (if cataloged)
-    → Response envelope (audit_id, caveats, discipline reminder)
-    → Audit entry (JSONL)
-```
-
 sift-mcp uses a denylist (block destructive commands, allow everything else). wintools-mcp uses a catalog allowlist (only cataloged tools can run). Both use `shell=False` with no shell interpretation.
 
 ## Adversarial Evidence Defense
