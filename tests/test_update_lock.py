@@ -403,7 +403,7 @@ def test_uv_older_than_0_8_0_is_refused_before_anything_is_pulled(
     if refused:
         assert exited is not None and exited.code == 1
         err = capsys.readouterr().err
-        assert "older than 0.8.0" in err
+        assert "older than 0.8.0" in err and "--torch-backend" in err
         assert not pulled and not _steps(calls)
     else:
         assert exited is None and pulled

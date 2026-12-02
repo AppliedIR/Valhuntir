@@ -51,6 +51,24 @@ SETUP_LINE = (
     "Valhuntir's environment runs Python {}; this release needs 3.11 or later."
     " Run: ~/.vhir/src/sift-mcp/setup-sift.sh"
 )
+NO_RUN = (
+    "Valhuntir's environment Python ({}) doesn't run. Nothing was changed."
+    " Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+)
+REBUILD_LEFT = (
+    "A previous setup-sift.sh run stopped while rebuilding Valhuntir's environment"
+    " and it couldn't be put back automatically (~/.vhir/python-rebuild.json)."
+    " Nothing more was changed. Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+)
+# What the process that pulled hands to the pulled code (--after-pull).
+HANDOFF = json.dumps(
+    {
+        "pre_update_git": {"sift-mcp": "v1", "vhir": "v1"},
+        "torch_record": "cpu",
+        "human_steps": [],
+        "restart_owed": False,
+    }
+)
 
 
 def _refusal(version, rerun):
@@ -221,7 +239,7 @@ def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu" in err, err
+    assert NO_RUN.format(box.home / "venv" / "bin" / "python") in err, err
 
 
 def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
@@ -243,7 +261,7 @@ def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu" in err, err
+    assert REBUILD_LEFT in err, err
     assert (box.home / ".vhir" / "python-rebuild.json").exists()  # setup's to clear
 
 
@@ -328,21 +346,30 @@ def test_the_pulled_code_goes_on_under_the_lock_it_inherited(
     fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
-    handoff = json.dumps(
-        {
-            "pre_update_git": {"sift-mcp": "v1", "vhir": "v1"},
-            "torch_record": "cpu",
-            "human_steps": [],
-            "restart_owed": False,
-        }
-    )
     try:
-        calls, exited = _update(box, after_pull=handoff)
+        calls, exited = _update(box, after_pull=HANDOFF)
     finally:
         os.close(fd)
     err = capsys.readouterr().err
     assert exited is None, err
     assert LOCK_HELD not in err, err
+
+
+@pytest.mark.parametrize("after_pull", [None, HANDOFF], ids=["update", "after-pull"])
+def test_a_process_update_started_finds_the_lock_held_and_stops(
+    box, capsys, monkeypatch, held, after_pull
+):
+    """A process update starts inherits VHIR_INSTALL_LOCK_PID, which names
+    update's pid, not its own. A `vhir update` run there (this process, with
+    its parent's pid in the variable, while the lock is held) is another
+    update: it stops before the fetch, as any other would."""
+    monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getppid()))
+    before = _tree(box.home / "venv")
+    calls, exited = _update(box, after_pull=after_pull)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    _changed_nothing(box, calls, before)
+    assert LOCK_HELD in err, err
 
 
 # --- The venv's python, asked ------------------------------------------------------
