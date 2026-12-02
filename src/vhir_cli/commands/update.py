@@ -452,7 +452,8 @@ def _path_flags(manifest: dict) -> list[str]:
 
 def _setup_rerun(manifest: dict) -> str:
     """The setup-sift.sh re-run with the install's own choices (never -y): its
-    tier, config.yaml's examiner, and the paths and port it was made with."""
+    tier, config.yaml's examiner, and the paths and port it was made with.
+    Every stop text here and the old-interpreter banner (main.py) print it."""
     from vhir_cli import sift_tools
 
     parts = []
