@@ -521,6 +521,21 @@ def _show_timeline(
             print(f"{tid:<20} {item_status:<10} {ts:<22} {desc}")
 
 
+def _hash_shown(case_dir: Path, raw) -> str:
+    """An entry's hash as shown; for one registered pending (a job id, no hash
+    yet), "hashing (job <id>)", or why its job ended without a result."""
+    from vhir_cli.commands.evidence import _listed
+
+    if not isinstance(raw, dict):
+        return "?"
+    e = display_safe(_listed(case_dir, raw))
+    if not e.get("sha256") and e.get("job_id"):
+        if e.get("hash_status") == "ERROR" and e.get("error"):
+            return str(e["error"])
+        return f"hashing (job {e['job_id']})"
+    return str(e.get("sha256", "?"))
+
+
 def _show_evidence(case_dir: Path) -> None:
     """Show evidence registry and integrity status."""
     evidence = _load_evidence(case_dir)
@@ -535,7 +550,7 @@ def _show_evidence(case_dir: Path) -> None:
     for raw in evidence:
         e = display_safe(raw)  # for printing inline
         print(f"\n  {e.get('path', '?')}")
-        print(f"    SHA256: {e.get('sha256', '?')}")
+        print(f"    SHA256: {_hash_shown(case_dir, raw)}")
         print(f"    Description: {indent_lines(raw.get('description', ''), ' ' * 17)}")
         print(
             f"    Registered: {e.get('registered_at', '?')} by {e.get('registered_by', '?')}"
