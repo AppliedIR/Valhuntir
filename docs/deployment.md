@@ -248,6 +248,9 @@ api_keys:
 | `SIFT_TIMEOUT` | `600` | Default command timeout (seconds) |
 | `SIFT_TOOL_PATHS` | (none) | Extra binary search paths (colon-separated) |
 | `SIFT_HAYABUSA_DIR` | `/opt/hayabusa` | Hayabusa install location |
+| `SIFT_MAX_OUTPUT` | `52428800` (50 MiB) | Most bytes of a run's output held in memory; with no kept output (no case, no save_output) the run stops there |
+| `SIFT_DISK_FLOOR` | `2147483648` (2 GiB) | Free bytes kept on a kept output's filesystem: its writing stops, and the run is stopped, below it |
+| `SIFT_MAX_SAVED` | `21474836480` (20 GiB) | Most bytes of one run's kept output: past it the run is stopped, and the bytes kept (exactly this many) stay with their sha256 |
 | `VHIR_CASE_DIR` | (none) | Active case directory (falls back to `~/.vhir/active_case`) |
 | `VHIR_CASES_DIR` | (none) | Root directory containing all cases |
 | `VHIR_EXAMINER` | (none) | Examiner identity |
