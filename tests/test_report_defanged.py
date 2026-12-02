@@ -143,9 +143,30 @@ def test_a_url_nested_in_a_urls_path_or_query_is_written_defanged(  # noqa: F811
     assert not re.search(r"(?i)https?://", line), line
 
 
+UNREAD = [  # a URL IOC whose host can't be read, the IOC as a report writes it
+    ("http://:p@bank.example/", "hxxp://:p@bank[.]example/"),
+    ("http:///evil.example/?u=http://bank.example",
+     "hxxp:///evil[.]example/?u=hxxp://bank[.]example"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("url,written", UNREAD, ids=["an-empty-user", "three-slashes"])
+def test_a_url_whose_host_cant_be_read_is_written_defanged(  # noqa: F811
+    case_dir, identity, url, written  # noqa: F811
+):  # fmt: skip
+    """A recorded URL is a link even when its host can't be read: every scheme
+    in it is written hxxp(s), and every dot [.]. No live scheme is left."""
+    finding = {**APPROVED, "observation": f"Beacon {url} then.", "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert f"Beacon {written} then." in saved
+    line = saved.split("Beacon ", 1)[1].split(" then.", 1)[0]
+    assert not re.search(r"(?i)https?://", line), line
+
+
 def test_2000_nested_urls_save_defanged_in_time(case_dir, identity):  # noqa: F811
     """A value is evidence: a deep one can't crash or stall a save. 2000 nested
-    URLs, each written defanged, in under 10 s."""
+    URLs, each written defanged. The 10 s bound is a tripwire for recursion or
+    a blowup, not a proof the pass is linear."""
     nested = "".join(f"http://n{i}.example/?u=" for i in range(2000))
     written = "".join(f"hxxp://n{i}[.]example/?u=" for i in range(2000))
     url = f"http://evil.example/r?u={nested}"
