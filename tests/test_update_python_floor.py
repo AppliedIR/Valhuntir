@@ -9,8 +9,9 @@ nothing, and says what finishes the update: the lock text, or the
 setup-sift.sh re-run with the install's own choices (never -y). Otherwise it
 holds install.lock for its whole run, across the hand-over to the pulled code.
 
-The banner every other vhir command prints names setup-sift.sh in place of
-`vhir update` while the interpreter is older than 3.11 or a pre-release.
+The banner every other vhir command prints names the same setup-sift.sh
+re-run in place of `vhir update` while the interpreter is older than 3.11 or a
+pre-release.
 """
 
 from __future__ import annotations
@@ -747,15 +748,30 @@ def test_the_banner_names_setup_sift_on_an_old_or_pre_release_python(
     assert "Run: vhir update" not in err, err
 
 
-def test_the_banner_names_the_install_s_own_setup_sift(tmp_path, capsys):
-    src = tmp_path / "opt" / "vhir src"
-    test_update_reexec._manifest(tmp_path, source=str(src))
+def test_the_banner_carries_the_stop_texts_re_run_on_a_custom_venv_install(
+    tmp_path, capsys
+):
+    """The same re-run as update's stop texts: the install's own setup-sift.sh,
+    tier, examiner, and --install-dir, --venv and --port off their defaults."""
+    src = tmp_path / "opt" / "vhir src"  # a space: quoted for the shell
+    venv = tmp_path / "opt" / "venv"
+    test_update_reexec._manifest(
+        tmp_path, source=str(src), venv=str(venv), gateway_port=4600, tier="custom"
+    )
+    (tmp_path / ".vhir" / "config.yaml").write_text("examiner: alice\n")
     test_update_reexec._state(
         tmp_path, version="", status="pending", reason="The update stopped part-way."
     )
     err = _banner(tmp_path, capsys, PY310)
-    setup = shlex.quote(f"{src}/setup-sift.sh")
-    assert SETUP_LINE.format("3.10.12", setup) in err, err
+    rerun = " ".join(
+        [
+            shlex.quote(f"{src}/setup-sift.sh"),
+            "--custom --examiner=alice",
+            shlex.quote(f"--install-dir={src}"),
+            f"--venv={venv} --port=4600",
+        ]
+    )
+    assert SETUP_LINE.format("3.10.12", rerun) in err, err
 
 
 @pytest.mark.parametrize("kind", ["pending", "stale completed", "no record"])
