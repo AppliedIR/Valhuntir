@@ -30,6 +30,7 @@ import yaml
 from tests import health_stand_in
 from tests.health_stand_in import T0
 from vhir_cli.commands import join
+from vhir_cli.gateway import RECONNECT_HINT as HINT
 
 TOKEN = "vhir_gw_" + "1" * 24
 RERUN = "Then run `vhir setup join-code` again."
@@ -40,7 +41,6 @@ RESTART_FAILED_FIX = (
 )
 REFUSED_REASON = "nothing answered on port 4508 (refused)"
 REFUSED_FIX = "start the gateway: systemctl --user restart vhir-gateway"
-HINT = "run /mcp in each (or restart it)"
 
 
 def _passes_after(seconds):

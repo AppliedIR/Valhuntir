@@ -13,6 +13,7 @@ import importlib.util
 import json
 from pathlib import Path
 
+from vhir_cli import gateway
 from vhir_cli.commands import client_setup as cs
 from vhir_cli.commands import service
 
@@ -46,8 +47,17 @@ def test_local_setup_keeps_a_starting_backend_and_names_only_the_stopped(
     monkeypatch.setenv("HOME", str(tmp_path))
     assert Path.home() == tmp_path
     (tmp_path / ".vhir").mkdir()
-    seen = {}
-    monkeypatch.setattr(cs, "_discover_services", lambda url, token: SERVICES)
+    seen, asked, given = {}, [], []
+
+    def discover(base_url, token, ssl_ctx=None):
+        asked.append(base_url)
+        return SERVICES
+
+    def generate(client, servers, examiner, gateway=None):
+        seen.update(servers)
+        given.append(gateway)
+
+    monkeypatch.setattr(cs, "_discover_services", discover)
     monkeypatch.setattr(cs, "_read_local_token", lambda: None)
     monkeypatch.setattr(
         importlib.util,
@@ -56,9 +66,7 @@ def test_local_setup_keeps_a_starting_backend_and_names_only_the_stopped(
             None if name == "opensearch_mcp" else REAL_FIND_SPEC(name, *a, **k)
         ),
     )
-    monkeypatch.setattr(
-        cs, "_generate_config", lambda client, servers, ex: seen.update(servers)
-    )
+    monkeypatch.setattr(cs, "_generate_config", generate)
     args = argparse.Namespace(
         client="claude-code", sift=None, windows=None, windows_token=None,
         remnux=None, remnux_token=None, examiner="steve", no_mslearn=True,
@@ -66,6 +74,8 @@ def test_local_setup_keeps_a_starting_backend_and_names_only_the_stopped(
     )  # fmt: skip
     cs._setup_client(args, {"examiner": "steve"})
     err = capsys.readouterr().err
+    assert len(asked) == 1 and asked[0], asked
+    assert given == asked, (given, asked)  # the gateway url reaches the config
     assert "forensic-mcp" in seen and "forensic-rag-mcp" in seen
     assert "sift-mcp" not in seen
     assert "1 backend(s) not started and excluded from config: sift-mcp" in err
@@ -82,10 +92,19 @@ def test_codex_names_only_the_backends_not_started(capsys):
 def test_remote_setup_keeps_a_starting_backend(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
-    monkeypatch.setattr(
-        cs, "_probe_health_with_auth", lambda *a, **k: {"status": "starting"}
-    )
-    monkeypatch.setattr(cs, "_discover_services", lambda url, token: SERVICES)
+    ctx, calls = object(), []  # the remote setup's verifying context
+
+    def probe(base_url, token, ssl_ctx=None):
+        calls.append(("probe", base_url, token, ssl_ctx))
+        return {"status": "starting"}
+
+    def discover(base_url, token, ssl_ctx=None):
+        calls.append(("discover", base_url, token, ssl_ctx))
+        return SERVICES
+
+    monkeypatch.setattr(gateway, "remote_ssl_context", lambda: ctx)
+    monkeypatch.setattr(cs, "_probe_health_with_auth", probe)
+    monkeypatch.setattr(cs, "_discover_services", discover)
     monkeypatch.setattr(cs, "_save_gateway_config", lambda *a: None)
     args = argparse.Namespace(
         client="claude-code", sift="https://sift.example.com:4508", windows=None,
@@ -94,6 +113,8 @@ def test_remote_setup_keeps_a_starting_backend(tmp_path, monkeypatch, capsys):
     )  # fmt: skip
     cs._cmd_setup_client_remote(args, {"examiner": "testuser"})
     out = capsys.readouterr().out
+    url, token = "https://sift.example.com:4508", "vhir_gw_abc123"
+    assert calls == [(c, url, token, ctx) for c in ("probe", "discover")], calls
     servers = json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]
     assert "forensic-mcp" in servers and "forensic-rag-mcp" in servers
     assert "sift-mcp" not in servers

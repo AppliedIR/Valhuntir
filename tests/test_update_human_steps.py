@@ -44,7 +44,15 @@ import pytest
 import vhir_cli
 from tests import test_update_lock
 from tests.stub_check import stub, stub_check  # noqa: F401 (the fixture)
-from vhir_cli import approval_auth, controls, credentials, human_steps, keys, sift_tools
+from vhir_cli import (
+    approval_auth,
+    controls,
+    credentials,
+    gateway,
+    human_steps,
+    keys,
+    sift_tools,
+)
 from vhir_cli import main as main_mod
 from vhir_cli.commands import client_setup, codex_controls, join, setup
 from vhir_cli.commands import update as upd
@@ -897,7 +905,7 @@ ENDS = {
         ["takes effect at the next gateway restart"],
     ),
     "restart_llm": (dict(), ["Restart your LLM client"]),
-    "reconnect": (dict(), ["run /mcp in each"]),
+    "reconnect": (dict(), [gateway.RECONNECT_HINT]),  # gateway.py's words
     "share_rejoin": (dict(share=True), ["Join wintools again"]),
     "sift_tools": (dict(hayabusa=True), ["run `vhir setup hayabusa`"]),
     "key_none": (dict(), ["set one with `vhir config --setup-password`"]),
