@@ -397,8 +397,9 @@ def _stop_part_way(args) -> NoReturn:
 
 
 # --- The venv's Python and ~/.vhir/install.lock -------------------------------
-# Only setup-sift.sh changes the venv's Python; update stops before the fetch
-# when the venv needs that, and holds install.lock for its whole run.
+# Only setup-sift.sh changes the venv's Python. update takes install.lock
+# first and holds it for its whole run, then stops before the fetch when the
+# venv needs setup-sift.sh.
 
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
@@ -1182,9 +1183,11 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             "Virtual environment corrupted — python not found.\n"
             "Re-run setup-sift.sh to rebuild."
         )
+    # Held until the process ends, across the hand-over. Taken before the venv
+    # is asked: while setup-sift.sh holds it, the venv may be mid-rebuild.
+    _take_install_lock()
     if after_pull is None:  # the process that pulled checked it before the pull
         _check_venv_python(manifest, source, venv)
-    _take_install_lock()  # held until the process ends, across the hand-over
 
     # Verify uv is available (installed by setup-sift.sh)
     try:
