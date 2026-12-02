@@ -921,7 +921,7 @@ def verify_case(
     if registry is None:  # the keys files here: what is held here
         registry = keys_registry({str(ln.obj.get("examiner")) for ln in every_line})
 
-    def held(examiner: str, fp: str) -> bool:
+    def held_here(examiner: str, fp: str) -> bool:
         return _held(registry, examiner, fp)
 
     def pinned(ln: Line) -> bool:
@@ -1031,7 +1031,7 @@ def verify_case(
         if len(by_key) < 2:
             continue
         pinned_fps = {p.fingerprint for p in pins if p.examiner == ex}
-        if all(fp in pinned_fps or held(ex, fp) for fp in by_key):
+        if all(fp in pinned_fps or held_here(ex, fp) for fp in by_key):
             continue
         firsts = sorted(
             (min(ln.seq for ln in lines), lines[0].chain, fp)
@@ -1094,7 +1094,7 @@ def verify_case(
                 v.status == "VALID"
                 and line is not None
                 and not pinned(line)
-                and not held(str(line.obj.get("examiner")), line.fp)
+                and not held_here(str(line.obj.get("examiner")), line.fp)
             ):
                 v.status = "UNANCHORED"
                 v.detail.append(
