@@ -290,6 +290,14 @@ if $UNINSTALL; then
     # Valhuntir's shell block and an older install's lines, from every shell file
     for rc in "$HOME/.bashrc" "$HOME/.zshenv" "$HOME/.zshrc"; do
         [[ -f "$rc" ]] || continue
+        # a BEGIN with no END would take every line after it: leave that file
+        n=$(awk '/^# BEGIN Valhuntir managed block/ && !s { s = 1; n = NR }
+            s && /^# END Valhuntir managed block/ { s = 0 }
+            END { if (s) print n }' "$rc")
+        if [[ -n "$n" ]]; then
+            warn "$rc line $n: '# BEGIN Valhuntir managed block' has no END line: this file is left unchanged; remove the block by hand"
+            continue
+        fi
         tmp=$(mktemp)
         awk '/^# BEGIN Valhuntir managed block/ { s = 1 }
             !s && !/  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$|# Valhuntir Platform|# vhir-path$|register-python-argcomplete vhir/
