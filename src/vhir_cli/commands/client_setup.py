@@ -2334,7 +2334,7 @@ CODEX_VERSION_TIMEOUT = 10  # seconds; a placeholder until measured on a bed
 
 CODEX_PROVIDER = "valhuntir-local"
 NO_RESPONSES = "  Codex needs the Responses API (/v1/responses); {} does not serve it."
-NEEDS_KEY = "  {} requires a key; Valhuntir 0.6.6.2 does not set one (docs/codex.md)."
+NEEDS_KEY = "  {} requires a key; Valhuntir does not set one (docs/codex.md)."
 NO_WINDOW = (
     "No context window for {0} from {1}: rerun with --model-context-window "
     "{0}=TOKENS (docs/codex.md, 'Measuring the context window')."
