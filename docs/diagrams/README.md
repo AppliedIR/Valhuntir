@@ -53,6 +53,11 @@ The committed images were made this way:
   Its `dist/mermaid.min.js` has sha256
   `581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8`.
 - Browser: chrome-headless-shell, Google Chrome for Testing 159.0.8154.6, offline.
+- Seed: `mermaid-config.json` sets `handDrawnSeed` to 1. Mermaid draws some
+  shapes, such as the rounded person nodes, with a randomized path; the
+  default seed, 0, picks a new random seed on every render, so the same source
+  gave different files. With a fixed seed those paths are drawn from the same
+  seed on every render.
 - Config: `mermaid-config.json`, passed whole to `mermaid.initialize()`, with
   `startOnLoad: false` and `securityLevel: "strict"` added.
 - SVG: in a page that loads `mermaid.min.js`, read the `.mmd` source and call

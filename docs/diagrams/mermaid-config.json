@@ -1,5 +1,6 @@
 {
   "theme": "base",
+  "handDrawnSeed": 1,
   "themeVariables": {
     "fontSize": "18px",
     "fontFamily": "Helvetica, Arial, sans-serif",
