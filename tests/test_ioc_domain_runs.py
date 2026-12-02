@@ -129,6 +129,22 @@ def test_a_cut_at_a_dot_or_dash_over_506_gives_the_part_in_the_piece():
     assert _domains("-" * 241 + DOTTED + "-" * 300) == ["sub.evil.com"]
 
 
+# A domain wholly within a piece past 506, where the piece's first match runs
+# on to its inner edge: one shape (the head's match runs to ".cc" at the cut,
+# the whole text backs off to evil.com) and its tail twin (the tail's match
+# starts at the cut inside the a's, the whole text starts at the dash)
+WITHIN = [
+    ("evil.com." + "a" * 241 + ".cc" + "x" * 300, ["evil.com"]),
+    ("_" + "a" * 300 + "-evil.com" + "-" * 200, ["-evil.com"]),
+]
+
+
+@pytest.mark.parametrize(("text", "want"), WITHIN)
+def test_a_domain_wholly_within_a_piece_is_read_as_the_whole_text(text, want):
+    assert len(re.search(r"[A-Za-z0-9.-]{507,}", text)[0]) > 506
+    assert _domains(text) == want == _whole(text)
+
+
 # The shapes the rows name, and the mirror: a domain glued to a run of 254+, read
 # whole up to 506 and in its ends past it
 GLUED = [
