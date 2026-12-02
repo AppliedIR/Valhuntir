@@ -265,12 +265,17 @@ def save_record(case_dir: Path, path: Path) -> dict:
     """The result_summary both writers of a report record (save_report and
     `vhir report --save`): the saved file's path relative to the case's
     reports/ folder ("../<name>" for a file outside it, so a record never
-    names a file other than the one written) and the SHA-256 of the file as
-    written."""
+    names a file other than the one written), and the SHA-256 and size in
+    bytes of the file as written (list_reports compares sizes first)."""
     resolved = path.resolve()
     name = Path(os.path.relpath(resolved, (case_dir / "reports").resolve()))
-    sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
-    return {"status": "saved", "filename": name.as_posix(), "sha256": sha256}
+    data = resolved.read_bytes()
+    return {
+        "status": "saved",
+        "filename": name.as_posix(),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
+    }
 
 
 def _record_save(case_dir: Path, out: Path) -> None:
