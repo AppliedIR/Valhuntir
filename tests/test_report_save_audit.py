@@ -54,6 +54,7 @@ def test_r7b_a_cli_save_writes_one_audit_entry_with_the_file_s_sha256(
         "status": "saved",
         "filename": f"{route}.txt",
         "sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
+        "size_bytes": saved.stat().st_size,
     }
     assert e["ts"]
 
