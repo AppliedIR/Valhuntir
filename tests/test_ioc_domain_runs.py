@@ -88,9 +88,7 @@ CUT = [
 
 
 @pytest.mark.parametrize(("text", "want"), CUT)
-def test_a_domain_across_an_edge_of_a_run_up_to_506_reads_as_the_whole_text(
-    text, want
-):
+def test_a_domain_across_an_edge_of_a_run_up_to_506_reads_as_the_whole_text(text, want):
     assert 254 <= len(re.search(r"[A-Za-z0-9.-]{254,}", text)[0]) <= 506
     assert _domains(text) == want == _whole(text)
 
