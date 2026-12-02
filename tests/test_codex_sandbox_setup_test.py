@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import errno
 import json
+import shlex
 import socket
 import time
 import types
@@ -172,6 +173,36 @@ def test_outside_codex_s_sandbox_setup_test_checks_everything_as_before(
     assert box.urlopen == 30 and "Gateway: OFFLINE" in out
     assert ("AppArmor" in out) is (box.sysctl == "1")
     assert ("can't start" in out) is (box.sysctl == "1")
+
+
+@pytest.mark.parametrize("box", ["1"], indirect=True)
+def test_the_apparmor_fix_names_the_install_s_own_setup_re_run(
+    box, monkeypatch, capsys, tmp_path
+):
+    """Rev 5: a bare setup-sift.sh on a custom venv and port install would
+    install to the defaults; the line names the install's own re-run."""
+    src, venv = tmp_path / "src" / "sift-mcp", "/srv/my venv"
+    vhir = tmp_path / "home" / ".vhir"
+    (vhir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "clients": ["codex"],
+                "tier": "custom",
+                "source": str(src),
+                "venv": venv,
+                "gateway_port": 5000,
+            }
+        )
+    )
+    (vhir / "config.yaml").write_text("examiner: alice\n")
+    monkeypatch.delenv(VAR, raising=False)
+    monkeypatch.setattr("socket.socket", _socket("allowed"))
+    setup._run_connectivity_test()
+    out = capsys.readouterr().out
+    flags = ["--custom", "--examiner=alice", f"--install-dir={src}", f"--venv={venv}"]
+    rerun = shlex.join([f"{src}/setup-sift.sh", *flags, "--port=5000"])
+    assert f"    If no profile exists, re-run: {rerun}\n" in out, out
+    assert "re-run setup-sift.sh" not in out
 
 
 def test_the_userns_notice_is_never_in_the_state_lines_in_codex_s_sandbox(
