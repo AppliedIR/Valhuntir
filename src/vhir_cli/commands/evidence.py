@@ -1204,6 +1204,7 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
 
     results = []
     changed = []  # pending entries given their hash or a new job: written
+    completing = []  # the results of those, until the write says which landed
 
     for entry in files:
         notes = [entry[k] for k in ("hash_note", "derivation_note") if entry.get(k)]
@@ -1248,6 +1249,7 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
             results.append(result)
             if done:
                 changed.append(entry)
+                completing.append(result)
             continue
 
         try:
@@ -1278,7 +1280,13 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
         )
 
     if changed:
-        _write_changed(case_dir, changed)
+        stored = _write_changed(case_dir, changed)
+        for r in completing:  # another verify completed it first: its hash stands
+            kept = stored.get(r["path"])
+            if r["status"] == "OK" and kept and kept != r["actual_hash"]:
+                r.update(status="MODIFIED", expected_hash=kept)
+                r["notes"] = [f"another verify completed it first with {kept}; "
+                              f"these bytes hash to {r['actual_hash']}"]  # fmt: skip
     # a registered file's notes on its result (a folder's are set above)
     file_notes = {str(Path(e.get("path", ""))): [e[k] for k in ("hash_note", "derivation_note")
                   if e.get(k)] for e in files if e.get("kind") != "folder"}  # fmt: skip
@@ -1301,24 +1309,32 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
     return summary
 
 
-def _write_changed(case_dir: Path, changed: list[dict]) -> None:
+def _write_changed(case_dir: Path, changed: list[dict]) -> dict[str, str]:
     """The pending entries a verify changed (completed, or given a new job's
     id), written into evidence.json as it is now: read again under the lock,
     each replaces the entry of its path while that is still pending. One
     completed or removed meanwhile stays as it is, and so does every other
-    entry, a registration made while verify hashed included."""
+    entry, a registration made while verify hashed included. Returns the
+    hash already stored, by path, for each of ours that found its entry
+    completed meanwhile: ours wasn't stored."""
     from vhir_cli.case_io import _atomic_write
 
     reg_file = case_dir / "evidence.json"
     ours = {e.get("path"): e for e in changed}
+    stored: dict[str, str] = {}
     with _registry_lock(case_dir):
         registry = json.loads(read_regular(reg_file).decode())
         files = registry.get("files", [])
         for i, e in enumerate(files):
             mine = ours.get(e.get("path"))
-            if mine is not None and e.get("kind") != "folder" and not e.get("sha256"):
+            if mine is None or e.get("kind") == "folder":
+                continue
+            if not e.get("sha256"):
                 files[i] = mine
+            elif mine.get("sha256"):
+                stored[e["path"]] = e["sha256"]
         _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+    return stored
 
 
 def _verify_folder(case_dir: Path, entry: dict, hasher) -> list[dict]:
