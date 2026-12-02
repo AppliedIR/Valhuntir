@@ -399,6 +399,41 @@ def test_a_held_lock_stops_update_with_a_rebuild_left_with_the_lock_text(
     assert (box.home / ".vhir" / "python-rebuild.json").exists()
 
 
+CORRUPTED = "Virtual environment corrupted — python not found."
+
+
+def test_a_held_lock_stops_update_mid_rebuild_with_the_lock_text(
+    box, capsys, monkeypatch, held
+):
+    """Between setup-sift.sh moving the venv aside and `uv venv` making the new
+    one, the venv has no python: the lock text, not the corrupted one."""
+    asked = _venv_on(monkeypatch, PY312)
+    old = box.home / "venv.old-py310-20261202T000000Z"
+    (box.home / "venv").rename(old)
+    before = _tree(old)
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    assert LOCK_HELD in err and CORRUPTED not in err, err
+    assert asked == [] and not (box.home / "venv").exists()
+    assert _tree(old) == before
+    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+
+
+def test_a_venv_with_no_python_stops_update_after_taking_the_lock(
+    box, capsys, monkeypatch
+):
+    _venv_on(monkeypatch, PY312)
+    (box.home / "venv" / "bin" / "python").unlink()
+    calls, exited = _update(box, manifest=_install(box))
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    assert CORRUPTED in err, err
+    # held by this process until teardown: taken before the venv was checked
+    assert _held_elsewhere(box.home / ".vhir" / "install.lock")
+    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+
+
 def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):
     lock = box.home / ".vhir" / "install.lock"
     seen = {}
