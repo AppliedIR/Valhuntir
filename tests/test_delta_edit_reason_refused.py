@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from vhir_cli import ledger
+from vhir_cli import decide, ledger
 from vhir_cli.commands import approve as A
 from vhir_cli.ledger_verify import verify_case
 
@@ -110,6 +110,24 @@ def test_a_whitespace_only_reason_on_an_edit_is_refused_as_a_reason(
     assert _state(case) == before, "an edit with a blank reason signed or wrote"
     assert "an edit can't carry rejection_reason" in out, out
     assert _item(case)["rejection_reason"] == "noise"
+    assert verify_case(case).exit_code == 0
+
+
+def test_a_signed_edit_writes_no_reason_even_if_one_reaches_the_writer(
+    case,  # noqa: F811
+):
+    """Behind the refusals: only a reject decision writes its reason."""
+    _approve_reject(case, "F-steve-002", "noise")
+    loaded = _item(case)
+    item = {**json.loads(json.dumps(loaded)), "title": "Other host"}
+    mods = {"title": {"original": "Other", "modified": "Other host"}}
+    d = decide.Decision(item, "finding", "edit", "REJECTED", loaded=loaded,
+                        reason="confirmed benign by IT", modifications=mods)  # fmt: skip
+    decide.sign_and_commit(case, IDENT, [d], [])
+    line = _lines()[-1]
+    assert (line["decision"], "rejection_reason" in line) == ("edit", False), line
+    after = _item(case)
+    assert (after["title"], after["rejection_reason"]) == ("Other host", "noise")
     assert verify_case(case).exit_code == 0
 
 
