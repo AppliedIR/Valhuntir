@@ -294,7 +294,7 @@ cases/INC-2026-0219/
 
 ### SIFT Workstation
 
-Requires Python 3.10+ and sudo access. The installer handles everything: MCP servers, gateway, vhir CLI, the signed decision ledger and signing-key folders, examiner identity, and LLM client configuration. When you select Claude Code, additional forensic controls are deployed (kernel-level sandbox, case data deny rules, PreToolUse guard hook, PostToolUse audit hook, provenance enforcement, signed human approval). Other clients get MCP config only.
+Requires Python 3.11+ and sudo access. The installer handles everything: MCP servers, gateway, vhir CLI, the signed decision ledger and signing-key folders, examiner identity, and LLM client configuration. When you select Claude Code, additional forensic controls are deployed (kernel-level sandbox, case data deny rules, PreToolUse guard hook, PostToolUse audit hook, provenance enforcement, signed human approval). Other clients get MCP config only.
 
 **Quick** — Core platform only, no databases (~70 MB):
 
