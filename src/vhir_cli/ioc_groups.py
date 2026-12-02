@@ -48,17 +48,43 @@ def _sentence_end(value: str) -> str:
     return value
 
 
+# The characters a domain match is made of: it never spans any other, so it
+# lies within one run of these. The longest name DNS carries is 253 of them
+# (RFC 1035: 255 octets on the wire), so a longer run is not one name, and no
+# domain is read in it
+_DOMAIN_RUN = re.compile(r"[A-Za-z0-9.-]+")
+_DNS_NAME_MAX = 253
+
+
+def _domains(pattern: str, text: str) -> list[str]:
+    """re.findall(pattern, text) for the Domain pattern, read one run at a
+    time (_DOMAIN_RUN) with the character either side of it, which its \\b
+    reads, so each run of at most _DNS_NAME_MAX characters gives the matches
+    the whole text does there. A longer run gives none. Each run is read once
+    and has a bounded length, so the time is linear in the text's length: the
+    whole text read at once is quadratic on a long dotted run that never
+    reaches a TLD (every start tries every dot after it)."""
+    found = []
+    for run in _DOMAIN_RUN.finditer(text):
+        start, end = run.span()
+        if end - start <= _DNS_NAME_MAX:
+            found += re.findall(pattern, text[max(start - 1, 0) : end + 1])
+    return found
+
+
 def text_iocs(text: str) -> list[tuple[str, str]]:
     """(label, value) for each IOC the text names, by the patterns in order.
     Defanged indicators are read live; a hash or domain is lowercased, a path
     loses the punctuation that ends its sentence, and a 0., 127. or 255.
-    address is left out."""
+    address is left out. A domain is read as _domains reads it, as
+    report-mcp's _text_iocs does."""
     # Analysts habitually defang indicators in notes; every pattern matches
     # the live form only, so normalise before matching.
     text = refang(text)
     found = []
     for label, pattern in PATTERNS:
-        for v in re.findall(pattern, text):
+        values = _domains(pattern, text) if label == "Domain" else None
+        for v in re.findall(pattern, text) if values is None else values:
             if label == "IPv4":
                 if not v.startswith(("0.", "127.", "255.")):
                     found.append((label, v))
