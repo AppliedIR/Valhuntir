@@ -157,7 +157,7 @@ vhir review --verify --mine              # Show only your items
 | `--evidence` | Show evidence integrity |
 | `--iocs` | Show the case's IOC records grouped by their status, then values named in findings that no IOC record holds |
 | `--withdrawn` | Show candidate findings withdrawn after challenge, with the evidence |
-| `--verify` | Verify every signed decision against the case (no other option needed). No passphrase or terminal needed. Exit 0: every approved item verifies (or was approved before 0.6.4), with no failure; 2: a failure; 5: a usage error. Prints every signing key with its full fingerprint and each chain's head, and "anchored" or "Not anchored" |
+| `--verify` | Verify every signed decision against the case (no other option needed). No passphrase or terminal needed. Exit 0: every approved item verifies (or was approved before 0.6.4), with no failure; 2: a failure; 3: no failure, but at least one item reads UNANCHORED (signed by a key that isn't held here or pinned with `--expect-key`); 5: a usage error. Prints every signing key with its full fingerprint and each chain's head, and "anchored" or "Not anchored" |
 | `--expect-key` | `NAME=SHA256:<fingerprint>[:FROM-TO]`: a fingerprint you kept off this machine (repeatable) |
 | `--expect-head` | `[CHAIN@]SEQ:HASH`: a head you kept off this machine (repeatable) |
 | `--ledger` | Verify against this chain copy instead of the box's ledger and the case's copies (repeatable) |
@@ -520,7 +520,7 @@ vhir restore /path/to/backup/... --target /cases/INC-1   # Restore here, without
 | `--skip-ledger` | Skip restoring the case's 0.6 approval records to this box |
 | `--target DIR` | Restore into `DIR` instead of being asked. Required without a terminal |
 
-Restore asks `Restore case <id> to [<folder it was backed up from>]:`; Enter accepts that folder, or type another path. Without a terminal (scripts, agents), `--target` is required and restore refuses without it. If the folder holds an interrupted restore (`.restore-in-progress`), restore names it and asks before removing it, defaulting to no; without a terminal it refuses, and you remove the folder yourself. An existing folder without that marker is never overwritten. If the folder can't be created (permission denied), prints exact `mkdir`/`chown` commands to fix it. Never auto-activates the case — prints activation instructions after restore. No credential is restored: each signing key the case's chains hold that this box doesn't is added as a retired public key ("KEY ADDED"), so the case verifies here; a chain of another case is refused. Examiners enrol on this box with `vhir config --setup-password`.
+Restore asks `Restore case <id> to [<folder it was backed up from>]:`; Enter accepts that folder, or type another path. Without a terminal (scripts, agents), `--target` is required and restore refuses without it. If the folder holds an interrupted restore (`.restore-in-progress`), restore names it and asks before removing it, defaulting to no; without a terminal it refuses, and you remove the folder yourself. An existing folder without that marker is never overwritten. If the folder can't be created (permission denied), prints exact `mkdir`/`chown` commands to fix it. Never auto-activates the case — prints activation instructions after restore. No credential is restored: each signing key the case's chains hold that this box doesn't is added as a retired public key ("KEY ADDED"), so the case's lines verify here; the items such a key signed read UNANCHORED until its examiner confirms it with `vhir config --confirm-key`. A chain of another case is refused. Examiners enrol on this box with `vhir config --setup-password`.
 
 ## Execution
 
@@ -657,7 +657,10 @@ vhir config --setup-password           # Passphrase and signing key (at least 8 
 vhir config --reset-password           # Change the passphrase (same key, requires the current one)
 vhir config --forgot-password          # New key under a new passphrase; the old key is kept as retired
 vhir config --upgrade-key              # Signing key for a 0.6 passphrase (prints the fingerprint if you have one)
+vhir config --confirm-key              # Confirm a key restored from a backup as yours (needs a terminal)
 ```
+
+`--confirm-key` lists each of your keys that a restore added and that isn't confirmed yet, with the cases it signed on this box. Type the fingerprint you recorded, then your passphrase. The key is then held here, and the items it signed verify as VALID instead of UNANCHORED. It needs a terminal (`/dev/tty`); without one, or with a fingerprint that doesn't match, nothing changes.
 
 ## Join (Remote Setup)
 

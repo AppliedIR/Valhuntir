@@ -84,7 +84,7 @@ Report generation with 6 data-driven profiles. Aggregates approved findings, IOC
 
 ### sift-mcp
 
-Forensic tool execution on Linux/SIFT: discovery tools plus `run_command`. A denylist refuses a few programs by exact name. Catalog-enriched responses for the tools the forensic-knowledge package describes, basic envelopes for uncataloged tools. The enrichment delivery system manages token budget over long sessions (accuracy content always delivered, discovery content decays after 3 calls per tool).
+Forensic tool execution on Linux/SIFT: discovery tools plus `run_command`. A denylist, an accident guard on the program name, refuses a few programs by exact name; it doesn't limit what an allowed program does once it starts. Catalog-enriched responses for the tools the forensic-knowledge package describes, basic envelopes for uncataloged tools. The enrichment delivery system manages token budget over long sessions (accuracy content always delivered, discovery content decays after 3 calls per tool).
 
 ### wintools-mcp
 
@@ -322,7 +322,7 @@ Findings recorded via `record_finding()` are classified by provenance tier based
 --8<-- "diagrams/d-b-tool-call.mmd"
 ```
 
-sift-mcp uses a denylist (refuse a few programs by exact name, allow everything else). wintools-mcp uses a catalog allowlist (only cataloged tools can run). Both use `shell=False` with no shell interpretation.
+sift-mcp uses a denylist, an accident guard on the program name (refuse a few programs by exact name, allow everything else). wintools-mcp uses a catalog allowlist (only cataloged tools can run). Both use `shell=False` with no shell interpretation.
 
 ## Adversarial Evidence Defense
 

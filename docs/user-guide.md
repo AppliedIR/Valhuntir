@@ -218,7 +218,7 @@ Both enrichments are programmatic — zero LLM tokens consumed. After enrichment
 
 ### SIFT Tools (via sift-mcp)
 
-sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist refuses a few programs by exact name: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat. All other tools can execute, `dd` and `mkfs.vfat` included. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
+sift-mcp provides `run_command()` for executing any forensic tool installed on the SIFT workstation. A denylist, an accident guard on the program name, refuses a few programs by exact name: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat; it doesn't limit what an allowed program does once it starts. All other tools can execute, `dd` and `mkfs.vfat` included. Cataloged tools get enriched responses with forensic-knowledge data (caveats, corroboration suggestions, field meanings); uncataloged tools get basic response envelopes.
 
 Examples of what you can ask the LLM:
 
@@ -498,7 +498,7 @@ vhir review --findings --verify --mine   # Show only your items
 vhir review --findings --verify --expect-key alice=SHA256:… --expect-head 41:…   # Anchored
 ```
 
-Verification needs no passphrase. It checks every line's signature and link in the case's ledger, and each approved item against its latest signed line, and prints every signing key with its full fingerprint and each chain's head. Without anchors it prints "Not anchored": compare the fingerprint with a copy kept off this machine (any earlier report, export or backup). Exit 0: every approved item verifies (or was approved before 0.6.4, labelled so) with no failure; 2: a failure, each with how to recover. See the [stated limits](security.md#stated-limits).
+Verification needs no passphrase. It checks every line's signature and link in the case's ledger, and each approved item against its latest signed line, and prints every signing key with its full fingerprint and each chain's head. Without anchors it prints "Not anchored": compare the fingerprint with a copy kept off this machine (any earlier report, export or backup). Exit 0: every approved item verifies (or was approved before 0.6.4, labelled so) with no failure; 2: a failure, each with how to recover; 3: no failure, but at least one item reads UNANCHORED. An UNANCHORED item was signed by a key that isn't held here (for example, one restored from a backup and not yet confirmed with `vhir config --confirm-key`, or any key when you verify off the machine) and isn't pinned with `--expect-key`; it isn't counted as approved. The Examiner Portal shows such an item with its own UNANCHORED badge, distinct from both the verified and the failed ones. See the [stated limits](security.md#stated-limits).
 
 ## Report Generation
 
