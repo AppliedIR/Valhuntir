@@ -941,6 +941,16 @@ def _safe(text) -> str:
     return "".join(out)
 
 
+def _byte_note(item: dict) -> str:
+    """The line under an item holding a name with a byte that isn't UTF-8: the
+    note the AI was given with it (sift_common's; none without it)."""
+    try:
+        from sift_common import byte_note
+    except ImportError:
+        return ""
+    return byte_note(item)
+
+
 def _content_lines(text) -> list[str]:
     """Content line by line, each behind the gutter; a run of more than two
     blank lines is shown as one."""
@@ -1049,6 +1059,8 @@ def _print_pending_item(item: dict, timeline: list[dict]) -> None:
         print(f"  Description: {_safe(item.get('description', ''))}")
         if _cited(item.get("audit_ids")):
             print(f"  Evidence: {_safe(_cited_text(item['audit_ids']))}")
+    if note := _byte_note(item):
+        print(f"  {note}")
 
 
 def _print_decision_header(item: dict) -> None:
@@ -1120,6 +1132,8 @@ def _display_item(item: dict) -> None:
         print(f"  Description: {_lines(item.get('description', ''), ' ' * 15)}")
         if _cited(item.get("audit_ids")):
             print(f"  Evidence: {_one_line(_cited_text(item['audit_ids']))}")
+    if note := _byte_note(item):
+        print(f"  {note}")
     print()
 
 
