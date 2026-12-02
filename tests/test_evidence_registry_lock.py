@@ -167,6 +167,44 @@ def test_a_register_while_verify_hashes_survives_verifys_write(case, monkeypatch
     assert str(image.resolve()) in by_path
 
 
+def test_guard_two_verifies_completing_one_entry_keep_the_first_write(
+    case, monkeypatch
+):
+    """GUARD: two verifies complete the same pending entry. The one that
+    writes second finds it completed and leaves it as the first wrote it, and
+    evidence.json stays whole."""
+    _register(case, "pending", "pending")
+    pending = _path(case, "pending", "pending")
+    sha = hashlib.sha256(b"bytes of pending").hexdigest()
+    monkeypatch.setattr(
+        ev, "_file_identity", lambda: _FileIdentity({pending: {"sha256": sha}})
+    )
+    real_write = ev._write_changed
+    started: list = []
+    first: dict = {}
+
+    def writing(case_dir, changed):
+        if not started:  # this verify has completed the entry, not written it
+            started.append(True)
+            other = _in_thread(lambda: verify_evidence_data(case))
+            first["result"] = _finished(*other)
+            first["registry"] = _registry(case)  # as the other verify wrote it
+            for e in changed:  # this verify's copy, told apart from that one
+                e["description"] = "the copy of the verify that writes second"
+        return real_write(case_dir, changed)
+
+    monkeypatch.setattr(ev, "_write_changed", writing)
+    v = verify_evidence_data(case)
+    assert started, "verify never completed the pending entry"
+    assert first["result"]["verified"] == 1, first["result"]
+    assert v["verified"] == 1 and v["errors"] == 0, v
+    completed = [e for e in first["registry"] if e["path"] == pending]
+    assert len(completed) == 1, first["registry"]
+    assert completed[0].get("sha256") == sha, completed[0]
+    assert "job_id" not in completed[0], completed[0]
+    assert _registry(case) == first["registry"]
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
