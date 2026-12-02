@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tests.signing import sign_approved
 from tests.test_report import _make_args, case_dir, identity  # noqa: F401
+from vhir_cli import defang
 from vhir_cli.case_io import save_findings
 from vhir_cli.commands.report import cmd_report
 
@@ -59,6 +62,30 @@ def test_a_url_is_written_defanged_before_its_own_host(case_dir, identity):  # n
         in saved
     )
     assert "evil-s.example.com" not in saved
+
+
+USERINFO = [  # the URL, its host, the URL as a report writes it
+    ("http://user:pw@evil.example/x", "evil.example",
+     "hxxp://user:pw@evil[.]example/x"),
+    ("http://www.good.com:x@evil.example/", "evil.example",
+     "hxxp://www[.]good[.]com:x@evil[.]example/"),
+    ("http://host.example:8080/p", "host.example", "hxxp://host[.]example:8080/p"),
+]  # fmt: skip
+USERINFO_IDS = ["user-and-password", "a-host-in-the-userinfo", "a-port"]
+
+
+@pytest.mark.parametrize("url,host,written", USERINFO, ids=USERINFO_IDS)
+def test_a_urls_host_is_the_name_after_its_userinfo(  # noqa: F811
+    case_dir, identity, url, host, written  # noqa: F811
+):  # fmt: skip
+    """The host is what follows the authority's last @, without a :port. The
+    userinfo is never taken for the host, and is written defanged too."""
+    assert defang.url_host(url) == host
+    text = f"Beacon {url} then {host} again."
+    finding = {**APPROVED, "observation": text, "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert f"Beacon {written} then {host.replace('.', '[.]')} again." in saved
+    assert url not in saved and host not in saved
 
 
 def test_the_block_writes_them_defanged_too(case_dir, identity):  # noqa: F811
