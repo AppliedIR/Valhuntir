@@ -1511,6 +1511,10 @@ def _review_mode(
         if item is None:
             skipped.append((item_id, "not found"))
             continue
+        given = next((f for f in ("rejection_reason", "reason") if entry.get(f)), None)
+        if action == "edit" and given:  # only a reject line signs a reason
+            skipped.append((item_id, f"an edit can't carry {given}"))
+            continue
         if entry.get("saved_unsigned"):
             print(
                 f"  {_one_line(item_id)}: saved unsigned from the CLI {_one_line(entry['saved_unsigned'].get('at', ''))}"
