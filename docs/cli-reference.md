@@ -657,10 +657,10 @@ vhir config --setup-password           # Passphrase and signing key (at least 8 
 vhir config --reset-password           # Change the passphrase (same key, requires the current one)
 vhir config --forgot-password          # New key under a new passphrase; the old key is kept as retired
 vhir config --upgrade-key              # Signing key for a 0.6 passphrase (prints the fingerprint if you have one)
-vhir config --confirm-key              # Confirm a key restored from a backup as yours (needs a terminal)
+vhir config --confirm-key              # Confirm a key restored from a backup, or found in this box's ledger, as yours (needs a terminal)
 ```
 
-`--confirm-key` lists each of your keys that a restore added and that isn't confirmed yet, with the cases it signed on this box. Type the fingerprint you recorded, then your passphrase. The key is then held here, and the items it signed verify as VALID instead of UNANCHORED. It needs a terminal (`/dev/tty`); without one, or with a fingerprint that doesn't match, nothing changes.
+`--confirm-key` lists each of your keys that isn't confirmed yet, with the cases it signed on this box: keys a restore added, and keys this box's ledger holds that `--setup-password` or `--forgot-password` found under your name (they print how many, and this command). To confirm as another examiner, run it as `VHIR_EXAMINER=<name> vhir config --confirm-key`. Type the fingerprint you recorded, then your passphrase. The key is then held here, and the items it signed verify as VALID instead of UNANCHORED. It needs a terminal (`/dev/tty`); without one, or with a fingerprint that doesn't match, nothing changes.
 
 ## Join (Remote Setup)
 

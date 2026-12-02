@@ -196,9 +196,10 @@ RECOVERY = {
     ),
     "UNANCHORED": (
         "The key that signed it isn't held here or pinned (an imported or merged case, a "
-        "case copy, or a box restored from a backup). Compare its fingerprint with your "
-        "record. If it's a restored key of yours, confirm it on a terminal with `vhir "
-        "config --confirm-key`; otherwise pin it: `vhir review --findings --verify "
+        "case copy, a box restored from a backup, or a key enrolment found only in this "
+        "box's ledger). Compare its fingerprint with your record. If it's a key of yours "
+        "restored or found in the ledger, confirm it on a terminal with `vhir config "
+        "--confirm-key`; otherwise pin it: `vhir review --findings --verify "
         "--expect-key NAME=SHA256:...`"
     ),
     "CASE_FILE_UNREADABLE": "Restore the case file from a backup",
@@ -1455,7 +1456,8 @@ def _entry_for(registry: dict[str, dict], examiner: str, fp: str) -> dict | None
 
 def _held(registry: dict[str, dict], examiner: str, fp: str) -> bool:
     """Held here: the examiner's keys file holds the key as active, as retired
-    for any reason but a restore, or as a restored key they confirmed."""
+    for any reason but a restore or a find in this box's ledger, or as such a
+    key they confirmed."""
     from vhir_cli.keys import held_here
 
     entry = _entry_for(registry, examiner, fp)
@@ -1463,24 +1465,24 @@ def _held(registry: dict[str, dict], examiner: str, fp: str) -> bool:
 
 
 def _key_label(entry: dict | None) -> str:
-    from vhir_cli.keys import held_here, is_restored
+    from vhir_cli.keys import held_here, held_once_confirmed
 
     if entry is None:
         return "not registered here"
     if entry.get("status") == "active":
         return "registered here (active, from the credential file)"
     reason = entry.get("retired_reason", "")
-    if not is_restored(entry):
+    if not held_once_confirmed(entry):
         return f"registered here (retired: {reason}, from the credential file)"
     if held_here(entry):
         return (
-            f"registered here (retired: {reason}; restored, confirmed by "
+            f"registered here (retired: {reason}; confirmed by "
             f"{entry.get('confirmed_by')} at {entry.get('confirmed_at')}, from the "
             "credential file)"
         )
     return (
-        f"registered here (retired: {reason}, from the credential file; restored and "
-        "not confirmed, so not held here: `vhir config --confirm-key`)"
+        f"registered here (retired: {reason}, from the credential file; not "
+        "confirmed, so not held here: `vhir config --confirm-key`)"
     )
 
 

@@ -368,14 +368,38 @@ def is_restored(entry: dict) -> bool:
     )
 
 
+FOUND_IN_LEDGER = "found in ledger, not confirmed"
+"""The reason enrol and forgot record for a key known only from this box's
+ledger; `found_in_ledger` reads it back."""
+
+
+def found_in_ledger(entry: dict) -> bool:
+    """A key recorded as known only from this box's ledger (FOUND_IN_LEDGER);
+    a set-aside keeps that reason first ("<reason>; <why set aside>")."""
+    reason = entry.get("retired_reason")
+    return (
+        entry.get("status") == "retired"
+        and isinstance(reason, str)
+        and reason.split("; ", 1)[0] == FOUND_IN_LEDGER
+    )
+
+
+def held_once_confirmed(entry: dict) -> bool:
+    """A retired key held here only once its examiner confirms it on a
+    terminal: one a restore recorded, or one known only from this box's
+    ledger. Its own record can't tell the examiner's key from another's."""
+    return is_restored(entry) or found_in_ledger(entry)
+
+
 def held_here(entry: dict) -> bool:
-    """Held here: active, retired for any reason but a restore, or a restored
-    key its examiner confirmed on a terminal (`vhir config --confirm-key`)."""
+    """Held here: active, retired for any other reason than a restore or a
+    find in this box's ledger, or such a key its examiner confirmed on a
+    terminal (`vhir config --confirm-key`)."""
     if entry.get("status") == "active":
         return True
     if entry.get("status") != "retired":
         return False
-    return not is_restored(entry) or bool(entry.get("confirmed_by"))
+    return not held_once_confirmed(entry) or bool(entry.get("confirmed_by"))
 
 
 def add_retired(

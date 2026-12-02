@@ -172,6 +172,36 @@ def _ledger_keys(examiner: str) -> list[str]:
     return found
 
 
+def _record_ledger_keys(
+    examiner: str, data: dict, held: list[str] | None = None
+) -> None:
+    """Record each key this name signed with in local ledgers, other than the
+    keys in `data` or `held`, as retired with keys.FOUND_IN_LEDGER: held here
+    only once confirmed."""
+    held_fps = {keys.fingerprint(keys.unb64(p)) for p in held or []}
+    for pub in _ledger_keys(examiner):
+        if _is_public_key(pub) and keys.fingerprint(keys.unb64(pub)) not in held_fps:
+            keys.add_retired(data, pub, keys.FOUND_IN_LEDGER)
+
+
+def _say_found_keys_wait(examiner: str, data: dict) -> None:
+    """When keys known only from this box's ledger wait for confirmation, say
+    how many, what that means for their approvals, and the command."""
+    found = [k for k in data["keys"] if keys.found_in_ledger(k)]
+    n = sum(1 for k in found if not keys.held_here(k))
+    if not n:
+        return
+    one = n == 1
+    print(
+        f"{n} earlier signing key{'' if one else 's'} of {examiner} found in this "
+        f"box's ledger wait{'s' if one else ''} for confirmation: the approvals "
+        f"{'it' if one else 'they'} signed read UNANCHORED until confirmed. If "
+        f"{'it is' if one else 'they are'} {examiner}'s, confirm "
+        f"{'it' if one else 'each one'} on a terminal: "
+        f"VHIR_EXAMINER={examiner} vhir config --confirm-key"
+    )
+
+
 def _ledgers_signed_by(examiner: str, public_key: str) -> list[tuple[str, int, tuple]]:
     """(case id, last seq signed with the key, head) for each local chain."""
     out = []
@@ -194,7 +224,7 @@ def _ledgers_signed_by(examiner: str, public_key: str) -> list[tuple[str, int, t
 def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
     """Set up a credential for an examiner who has none (an examiner who has one is refused).
     Keys this name signed with in local ledgers are recorded as retired,
-    labelled "found in ledger, not confirmed"."""
+    labelled "found in ledger, not confirmed": held here only once confirmed."""
     current = state(examiner, config_path)
     if current != "none":
         flags = (
@@ -215,12 +245,11 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
         if keys.add_retired(data, k["public_key"], k.get("retired_reason") or "restored",
                             k.get("superseded_by")):  # fmt: skip
             _carry_confirmation(data["keys"][-1], k)
-    for pub in _ledger_keys(examiner):
-        if pub != keys.active(data)["public_key"]:
-            keys.add_retired(data, pub, "found in ledger, not confirmed")
+    _record_ledger_keys(examiner, data)
     keys.save(examiner, data)
     print(f"Passphrase and signing key set up for {examiner}.")
     _print_new_key(data)
+    _say_found_keys_wait(examiner, data)
 
 
 def _found_keys(examiner: str) -> list[str]:
@@ -251,9 +280,10 @@ def _found_keys(examiner: str) -> list[str]:
 
 
 def _restore_records(examiner: str) -> dict[str, dict]:
-    """The restored entries of the keys file on disk, by public key (read
-    raw, so a file that doesn't load still gives them): a set-aside keeps
-    their restore reason and any confirmation."""
+    """The entries of the keys file on disk held only once confirmed (restored,
+    or found in this box's ledger), by public key (read raw, so a file that
+    doesn't load still gives them): a set-aside keeps their reason and any
+    confirmation."""
     try:
         found = json.loads(keys.keys_path(examiner).read_text())
         entries = [k for k in found.get("keys", []) if isinstance(k, dict)]
@@ -262,7 +292,7 @@ def _restore_records(examiner: str) -> dict[str, dict]:
     return {
         k["public_key"]: k
         for k in entries
-        if isinstance(k.get("public_key"), str) and keys.is_restored(k)
+        if isinstance(k.get("public_key"), str) and keys.held_once_confirmed(k)
     }
 
 
@@ -435,12 +465,14 @@ def forgot(examiner: str, config_path: Path) -> None:
     if current == "invalid":  # set aside, then a new key
         pw = _new_passphrase(examiner)
         data = keys.new_credential(examiner, pw)
-        retired = _found_keys(examiner) + _ledger_keys(examiner)
-        _replace_credential(examiner, data, list(dict.fromkeys(retired)),
+        found = _found_keys(examiner)  # held as before; keys only in a ledger wait
+        _record_ledger_keys(examiner, data, held=found)
+        _replace_credential(examiner, data, found,
                             "set aside: the keys file was invalid",
                             "The keys file that couldn't be read")  # fmt: skip
         print(f"New signing key made for {examiner}.")
         _print_new_key(data)
+        _say_found_keys_wait(examiner, data)
         return
     if current == "legacy":
         legacy = _legacy_entry(examiner, config_path)
@@ -501,29 +533,33 @@ def merge_restored_keys(examiner: str, public_keys: list[str]) -> list[str]:
 
 def confirm_restored_key(examiner: str, config_path: Path) -> None:
     """`vhir config --confirm-key`: on a terminal only, the examiner confirms
-    a key restored from a backup as their own. It shows each restored key's
-    record (not its fingerprint), takes the full fingerprint typed on the
-    terminal, then their passphrase, and records confirmed_by/confirmed_at on
-    that entry: the key is then held here. Anything else changes nothing."""
+    as their own a key restored from a backup or found only in this box's
+    ledger. It shows each such key's record (not its fingerprint), takes the
+    full fingerprint typed on the terminal, then their passphrase, and records
+    confirmed_by/confirmed_at on that entry: the key is then held here.
+    Anything else changes nothing."""
     try:
         current = state(examiner, config_path)
     except keys.KeysFileInvalid as e:
         raise CredentialError(f"The keys file doesn't load ({e}); nothing was changed.") from e
     if current != "schema3":
         raise CredentialError(
-            "Confirming a restored key needs your own signing credential on this box "
+            "Confirming a key needs your own signing credential on this box "
             "(`vhir config --setup-password`, or `vhir config --upgrade-key` for a 0.6 "
             "passphrase). Nothing was changed."
         )
     data = keys.load(examiner)
     waiting = [
-        k for k in data["keys"] if keys.is_restored(k) and not keys.held_here(k)
+        k for k in data["keys"] if keys.held_once_confirmed(k) and not keys.held_here(k)
     ]
     if not waiting:
         raise CredentialError(
-            f"{examiner} has no restored key waiting for confirmation. Nothing was changed."
+            f"{examiner} has no key waiting for confirmation. Nothing was changed."
         )
-    print(f"Restored keys of {examiner} not yet confirmed as yours:")
+    print(
+        f"Keys of {examiner} not yet confirmed as yours (restored from a backup, "
+        "or found in this box's ledger):"
+    )
     for k in waiting:
         print(
             f"  retired {one_line(str(k.get('retired_at', '?')))} "
@@ -538,11 +574,11 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
         "Compare each with your own record (an earlier report, export or backup), "
         "then type the full fingerprint of the key you confirm as yours."
     )
-    typed_fp = _tty_answer("Confirming a restored key", "Fingerprint (SHA256:...): ")
+    typed_fp = _tty_answer("Confirming a key", "Fingerprint (SHA256:...): ")
     entry = next((k for k in waiting if keys.key_fingerprint(k) == typed_fp), None)
     if entry is None:
         raise CredentialError(
-            "That isn't the fingerprint of a restored key waiting for confirmation. "
+            "That isn't the fingerprint of a key waiting for confirmation. "
             "Nothing was changed."
         )
     approval_auth._check_lockout(examiner)
