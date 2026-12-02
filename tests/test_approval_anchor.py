@@ -626,6 +626,72 @@ def test_forgot_over_an_invalid_file_holds_its_keys_but_not_ones_only_in_the_led
     assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
 
 
+def _confirmed_then_set_aside(case, config, monkeypatch, how: str) -> Examiner:
+    """A restored key confirmed in a keys file that is then set aside: by
+    --forgot-password over the file left invalid, or by the upgrade from 0.6."""
+    old = Examiner("steve")
+    _one_approved(case, old)
+    credentials.merge_restored_keys("steve", [old.pub])
+    path = keys.keys_path("steve")
+    data = json.loads(path.read_text())
+    entry = next(k for k in data["keys"] if k["public_key"] == old.pub)
+    entry["confirmed_by"], entry["confirmed_at"] = "steve", "2026-12-02T05:00:00Z"
+    if how == "invalid":
+        data["schema"] = 2  # the file no longer loads
+    path.write_text(json.dumps(data))
+    if how == "invalid":
+        monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
+        _typed(monkeypatch, NEW, NEW)
+        credentials.forgot("steve", config)
+    else:
+        _legacy(OLD_06)
+        _typed(monkeypatch, OLD_06, NEW, NEW)
+        credentials.reset("steve", config)
+    return old
+
+
+@pytest.mark.parametrize("how", ["invalid", "upgrade"])
+def test_a_confirmation_in_a_set_aside_keys_file_is_not_carried(
+    case, config, monkeypatch, how
+):
+    """The file set aside is untrusted: its key is kept, its confirmation isn't."""
+    old = _confirmed_then_set_aside(case, config, monkeypatch, how)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert "confirmed_by" not in entry and "confirmed_at" not in entry
+    assert "restored" in entry["retired_reason"] and not keys.held_here(entry)
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def test_a_key_from_a_set_aside_keys_file_is_named_with_the_command_to_confirm_it(
+    case, config, monkeypatch, capsys
+):
+    old = _confirmed_then_set_aside(case, config, monkeypatch, "invalid")
+    lines = capsys.readouterr().out.splitlines()
+    assert any(
+        old.fp in line and "VHIR_EXAMINER=steve vhir config --confirm-key" in line
+        for line in lines
+    ), lines
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("confirmed_by", 1),
+        ("confirmed_by", ["steve"]),
+        ("confirmed_at", ""),
+        ("retired_reason", None),
+    ],
+)
+def test_a_key_whose_reason_or_confirmation_isn_t_text_doesn_t_load(case, field, value):
+    old = _restored_box(case)
+    path = keys.keys_path("steve")
+    data = json.loads(path.read_text())
+    next(k for k in data["keys"] if k["public_key"] == old.pub)[field] = value
+    path.write_text(json.dumps(data))
+    with pytest.raises(keys.KeysFileInvalid):
+        keys.load("steve")
+
+
 # --- KEY_CHANGED doesn't fire when every key is held here ----------------
 
 
