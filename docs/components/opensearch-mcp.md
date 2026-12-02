@@ -36,6 +36,8 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#opensearch-mcp).
 - Each query's answer, as given to the AI, is saved in the case at `extractions/<audit ID>/response.json`, with its SHA-256 in the audit entry `audit/opensearch-mcp.jsonl`.
 - Threat-intelligence enrichment writes a coverage map to the case's `enrichment/` folder.
 - Ingest progress and logs are kept in `~/.vhir/ingest-status/` and `~/.vhir/ingest-logs/`.
+- Every ingest waits until its hosts are confirmed in the Examiner Portal's Hosts tab, or the examiner chooses Start now. At most 3 ingests run at once.
+- `case_host_fix` only records a suggestion; host names change only when the examiner renames, merges or splits machines in the Portal.
 
 ## Data it owns
 
@@ -63,8 +65,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#opensearch-mcp).
 - Ingest paths must be under the home folder or `/mnt`, `/media`, `/run/media`, `/evidence`, `/cases` or `/tmp`, or be an original registered in the case. The home folder itself, hidden entries directly in it, and system folders are refused.
 - Ingest is refused with no active case.
 - A tool argument a tool doesn't declare is refused by name.
-- Every ingest waits until its hosts are confirmed in the Examiner Portal's Hosts tab, or the examiner chooses Start now. At most 3 ingests run at once.
-- `case_host_fix` only records a suggestion; host names change only when the examiner renames, merges or splits machines in the Portal.
 - Disk images are attached read-only.
 - Returned values are cut at 500 characters, and result counts are capped.
 - Answers from ShimCache or Amcache indices carry a reminder that these show a file was present, not that it ran.

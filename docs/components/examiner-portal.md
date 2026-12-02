@@ -29,7 +29,7 @@
 - It reads `findings.json`, `timeline.json`, `iocs.json`, `todos.json`, `evidence.json`, `CASE.yaml` and the case's `audit/` files, and shows each approved item with whether its signature verifies.
 - Staged reviews are kept in `pending-reviews.json` in the case.
 - A commit adds the signed decisions to the case's signed ledger, saves the changed case files, and removes the signed entries from `pending-reviews.json`.
-- Host decisions are added to the case's host logs, and audited in the case as `case-dashboard`.
+- Host decisions are added to the case's host logs, and audited in the case as `case-dashboard`. They need no passphrase; each is recorded with the examiner.
 - Evidence verification re-hashes a registered file, or each file of a registered folder.
 
 ## Data it owns
@@ -62,7 +62,6 @@
 - Approving an item whose checks failed needs a typed reason tied to those checks.
 - Entries staged by another examiner are signed only when the examiner chooses to include them.
 - The server, not the browser, records who staged each entry.
-- Host decisions need no passphrase. Each is recorded with the examiner, and audited.
 
 ## Limits and known gaps
 

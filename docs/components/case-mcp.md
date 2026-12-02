@@ -27,7 +27,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#case-mcp).
 - It acts on the case named in the call, else the active case (`~/.vhir/active_case`), under the cases folder (`~/cases` by default).
 - Case creation, activation, evidence registration, bundles and backups are done by the vhir CLI functions it calls, which write the same files the CLI writes.
 - `record_action` appends to `actions.jsonl` at the case root.
-- `prepare_host_list` writes a draft host list, `host-list-draft.json`.
+- `prepare_host_list` writes a draft host list, `host-list-draft.json`. It only drafts: it confirms nothing and changes no host; the examiner uploads the draft in the Portal's Hosts tab.
 - `case_status` and `open_case_dashboard` read the gateway's configuration in `~/.vhir/gateway.yaml`.
 - When a Windows evidence share is set up, `case_init` and `case_activate` point the share at the new case and tell wintools-mcp.
 - It writes its audit entries to `audit/case-mcp.jsonl` in the case it acts on.
@@ -59,7 +59,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#case-mcp).
 - `log_external_action` entries are recorded as declared by the AI, never upgraded to the strength of a hook entry.
 - `case_status` and `export_bundle` mark approved items whose approval doesn't verify.
 - `open_case_dashboard` puts the portal's access token only in the address it opens in the browser, and leaves it out of what the AI sees.
-- `prepare_host_list` only drafts: it confirms nothing and changes no host; the examiner uploads the draft in the Portal's Hosts tab.
 - Each tool that changes state writes an audit entry; `log_reasoning` and `log_external_action` report `not_recorded` if theirs couldn't be written.
 - Case IDs containing `..`, `/` or `\` are refused, `..` is refused in fields other than free text, and text fields have length limits.
 
