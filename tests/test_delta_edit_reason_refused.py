@@ -14,10 +14,11 @@ import json
 import pytest
 
 from vhir_cli import ledger
+from vhir_cli.commands import approve as A
 from vhir_cli.ledger_verify import verify_case
 
 from .test_reject_reason_signed import _approve_reject
-from .test_signed_decisions import _review, case  # noqa: F401
+from .test_signed_decisions import IDENT, _review, _signed, case  # noqa: F401
 
 
 def _edit(**extra):
@@ -48,6 +49,67 @@ def test_an_edit_carrying_a_reason_is_refused_and_nothing_is_written(
     assert [e["id"] for e in pending] == ["F-steve-002"]  # left for the examiner
     item = {f["id"]: f for f in json.loads((case / "findings.json").read_text())}
     assert item["F-steve-002"]["rejection_reason"] == "noise"
+    assert verify_case(case).exit_code == 0
+
+
+def _item(case, item_id="F-steve-002"):
+    items = json.loads((case / "findings.json").read_text())
+    return {f["id"]: f for f in items}[item_id]
+
+
+@pytest.mark.parametrize("status", ["DRAFT", "APPROVED"])
+def test_an_edit_carrying_a_reason_is_refused_on_a_draft_or_approved_item(
+    case, capsys, monkeypatch, status  # noqa: F811
+):
+    if status == "APPROVED":
+        A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg")
+    assert _item(case)["status"] == status
+    before, verdict = _state(case), verify_case(case).exit_code
+    _review(case, _edit(rejection_reason="noise"), monkeypatch)
+    out = capsys.readouterr().out
+    assert _state(case) == before, "an edit with a reason signed or wrote"
+    assert "an edit can't carry rejection_reason" in out, out
+    item = _item(case)
+    assert (item["status"], item.get("rejection_reason")) == (status, None)
+    assert verify_case(case).exit_code == verdict
+
+
+def test_a_refused_edit_beside_an_approve_leaves_the_approve_signed(
+    case, capsys, monkeypatch  # noqa: F811
+):
+    """Only the edit is skipped: the other entry of the same review is signed."""
+    edit = {"id": "F-steve-001", "type": "finding", "action": "edit", "examiner": "steve",
+            "modifications": {"title": {"original": "PsExec", "modified": "A backup agent"}},
+            "rejection_reason": "noise"}  # fmt: skip
+    approve = {"id": "F-steve-002", "type": "finding", "action": "approve"}
+    (case / "pending-reviews.json").write_text(
+        json.dumps({"case_id": "C-9", "items": [edit, approve]})
+    )
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    A._review_mode(case, IDENT, case / "cfg")
+    out = capsys.readouterr().out
+    assert "an edit can't carry rejection_reason" in out, out
+    assert _signed() == [("F-steve-002", "approve")]
+    assert _item(case)["status"] == "APPROVED"
+    first = _item(case, "F-steve-001")
+    assert (first["title"], first["status"]) == ("PsExec", "DRAFT")
+    assert "rejection_reason" not in first
+    pending = json.loads((case / "pending-reviews.json").read_text())["items"]
+    assert [e["id"] for e in pending] == ["F-steve-001"]  # left for the examiner
+    assert verify_case(case).exit_code == 0
+
+
+def test_a_whitespace_only_reason_on_an_edit_is_refused_as_a_reason(
+    case, capsys, monkeypatch  # noqa: F811
+):
+    """Today a reason of only spaces counts as a reason: the edit is refused."""
+    _approve_reject(case, "F-steve-002", "noise")
+    before = _state(case)
+    _review(case, _edit(rejection_reason="   "), monkeypatch)
+    out = capsys.readouterr().out
+    assert _state(case) == before, "an edit with a blank reason signed or wrote"
+    assert "an edit can't carry rejection_reason" in out, out
+    assert _item(case)["rejection_reason"] == "noise"
     assert verify_case(case).exit_code == 0
 
 
