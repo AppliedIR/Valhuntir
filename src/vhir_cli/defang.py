@@ -82,22 +82,27 @@ _DOMAIN = re.compile(
 _NETWORK_TYPES = ("domain", "ipv4", "url")  # an IOC type naming one of these
 
 
+def _hxxp(scheme: str) -> str:
+    """http(s) -> hxxp(s), keeping its case."""
+    return scheme[0] + ("XX" if scheme[1:3].isupper() else "xx") + scheme[3:]
+
+
 def _defanged(text: str) -> str:
     """One IOC occurrence written defanged: http(s) -> hxxp(s), keeping its
     case, and every dot of the host and of any userinfo before it -> [.]; a
     URL's port and path are left as they are, but for a URL nested in them,
     defanged the same way, whether or not its host can be read (an encoded one,
-    http%3A%2F%2F, isn't). In a loop, not recursion: a value is evidence, and a
-    deep one mustn't crash a save."""
-    if not _URL.fullmatch(text):
-        return text.replace(".", "[.]")
+    http%3A%2F%2F, isn't). Any other value: every dot and every scheme. In a
+    loop, not recursion: a value is evidence, and a deep one mustn't crash a
+    save."""
+    if not _URL.fullmatch(text):  # a URL whose host can't be read is one too
+        return _SCHEME.sub(lambda m: f"{_hxxp(m[1])}://", text.replace(".", "[.]"))
     heads = list(_SCHEME.finditer(text))  # the URL first, then each nested one
     ends = [h.start() for h in heads[1:]] + [len(text)]  # each before the next
     parts, at = [], 0
     for m, end in zip(heads, ends, strict=True):
-        scheme, a = m.group(1), _AUTH.match(text, m.end(), end)
-        scheme = scheme[0] + ("XX" if scheme[1:3].isupper() else "xx") + scheme[3:]
-        parts += (text[at : m.start()], f"{scheme}://{a[0].replace('.', '[.]')}")
+        a = _AUTH.match(text, m.end(), end)
+        parts += (text[at : m.start()], f"{_hxxp(m[1])}://{a[0].replace('.', '[.]')}")
         at = a.end()
     return "".join(parts) + text[at:]
 
@@ -210,16 +215,16 @@ def live(value) -> str:
 
 
 def network_ioc(value, typed: bool) -> str | None:
-    """`value` live, if it is a URL, an IPv4 address, or (`typed`: its IOC type
-    names a domain) a domain name; else None. An untyped name like a.exe could
-    be a file."""
+    """`value` live, if it is a URL (any value starting http(s)://, its host
+    read or not), an IPv4 address, or (`typed`: its IOC type names a domain) a
+    domain name; else None. An untyped name like a.exe could be a file."""
     v = live(value)
     base, _, prefix = v.partition("/")
     if prefix.isdigit() and len(prefix) <= 2 and _IPV4.fullmatch(base):
         v = base  # a range (a.b.c.d/nn): its base address
     if typed and v.endswith(".") and _DOMAIN.fullmatch(v[:-1]):
         v = v[:-1]  # the root dot
-    if _URL.fullmatch(v) or _IPV4.fullmatch(v) or (typed and _DOMAIN.fullmatch(v)):
+    if _SCHEME.match(v) or _IPV4.fullmatch(v) or (typed and _DOMAIN.fullmatch(v)):
         return v
     return None
 
