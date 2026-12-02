@@ -30,10 +30,12 @@ def _sentences(text: str):
 
 
 def _examiner_form(text: str) -> None:
-    """Each sentence that names a command names it as the examiner's."""
-    for s in _sentences(text):
-        if any(cli in s.lower() for cli in CLI):
-            assert "examiner" in s, f"offers a CLI command to the AI: {s!r}"
+    """The text names a command, and each sentence that names one names it
+    as the examiner's."""
+    named = [s for s in _sentences(text) if any(cli in s.lower() for cli in CLI)]
+    assert named, f"names no command: {text!r}"
+    for s in named:
+        assert "examiner" in s, f"offers a CLI command to the AI: {s!r}"
 
 
 @pytest.fixture
@@ -85,12 +87,13 @@ def test_a_missing_lock_directory_names_the_examiners_command():
 
 @pytest.fixture
 def share_box(tmp_path, monkeypatch):
-    """`share_box(samba, gids)`: a home whose samba.yaml is `samba`, a group
-    database of `gids` (this process in none of them); returns the case."""
+    """`share_box(samba, gids, euid=1000)`: a home whose samba.yaml is
+    `samba`, a group database of `gids`, and a process of `euid` whose own
+    group (gid 1000) is none of them, whoever runs the test; returns the case."""
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".vhir").mkdir()
 
-    def make(samba: dict, gids: dict):
+    def make(samba: dict, gids: dict, euid: int = 1000):
         (tmp_path / ".vhir" / "samba.yaml").write_text(yaml.safe_dump(samba))
 
         def getgrnam(name):
@@ -99,7 +102,9 @@ def share_box(tmp_path, monkeypatch):
             return types.SimpleNamespace(gr_gid=gids[name])
 
         monkeypatch.setattr(grp, "getgrnam", getgrnam)
-        monkeypatch.setattr(os, "getgroups", lambda: [os.getegid()])
+        monkeypatch.setattr(os, "geteuid", lambda: euid)
+        monkeypatch.setattr(os, "getegid", lambda: 1000)
+        monkeypatch.setattr(os, "getgroups", lambda: [1000])
         case = tmp_path / "cases" / "CASE-1"
         (case / "extractions").mkdir(parents=True)
         (case / "audit").mkdir()
@@ -138,3 +143,12 @@ def test_a_process_without_the_sift_group_names_the_examiners_command(share_box)
     warning = main._set_case_wintools_permissions(case) or ""
     assert "Group permissions not applied" in warning, warning
     _examiner_form(warning)
+
+
+# main.py: _set_case_wintools_permissions, root needs no sift group
+def test_root_without_the_sift_group_gets_no_warning(share_box, monkeypatch):
+    case = share_box(OLD_SHARE, {"sift": 2222}, euid=0)
+    given = []
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: given.append(gid))
+    assert main._set_case_wintools_permissions(case) is None
+    assert given == [2222, 2222]  # extractions/wintools/ and its audit file
