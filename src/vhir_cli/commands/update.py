@@ -453,7 +453,9 @@ def _path_flags(manifest: dict) -> list[str]:
 def _setup_rerun(manifest: dict) -> str:
     """The setup-sift.sh re-run with the install's own choices (never -y): its
     tier, config.yaml's examiner, and the paths and port it was made with.
-    Every stop text here and the old-interpreter banner (main.py) print it."""
+    Every stop text here that sends the examiner to setup-sift.sh about the
+    venv (its python missing, old or not running, or a rebuild left) and the
+    old-interpreter banner (main.py) print it."""
     from vhir_cli import sift_tools
 
     parts = []
@@ -1217,8 +1219,8 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
     venv_python = str(Path(venv) / "bin" / "python")
     if not Path(venv_python).exists():
         _stop(
-            "Virtual environment corrupted — python not found.\n"
-            "Re-run setup-sift.sh to rebuild."
+            "Virtual environment corrupted — python not found."
+            f" Re-run: {_setup_rerun(manifest)}"
         )
     if after_pull is None:  # the process that pulled checked it before the pull
         _check_venv_python(manifest, venv)
