@@ -291,6 +291,36 @@ def test_with_no_credential_of_their_own_nothing_changes(case, config, monkeypat
     assert _sha(keys.keys_path("steve")) == before
 
 
+@pytest.mark.parametrize("changed", [True, False], ids=["changed", "control"])
+def test_confirming_refuses_when_the_keys_file_changed_meanwhile(
+    case, config, monkeypatch, changed
+):
+    """A --reset-password in another terminal finishes while the examiner
+    types their passphrase here: the confirm writes nothing, so the reset
+    stands (the old passphrase doesn't work again)."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    seen = {}
+
+    def prompt(text=""):
+        if changed:
+            keys.save("steve", keys.rewrap(keys.load("steve"), "steve", PW, NEW))
+            seen["sha"] = _sha(keys.keys_path("steve"))
+        return PW
+
+    monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
+    if not changed:
+        credentials.confirm_restored_key("steve", config)
+        assert _status(verify_case(case), "F-steve-001") == "VALID"
+        return
+    with pytest.raises(credentials.CredentialError, match="changed while you were"):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == seen["sha"]
+    data = keys.load("steve")
+    assert keys.check_password(data, NEW) and not keys.check_password(data, PW)
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
 def test_vhir_config_takes_confirm_key():
     from vhir_cli.main import build_parser
 
