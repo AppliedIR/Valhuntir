@@ -133,7 +133,7 @@ Report generation with data-driven profiles and Zeltser IR Writing integration. 
 
 ## sift-mcp
 
-Forensic tool execution on Linux/SIFT. A denylist, an accident guard on the program name, refuses a few programs by exact name: mkfs, mkfs.ext4, mkfs.xfs, mkfs.btrfs, mkfs.ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc and ncat; it doesn't limit what an allowed program does once it starts. All other binaries can execute, `dd` and `mkfs.vfat` included. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
+Forensic tool execution on Linux/SIFT. A denylist, an accident guard on the program name, blocks a few system-destructive binaries (mkfs and mkfs.ext4/xfs/btrfs/ntfs, shutdown, reboot, poweroff, halt, init, kill, killall, pkill, env, printenv, nc, ncat; not dd or fdisk), as the command or behind sudo, timeout, nice, nohup, stdbuf or time, past their options; it doesn't limit what an allowed program does once it starts. Code run through a shell (`sh -c`, `bash -c`) or an interpreter (`python3 -c`, `perl -e`) is not inspected: the VM is the security boundary. All other binaries can execute. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
