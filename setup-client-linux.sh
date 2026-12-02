@@ -96,7 +96,8 @@ replace_file() {
 # vhir_block NAME VALUE sets NAME to VALUE ("" removes it) in Valhuntir's block,
 # first in ~/.bashrc if bash is installed and ~/.zshenv if zsh is; false if neither.
 # Claude Code's CA line from an older install (marked "# vhir-gateway-ca") is
-# carried into the block as it was; none is added where vhir wrote none.
+# carried into the block as it was; none is added where vhir wrote none. That
+# line is always the block's last, as vhir setup client writes it.
 vhir_block() {
     local l="" sh rc="" tmp o
     [[ -n "$2" ]] && l="export $1='$(printf %s "$2" | sed "s/'/'\\\\''/g")'"
@@ -109,14 +110,14 @@ vhir_block() {
         VB_P="export $1=" VB_L="$l" VB_O="$o" awk 'NR == 1 { b = $0 } NR == 2 { e = $0 } NR < 3 { next }
             $0 == b && !s { s = 1; next }
             s == 1 && $0 == e { s = 2; next }
-            s == 1 { if (index($0, "export NODE_EXTRA_CA_CERTS=") == 1) nd = 1
-                     if (index($0, ENVIRON["VB_P"]) == 1) { $0 = ENVIRON["VB_L"]; d = 1 }
+            s == 1 { if (index($0, ENVIRON["VB_P"]) == 1) { $0 = ENVIRON["VB_L"]; d = 1 }
+                     if (index($0, "export NODE_EXTRA_CA_CERTS=") == 1) { nd = 1; n = n $0 "\n"; next }
                      if ($0 != "") k = k $0 "\n"; next }
             !/  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$/ { r = r $0 "\n" }
             END { if (!nd && ENVIRON["VB_O"] != "" && ENVIRON["VB_P"] != "export NODE_EXTRA_CA_CERTS=")
-                      k = k ENVIRON["VB_O"] "\n"
+                      n = ENVIRON["VB_O"] "\n"
                   if (!d && ENVIRON["VB_L"] != "") k = k ENVIRON["VB_L"] "\n"
-                  printf "%s\n%s%s\n%s", b, k, e, r }' - "$rc" > "$tmp" << 'EOF'
+                  printf "%s\n%s%s%s\n%s", b, k, n, e, r }' - "$rc" > "$tmp" << 'EOF'
 # BEGIN Valhuntir managed block (vhir setup client)
 # END Valhuntir managed block
 EOF
