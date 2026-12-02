@@ -409,6 +409,16 @@ def test_uv_older_than_0_8_0_is_refused_before_anything_is_pulled(
         assert exited is None and pulled
 
 
+def test_the_refusal_names_the_floor_the_check_holds(box, capsys, monkeypatch):
+    """The text names the floor update compares with, not a copy of it."""
+    from vhir_cli.commands import update
+
+    monkeypatch.setattr(update, "_UV_FLOOR", (0, 9, 1))
+    _, exited = _update(box, uv="uv 0.8.5")
+    assert exited is not None and exited.code == 1
+    assert "uv 0.8.5 is older than 0.9.1" in capsys.readouterr().err
+
+
 def test_a_pulled_sift_mcp_without_the_lock_stops_before_installing(box, capsys):
     box.lock.unlink()
     calls, exited = _update(box)
