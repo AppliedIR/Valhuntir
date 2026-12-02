@@ -265,6 +265,8 @@ def _setup_client(args, identity: dict) -> None:
     if client == "codex" and not _is_sift():
         print(CODEX_OFF_SIFT, file=sys.stderr)
         sys.exit(1)
+    if client == "codex":
+        _codex_version_note()  # a codex that can't be run stops setup here
     _codex_provider(args, client, store=True)  # deploy_codex_assets reads it
     sift_url = _resolve_sift(args, auto)
     windows_url, windows_token = _resolve_windows(args, auto)
@@ -1055,7 +1057,6 @@ def _generate_config(client: str, servers: dict, examiner: str, gateway=None) ->
         deploy_codex_assets(servers)
         # -y installs the managed requirements (sudo may ask); otherwise asked
         deploy_codex_controls(consent=True if _APPLIED is not None else None)
-        _codex_version_note()
         print(f"  Examiner:  {examiner}")
         print("")
         print("  Start Codex in a case folder with Valhuntir's profile:")
@@ -2900,7 +2901,8 @@ def _codex_config_conflicts() -> None:
 
 
 def _codex_version_note() -> None:
-    """One line when the Codex on PATH is older than tested, unreadable or silent."""
+    """One line when the Codex on PATH is older than tested, unreadable or silent;
+    run before anything is written: one that can't be run or read stops setup."""
     said, m = "not", None  # no codex: "Codex not found; ..."
     if exe := shutil.which("codex"):
         try:
@@ -2911,6 +2913,11 @@ def _codex_version_note() -> None:
             m = re.search(r"[0-9]+(\.[0-9]+)*", said)
         except subprocess.TimeoutExpired:
             said = f"(no answer within {CODEX_VERSION_TIMEOUT} s)"
+        except (OSError, UnicodeDecodeError) as e:
+            sys.exit(
+                f"Error: {exe} --version couldn't be run or read ({e}). Nothing was "
+                "written; fix or remove that codex and re-run."
+            )
     got = [*map(int, m[0].split(".")), *[0] * 9] if m else []  # 0.158 == 0.158.0
     if not m or got < [*map(int, CODEX_MIN_TESTED.split(".")), *[0] * 9]:
         print(
