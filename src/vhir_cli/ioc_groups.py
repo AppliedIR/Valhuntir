@@ -52,7 +52,8 @@ def _sentence_end(value: str) -> str:
 # lies within one run of these. The longest name DNS carries is 253 of them
 # (RFC 1035: 255 octets on the wire). A run of at most two such (506) is read
 # whole; a longer run is not one name: it is read in its leading and trailing
-# 253 characters only, so a domain glued to either end is found. One in its
+# 253 characters only, each with the character beyond its inner edge, so a
+# domain wholly within either is found as the whole text finds it. One in its
 # middle, not wholly within 253 characters of an end, is not read
 _DOMAIN_RUN = re.compile(r"[A-Za-z0-9.-]+")
 _DNS_NAME_MAX = 253
@@ -65,12 +66,15 @@ def _domains(pattern: str, text: str) -> list[str]:
     reads, so each run of at most _READ_WHOLE characters gives the matches the
     whole text does there. A longer run is read in its first and last
     _DNS_NAME_MAX characters, each with the character outside the run beside
-    it; a match that a piece's inner edge cuts out of a longer word (a letter
-    or digit beyond the edge, so the whole text has no \\b there) is not given.
-    Not read: a domain not wholly within one of the two pieces; and where the
-    inner edge falls just after or before a "." or "-" of a longer name, the
-    piece gives the part it holds (sub.domain.evil.com cut after "sub." gives
-    domain.evil.com). Each run is read in at most two pieces of bounded
+    it and the character beyond its inner edge, so its \\b there is the whole
+    text's; no match runs past that edge, and a domain wholly within a piece
+    is given as the whole text gives it. Stated limits: a domain not wholly
+    within one of the two pieces is not read; and where a longer name crosses
+    a piece's inner edge, the piece gives the part of it on its side: at a
+    "." or "-" the part it holds (sub.domain.evil.com cut after "sub." gives
+    domain.evil.com), and between two letters or digits a shorter name, at
+    the head one ending at an earlier TLD, at the tail one starting later
+    in the name. Each run is read in at most two pieces of bounded
     length, so the time is linear in the text's length: the whole text read
     at once is quadratic on a long dotted run that never reaches a TLD (every
     start tries every dot after it)."""
@@ -81,14 +85,13 @@ def _domains(pattern: str, text: str) -> list[str]:
             found += re.findall(pattern, text[max(start - 1, 0) : end + 1])
             continue
         head, tail = start + _DNS_NAME_MAX, end - _DNS_NAME_MAX
-        for lo, hi in ((max(start - 1, 0), head), (tail, end + 1)):
-            for m in re.finditer(pattern, text[lo:hi]):
-                a, b = lo + m.start(), lo + m.end()
-                if not (
-                    (b == head and text[b].isalnum())
-                    or (a == tail and text[a - 1].isalnum())
-                ):
-                    found.append(m.group())
+        # Each piece holds one character past its inner edge, and a lookaround
+        # keeps every match off it: the pattern backs off there as it does in
+        # the whole text
+        found += re.findall(
+            rf"(?:{pattern})(?=[\s\S])", text[max(start - 1, 0) : head + 1]
+        )
+        found += re.findall(rf"(?<=[\s\S])(?:{pattern})", text[tail - 1 : end + 1])
     return found
 
 

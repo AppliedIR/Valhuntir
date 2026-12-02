@@ -6,15 +6,16 @@ after it, so `vhir review --iocs` and `vhir report` over a finding holding a
 1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time: a run of
 at most two DNS names (506 characters) is read whole, so it gives the domains
 the whole text gave there; a longer run is read in its leading and trailing
-253 characters only, so a domain glued to either end is still found, a match
-either piece's inner edge cuts out of a longer word is not given, and the
-time is linear in the text. Every run gives the domains the whole text gave
-there in each shape here: in a URL, after a backslash, defanged, before a
-sentence's period, in any letter case the pattern reads. report-mcp reads a
-domain the same way, and its rows read the same case
-(fixtures/ioc_domain_runs_case.json), so every view lists the same IOCs. All
-values are synthetic (example.* domains, and evil.com in the shapes the rows
-name).
+253 characters only, each with the character beyond its inner edge, so a
+domain glued to either end or wholly within either is still found as the
+whole text finds it, a longer name across an inner edge gives the part of it
+on that piece's side, and the time is linear in the text. Every run gives
+the domains the whole text gave there in each shape here: in a URL, after a
+backslash, defanged, before a sentence's period, in any letter case the
+pattern reads. report-mcp reads a domain the same way, and its rows read the
+same case (fixtures/ioc_domain_runs_case.json), so every view lists the same
+IOCs. All values are synthetic (example.* domains, and evil.com in the
+shapes the rows name).
 """
 
 from __future__ import annotations
@@ -114,7 +115,6 @@ def test_a_run_over_506_characters_is_read_in_its_leading_and_trailing_253():
 
 def test_a_match_an_inner_edge_cuts_from_a_longer_word_is_not_given():
     """A letter or digit beyond the edge: the whole text has no \\b there."""
-    assert _domains("-" * 300 + ACROSS + "-" * 240) == []  # tail from "main."
     assert _domains("-" * 241 + "sub.evil.comxyz" + "-" * 300) == []  # head
     # A domain starting where the trailing 253 start, or ending where the
     # leading 253 end, with a dash beyond the edge, is read
@@ -122,11 +122,15 @@ def test_a_match_an_inner_edge_cuts_from_a_longer_word_is_not_given():
     assert _domains("-" * 245 + "evil.com" + "-" * 300) == ["evil.com"]
 
 
-def test_a_cut_at_a_dot_or_dash_over_506_gives_the_part_in_the_piece():
-    """The stated limit: there the piece has a \\b the whole text may lack, so
-    it gives what it holds of a longer name."""
+def test_a_cut_across_a_longer_name_over_506_gives_the_part_in_the_piece():
+    """The stated limit: a longer name across an inner edge gives the part of
+    it on the piece's side. At a "." or "-" the piece has a \\b the whole text
+    may lack, so it gives what it holds; between two letters it gives a
+    shorter name the text holds (the tail cut inside "domain" gives evil.com),
+    where the whole text gives the longer name, in neither piece wholly."""
     assert _domains("-" * 300 + ACROSS + "-" * 237) == ["domain.evil.com"]
     assert _domains("-" * 241 + DOTTED + "-" * 300) == ["sub.evil.com"]
+    assert _domains("-" * 300 + ACROSS + "-" * 240) == ["evil.com"]  # tail
 
 
 # A domain wholly within a piece past 506, where the piece's first match runs
