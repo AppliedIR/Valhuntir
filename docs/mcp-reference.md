@@ -14,7 +14,7 @@ The investigation state machine. Manages findings, timeline events, TODOs, and f
 |------|-----------|-------------|---------------------|
 | `record_finding` | `finding` (dict), `artifacts` (list), `supporting_commands` (list), `analyst_override` | Stage a finding as DRAFT with evidence provenance. The finding must include `challenged` (the skeptic's outcome, or `not_challenged` with a reason), or it is rejected. At most 10 artifacts, each with an `audit_id` | After analyzing evidence and getting examiner approval — records the substantive finding |
 | `record_timeline_event` | `event` (dict), `analyst_override` | Stage a timeline event as DRAFT | When a timestamp is significant to the incident narrative |
-| `get_findings` | `status`, `limit` (20), `offset` | Retrieve findings, optionally filtered | To review what's been recorded, check for duplicates |
+| `get_findings` | `status`, `limit` (20), `offset`, `finding_id` | List finding summaries (id, title, status, confidence, artifact count), optionally filtered; with `finding_id`, read that one finding whole | To review what's been recorded, check for duplicates |
 | `get_timeline` | `status`, `limit`, `offset`, `start_date`, `end_date`, `event_type`, `source`, `examiner` | Retrieve timeline events with filters | To review the incident timeline, check chronology |
 | `get_actions` | `limit` (50) | Return recent entries from the case's actions log (`actions.jsonl`, written by `record_action`) | To review the actions recorded |
 | `add_todo` | `description`, `assignee`, `priority` ("medium"), `related_findings`, `analyst_override` | Create an investigation TODO | When follow-up analysis is needed |
