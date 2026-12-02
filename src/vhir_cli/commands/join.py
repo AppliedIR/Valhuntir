@@ -446,6 +446,37 @@ def _ask(question: str, no_terminal: str | None, *, assume: bool = False) -> str
     return no_terminal
 
 
+KEPT_LOCAL = (
+    "The gateway still listens only on this machine. To let remote machines "
+    "connect, run `vhir setup join-code` again at a terminal."
+)
+REBIND_QUESTION = "Rebind gateway to 0.0.0.0 and restart? [Y/n] "
+
+
+def _rebind_answer() -> str | None:
+    """The answer to the rebind question, lower-cased; None for no answer.
+
+    Rebinding widens what can reach the gateway, so it is never taken by
+    default without an answer. At a terminal, Enter takes the [Y] default.
+    With stdin closed or at EOF there is no answer, and with stdin not a
+    terminal only y, yes, n or no is one: an empty line there is no one's.
+    Under setup-sift.sh -y (VHIR_ASSUME_DEFAULTS=true), the examiner's answer
+    to take the defaults, it takes [Y] without reading stdin, as _ask does.
+    """
+    if os.environ.get("VHIR_ASSUME_DEFAULTS") == "true":
+        print(f"{REBIND_QUESTION.strip()}: answered 'y' (-y)", file=sys.stderr)
+        return "y"
+    try:
+        terminal = sys.stdin is not None and sys.stdin.isatty()
+        answer = input(REBIND_QUESTION)
+    except (EOFError, OSError, RuntimeError, ValueError):
+        return None
+    answer = answer.strip().lower()
+    if terminal or answer in ("y", "yes", "n", "no"):
+        return answer
+    return None
+
+
 def _ensure_remote_binding() -> None:
     """Offer to rebind a localhost-only gateway to 0.0.0.0, then make sure it
     answers /health before a code is requested; exits 1 when it doesn't.
@@ -487,7 +518,10 @@ def _ensure_remote_binding() -> None:
     print("The gateway is bound to 127.0.0.1 (localhost only).")
     print("Remote machines cannot connect until it binds to 0.0.0.0.")
     print()
-    answer = input("Rebind gateway to 0.0.0.0 and restart? [Y/n] ").strip().lower()
+    answer = _rebind_answer()
+    if answer is None:
+        print(KEPT_LOCAL, file=sys.stderr)
+        return
     if answer in ("n", "no"):
         print(
             "Skipped. To rebind manually, edit ~/.vhir/gateway.yaml "
