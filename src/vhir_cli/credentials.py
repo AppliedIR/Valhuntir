@@ -578,26 +578,32 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
         )
     approval_auth._check_lockout(examiner)
     password = approval_auth.getpass_prompt("Your passphrase: ")
+    path = keys.keys_path(examiner)
     try:  # read again: a reset or forgot meanwhile retires the passphrase typed
-        data = keys.load(examiner)
-    except keys.KeysFileInvalid:
-        data = None
-    if data is None:
-        raise CredentialError("The keys file no longer loads. Nothing was changed.")
+        raw = path.read_bytes()
+        data = keys._validate(json.loads(raw))
+    except (OSError, ValueError):  # gone, unreadable or invalid
+        raise CredentialError(
+            "The keys file no longer loads. Nothing was changed."
+        ) from None
     if not keys.check_password(data, password):
         approval_auth._record_failure(examiner)
         raise CredentialError("Incorrect passphrase. Nothing was changed.")
-    approval_auth._clear_failures(examiner)
     entry = next((k for k in data["keys"] if keys.key_fingerprint(k) == typed_fp
                   and keys.held_once_confirmed(k) and not keys.held_here(k)), None)  # fmt: skip
-    if entry is None:
+    try:  # once more: a write during the check must not be overwritten
+        unchanged = path.read_bytes() == raw
+    except OSError:
+        unchanged = False
+    if entry is None or not unchanged:
         raise CredentialError(
-            "That key no longer waits for confirmation (another vhir command "
-            "changed the keys file meanwhile). Nothing was changed."
+            "That key no longer waits for confirmation, or another vhir command "
+            "changed the keys file meanwhile. Nothing was changed."
         )
     entry["confirmed_by"] = examiner
     entry["confirmed_at"] = _now()
     keys.save(examiner, data)
+    approval_auth._clear_failures(examiner)
     print(f"Confirmed as {examiner}'s: {typed_fp}. Its approvals verify as held here.")
 
 
