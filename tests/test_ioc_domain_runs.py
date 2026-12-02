@@ -3,13 +3,16 @@
 The Domain pattern read over a whole text is quadratic on a long dotted run
 that never reaches a TLD ("a." * n + "invalid"): every start tries every dot
 after it, so `vhir review --iocs` and `vhir report` over a finding holding a
-1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time, a run
-longer than a DNS name (253 characters) holds no domain, and the time is
-linear in the text. Every other run gives the domains the whole text gave
-there: in a URL, after a backslash, defanged, before a sentence's period, in
-any letter case the pattern reads. report-mcp reads a domain the same way,
-and its rows read the same case (fixtures/ioc_domain_runs_case.json), so
-every view lists the same IOCs. All values are synthetic (example.* domains).
+1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time: a run
+longer than a DNS name (253 characters) is read in its leading and trailing
+253 characters only, each as a run of its own, so a domain glued to either
+end is still found, and the time is linear in the text. Every other run gives
+the domains the whole text gave there: in a URL, after a backslash, defanged,
+before a sentence's period, in any letter case the pattern reads. report-mcp
+reads a domain the same way, and its rows read the same case
+(fixtures/ioc_domain_runs_case.json), so every view lists the same IOCs. All
+values are synthetic (example.* domains, and evil.com in the glued shapes
+the rows name).
 """
 
 from __future__ import annotations
@@ -49,23 +52,42 @@ def _f(observation: str) -> dict:
             "observation": observation, "interpretation": ""}  # fmt: skip
 
 
-# --- a run longer than a DNS name holds no domain ----------------------------
+# --- a run longer than a DNS name is read at its two ends only ---------------
 
 
-def test_a_run_over_253_characters_is_not_read_as_a_domain():
-    assert _domains(f"seen {LONG} today") == []
-    assert _domains(LONG) == []
+def test_a_run_over_253_characters_is_read_in_its_leading_and_trailing_253():
+    assert _domains(f"seen {LONG} today") == [LONG[-253:]]
+    assert _domains(LONG) == [LONG[-253:]]
+    assert _domains("-" * 300 + "evil.example.com" + "-" * 300) == []  # middle
 
 
-def test_a_run_of_253_characters_is_still_read():
+def test_a_run_of_253_characters_is_read_whole():
     name = "a" * 236 + ".evil.example.com"  # 253 characters, the DNS limit
     assert len(name) == 253
     assert _domains(f"seen {name} today") == [name]
-    assert _domains(f"seen a{name} today") == []  # 254
+    assert _domains(f"seen a{name} today") == [name]  # 254: its trailing 253
+    assert _domains(f"seen {'a.' * 127} today") == []  # 254, no TLD at either end
 
 
-def test_a_long_run_ending_in_a_tld_is_not_read_as_a_domain():
-    assert _domains("a." * 200 + "evil.example.com") == []
+def test_a_long_run_ending_in_a_tld_is_read_in_its_trailing_253():
+    run = "a." * 200 + "evil.example.com"
+    assert run[-253] == "."
+    assert _domains(run) == [run[-252:]]
+
+
+# The shapes the rows name, and the mirror: a domain glued to a run of 254+
+GLUED = [
+    "-" * 254 + "evil.com",
+    "." * 254 + "evil.com",
+    "a" * 300 + "..evil.com",
+    "evil.com" + "-" * 254,
+]
+
+
+@pytest.mark.parametrize("text", GLUED)
+def test_a_domain_glued_to_either_end_of_a_long_run_is_read(text):
+    assert _domains(text) == ["evil.com"]
+    assert _domains(f"seen {text} today") == ["evil.com"]
 
 
 def test_a_domain_in_a_long_token_of_other_characters_is_still_read():
@@ -115,24 +137,27 @@ def test_each_shape_reads_alike_in_a_long_paragraph(text):
 # --- the time is linear ------------------------------------------------------
 
 # Each is timed in a child stopped at 60 s: the whole text read at once would
-# take hours, and this suite has no per-test time limit
+# take hours, and this suite has no per-test time limit. "runs": 1 MB of
+# 253-character dotted runs with no TLD, the most work per character
 _TIMED = """
 import sys, time
 from vhir_cli.ioc_groups import ioc_groups, text_iocs
-text = "a." * 500_000 + "invalid"
+run = "a." * 126 + "a"
+text = {"dotted": "a." * 500_000 + "invalid",
+        "runs": " ".join([run] * (1_000_000 // 254 + 1))}[sys.argv[2]]
 finding = {"id": "F-tester-001", "status": "APPROVED", "observation": text}
 start = time.perf_counter()
 got = text_iocs(text) if sys.argv[1] == "text_iocs" else ioc_groups([finding], [])
-print(time.perf_counter() - start, len(got))
+print(time.perf_counter() - start, len(got), len(text))
 """
 
 
-def _timed(what: str) -> tuple[float, int]:
-    p = subprocess.run([sys.executable, "-c", _TIMED, what],
+def _timed(what: str, shape: str = "dotted") -> tuple[float, int]:
+    p = subprocess.run([sys.executable, "-c", _TIMED, what, shape],
                        capture_output=True, text=True, timeout=60)  # fmt: skip
     assert p.returncode == 0, p.stderr
-    took, n = p.stdout.split()
-    print(f"{what} on a {2 * 500_000 + 7}-character run: {float(took):.3f} s")
+    took, n, size = p.stdout.split()
+    print(f"{what} on {size} characters ({shape}): {float(took):.3f} s")
     return float(took), int(n)
 
 
@@ -149,18 +174,29 @@ def test_a_finding_holding_a_1_mb_dotted_run_is_grouped_within_a_second():
     assert took < 1.0, took
 
 
+def test_1_mb_of_253_character_dotted_runs_reads_within_10_s():
+    took, n = _timed("text_iocs", "runs")
+    assert n == 0
+    assert took < 10.0, took
+
+
 # --- the case report-mcp's rows read too -------------------------------------
 
-# Three approved findings: a domain in a URL with a long query, a 253- and a
-# 254-character name (the first read, the second not), and a long dotted run
-# beside a recorded domain
+# Four approved findings: a domain in a URL with a long query; a 253-character
+# name (read) and a 254-character dotted run with no TLD (read by neither); a
+# long dotted run beside a recorded domain; four domains glued to the ends of
+# runs of 254+, as GLUED is
 RUNS = json.loads((FIXTURE / "ioc_domain_runs_case.json").read_text())
 
 
 def test_the_shared_case_holds_the_runs_it_names():
-    names = re.findall(r"[a-z]+\.long\.example\.org", json.dumps(RUNS["findings"]))
-    assert sorted(len(n) for n in names) == [253, 254]
-    assert RUNS["list"][TEXT_ONLY][0] in names
+    text = json.dumps(RUNS["findings"])
+    names = re.findall(r"[a-z]+\.long\.example\.org", text)
+    assert [len(n) for n in names] == [253]
+    assert re.search(r" (?:a\.){127} ", text)
+    assert RUNS["list"][TEXT_ONLY][0] == names[0]
+    glued = ["-" * 254 + "dash.", "." * 254 + "dot.", "a" * 300 + "..glued."]
+    assert all(g in text for g in [*glued, "lead.example.com" + "-" * 254])
 
 
 def test_the_shared_case_is_grouped_as_listed():
@@ -184,4 +220,9 @@ def test_report_full_json_lists_the_shared_case(case, monkeypatch, capsys):  # n
 
 def test_a_domain_beside_a_long_run_is_still_not_recorded():
     finding = _f(f"{'a.' * 300} then evil.example.com.")
+    assert grouping.not_recorded([finding], []) == ["evil.example.com"]
+
+
+def test_a_domain_glued_to_a_long_run_is_still_not_recorded():
+    finding = _f(f"ran {'-' * 300}evil.example.com.")
     assert grouping.not_recorded([finding], []) == ["evil.example.com"]
