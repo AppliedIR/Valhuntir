@@ -51,18 +51,21 @@ LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
     " Let it finish, then re-run setup-sift.sh."
 )
+# Each names the install's own setup-sift.sh: in the manifest's source dir,
+# else at setup-sift.sh's default.
+DEFAULT_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
 SETUP_LINE = (
     "Valhuntir's environment runs Python {}; this release needs 3.11 or later."
-    " Run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+    " Run: {}"
 )
 NO_RUN = (
     "Valhuntir's environment Python ({}) doesn't run. Nothing was changed."
-    " Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+    " Re-run: {}"
 )
 REBUILD_LEFT = (
     "A previous setup-sift.sh run stopped while rebuilding Valhuntir's environment"
     " and it couldn't be put back automatically (~/.vhir/python-rebuild.json)."
-    " Nothing more was changed. Re-run: ~/.vhir/src/sift-mcp/setup-sift.sh"
+    " Nothing more was changed. Re-run: {}"
 )
 # What the process that pulled hands to the pulled code (--after-pull).
 HANDOFF = json.dumps(
@@ -213,8 +216,12 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     # update took the lock before it asked the venv (B16); this process still
     # holds it, as a real one does until it exits
     assert _held_elsewhere(box.home / ".vhir" / "install.lock")
-    # setup-sift.sh finds the PyTorch build and opensearch itself
-    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+    # setup-sift.sh finds the PyTorch build and opensearch itself; the box's
+    # venv isn't at setup-sift.sh's default, so --venv names it
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+        f" --venv={box.home / 'venv'}"
+    )
     assert _refusal(py[1], rerun) in err, err
 
 
@@ -223,7 +230,7 @@ def test_the_re_run_carries_a_custom_tier(box, capsys, monkeypatch):
     edit = _install(box, tier="custom", torch="gpu", examiner="bob", quoted=False)
     calls, exited = _update(box, manifest=edit, opensearch=False)
     err = capsys.readouterr().err
-    rerun = f"{box.src}/setup-sift.sh --custom --examiner=bob"
+    rerun = f"{box.src}/setup-sift.sh --custom --examiner=bob --venv={box.home}/venv"
     assert exited is not None and exited.code == 1, err
     assert _refusal("3.10.12", rerun) in err, err
 
@@ -236,7 +243,60 @@ def test_the_re_run_leaves_out_what_the_install_never_recorded(
     calls, exited = _update(box, manifest=edit, opensearch=False)
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
-    assert _refusal("3.10.12", f"{box.src}/setup-sift.sh --quick") in err, err
+    rerun = f"{box.src}/setup-sift.sh --quick --venv={box.home}/venv"
+    assert _refusal("3.10.12", rerun) in err, err
+
+
+def test_the_re_run_carries_the_install_s_own_paths_and_port(
+    box, capsys, monkeypatch
+):
+    """An install made with --install-dir, --venv and --port: the re-run names
+    each (setup-sift.sh would otherwise use its defaults), and the source dir
+    is where the re-run's setup-sift.sh is."""
+    _venv_on(monkeypatch, PY310)
+    src = box.home / "opt" / "vhir src"  # a space: quoted for the shell
+    src.mkdir(parents=True)
+    tier = _install(box)
+
+    def edit(manifest):
+        manifest = tier(manifest)
+        manifest.update(source=str(src), gateway_port=4600)
+        return manifest
+
+    calls, exited = _update(box, manifest=edit)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    rerun = " ".join(
+        [
+            shlex.quote(f"{src}/setup-sift.sh"),
+            "--recommended --examiner=alice",
+            shlex.quote(f"--install-dir={src}"),
+            f"--venv={box.home / 'venv'} --port=4600",
+        ]
+    )
+    assert _refusal("3.10.12", rerun) in err, err
+
+
+def test_the_re_run_leaves_out_paths_and_port_at_setup_sift_s_defaults(
+    box, capsys, monkeypatch
+):
+    asked = _venv_on(monkeypatch, PY310)
+    venv = box.home / ".vhir" / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").write_text("#!/bin/sh\n")
+    tier = _install(box)
+
+    def edit(manifest):
+        manifest = tier(manifest)
+        manifest.update(venv=str(venv), gateway_port=4508)
+        return manifest
+
+    calls, exited = _update(box, manifest=edit)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    assert set(asked) == {str(venv / "bin" / "python")}, asked
+    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+    assert _refusal("3.10.12", rerun) in err, err
 
 
 def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
@@ -248,7 +308,34 @@ def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert NO_RUN.format(box.home / "venv" / "bin" / "python") in err, err
+    python = box.home / "venv" / "bin" / "python"
+    assert NO_RUN.format(python, f"{box.src}/setup-sift.sh") in err, err
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["can't run", "rebuild left"])
+def test_the_can_t_run_and_rebuild_texts_name_the_install_s_setup_sift(
+    box, capsys, monkeypatch, left
+):
+    """Each names setup-sift.sh in the install's own source dir."""
+    src = box.home / "opt" / "vhir src"
+    src.mkdir(parents=True)
+    tier = _install(box)
+
+    def edit(manifest):
+        manifest = tier(manifest)
+        manifest["source"] = str(src)
+        return manifest
+
+    _venv_on(monkeypatch, PY312 if left else None)
+    if left:
+        _rebuild_left(box)
+    calls, exited = _update(box, manifest=edit)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    setup = shlex.quote(f"{src}/setup-sift.sh")
+    python = box.home / "venv" / "bin" / "python"
+    text = REBUILD_LEFT.format(setup) if left else NO_RUN.format(python, setup)
+    assert text in err, err
 
 
 def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
@@ -261,7 +348,7 @@ def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert REBUILD_LEFT in err, err
+    assert REBUILD_LEFT.format(f"{box.src}/setup-sift.sh") in err, err
     assert (box.home / ".vhir" / "python-rebuild.json").exists()  # setup's to clear
 
 
@@ -316,7 +403,7 @@ def test_a_held_lock_stops_update_with_a_rebuild_left_with_the_lock_text(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert LOCK_HELD in err and REBUILD_LEFT not in err, err
+    assert LOCK_HELD in err and "python-rebuild.json)" not in err, err
     assert (box.home / ".vhir" / "python-rebuild.json").exists()
 
 
@@ -628,8 +715,20 @@ def test_the_banner_names_setup_sift_on_an_old_or_pre_release_python(
 ):
     _record(tmp_path, kind)
     err = _banner(tmp_path, capsys, py)
-    assert SETUP_LINE.format(py[1]) in err, err
+    # these records' manifests name no source dir: setup-sift.sh's default
+    assert SETUP_LINE.format(py[1], DEFAULT_SETUP) in err, err
     assert "Run: vhir update" not in err, err
+
+
+def test_the_banner_names_the_install_s_own_setup_sift(tmp_path, capsys):
+    src = tmp_path / "opt" / "vhir src"
+    test_update_reexec._manifest(tmp_path, source=str(src))
+    test_update_reexec._state(
+        tmp_path, version="", status="pending", reason="The update stopped part-way."
+    )
+    err = _banner(tmp_path, capsys, PY310)
+    setup = shlex.quote(f"{src}/setup-sift.sh")
+    assert SETUP_LINE.format("3.10.12", setup) in err, err
 
 
 @pytest.mark.parametrize("kind", ["pending", "stale completed", "no record"])
