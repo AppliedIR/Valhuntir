@@ -374,8 +374,9 @@ def _check_uv_floor() -> None:
     uv_version = _uv_version()
     if uv_version is None or uv_version < _UV_FLOOR:
         shown = ".".join(map(str, uv_version)) if uv_version else "unknown"
+        floor = ".".join(map(str, _UV_FLOOR))
         human_steps.add(
-            f"uv {shown} is older than 0.8.0, which vhir update needs for"
+            f"uv {shown} is older than {floor}, which vhir update needs for"
             " --torch-backend and hash checks, and setup-sift.sh for its"
             " private Python.\n"
             "Update it: uv self update   (or reinstall: "

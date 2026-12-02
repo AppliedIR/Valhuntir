@@ -24,9 +24,10 @@ import pytest
 
 from tests import health_stand_in
 from tests.test_update import STEPS_CLOSE, STEPS_OPEN, steps_block
-from vhir_cli.commands.update import _PACKAGE_PATHS, cmd_update
+from vhir_cli.commands.update import _PACKAGE_PATHS, _UV_FLOOR, cmd_update
 
 REAL_FIND_SPEC = importlib.util.find_spec
+UV_FLOOR = ".".join(map(str, _UV_FLOOR))
 # `systemctl --user show vhir-gateway` for a gateway run by its systemd unit
 UNIT_SHOW = (
     "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n"
@@ -403,7 +404,7 @@ def test_uv_older_than_0_8_0_is_refused_before_anything_is_pulled(
     if refused:
         assert exited is not None and exited.code == 1
         err = capsys.readouterr().err
-        assert "older than 0.8.0" in err and "--torch-backend" in err
+        assert f"older than {UV_FLOOR}" in err and "--torch-backend" in err
         assert not pulled and not _steps(calls)
     else:
         assert exited is None and pulled
