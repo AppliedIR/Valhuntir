@@ -581,7 +581,7 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
     path = keys.keys_path(examiner)
     try:  # read again: a reset or forgot meanwhile retires the passphrase typed
         raw = path.read_bytes()
-        data = keys._validate(json.loads(raw))
+        data = keys.parse(raw)
     except (OSError, ValueError):  # gone, unreadable or invalid
         raise CredentialError(
             "The keys file no longer loads. Nothing was changed."

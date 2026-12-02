@@ -169,19 +169,21 @@ def _validate(data: object) -> dict:
     return data
 
 
+def parse(raw: bytes) -> dict:
+    """A keys file's bytes as its data (UTF-8, no byte-order mark), or
+    KeysFileInvalid: the one parser of a keys file."""
+    try:
+        return _validate(json.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise KeysFileInvalid("malformed keys file") from e
+
+
 def load(examiner: str, keys_dir: Path | None = None) -> dict | None:
     """The examiner's keys file, None when there is none, or KeysFileInvalid."""
-    path = keys_path(examiner, keys_dir)
     try:
-        text = path.read_text(encoding="utf-8")
+        return parse(keys_path(examiner, keys_dir).read_bytes())
     except FileNotFoundError:
         return None
-    except UnicodeDecodeError as e:
-        raise KeysFileInvalid("malformed keys file") from e
-    try:
-        return _validate(json.loads(text))
-    except json.JSONDecodeError as e:
-        raise KeysFileInvalid("malformed keys file") from e
 
 
 def save(
