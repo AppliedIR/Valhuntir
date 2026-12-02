@@ -243,6 +243,30 @@ def test_evidence_list_and_review_show_the_error_a_job_recorded_as_verify_does(
     assert _hash_shown(case, entry) == FAILED
 
 
+@pytest.mark.parametrize("state", ["running", "ended", "undecided"])
+def test_guard_a_job_record_with_a_hash_and_an_error_is_taken_as_the_hash(
+    case,
+    monkeypatch,
+    state,
+):
+    """GUARD: a job's record for the file carries both a hash and an error.
+    The hash wins everywhere: listed and reviewed as still hashing, never the
+    error; verify takes the hash and completes the entry."""
+    sha = hashlib.sha256(DISK).hexdigest()
+    done = {_disk(case): {"sha256": sha, "error": FAILED, "job_id": JOB}}
+    _sift(monkeypatch, _FileIdentity({JOB: state}, done))
+    e = _listed(case)
+    got = (e.get("hash_status"), e.get("error"), e.get("hint"))
+    assert got == ("PENDING", None, None), e
+    (entry,) = _registry(case)
+    assert _hash_shown(case, entry) == f"hashing (job {JOB})"
+    r = _only(verify_evidence_data(case))
+    assert (r["status"], r["actual_hash"], r.get("error")) == ("OK", sha, None), r
+    (entry,) = _registry(case)
+    assert entry["sha256"] == sha and "job_id" not in entry, entry
+    assert "hash_status" not in _listed(case)
+
+
 def test_evidence_list_of_a_file_whose_job_ended_says_error_until_registered_again(
     case,
     monkeypatch,

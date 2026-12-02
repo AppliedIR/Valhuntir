@@ -176,3 +176,33 @@ def test_control_a_reject_line_without_a_reason_verifies_as_before(case):  # noq
     _rewrite(case, "findings.json", "F-steve-002", rejection_reason="noise")
     r = verify_case(case)
     assert (_verdict(r, "F-steve-002"), r.exit_code) == ("VALID", 0)
+
+
+def _reason(d, item_id):
+    items = json.loads((d / "findings.json").read_text())
+    return {x["id"]: x for x in items}[item_id].get("rejection_reason")
+
+
+def test_control_a_reasonless_re_reject_then_an_edit_compares_no_reason(  # noqa: F811
+    case, monkeypatch  # noqa: F811
+):
+    # Rejected with a reason, rejected again without one, then a signed edit:
+    # the item's latest reject line is the reasonless one, which signs no
+    # reason, so there is none to compare, as for any reasonless reject. The
+    # item keeps the earlier reason.
+    _approve_reject(case, "F-steve-002", "noise")
+    again = {"id": "F-steve-002", "type": "finding", "action": "reject"}
+    _review(case, {**again, "examiner": "steve"}, monkeypatch)
+    line = _last_line("F-steve-002")
+    assert line["decision"] == "reject" and "rejection_reason" not in line, line
+    assert _reason(case, "F-steve-002") == "noise"
+    edit = {"id": "F-steve-002", "type": "finding", "action": "edit", "examiner": "steve",
+            "modifications": {"title": {"original": "Other", "modified": "Other host"}}}  # fmt: skip
+    _review(case, edit, monkeypatch)
+    line = _last_line("F-steve-002")
+    assert (line["decision"], line["status_after"]) == ("edit", "REJECTED"), line
+    assert _reason(case, "F-steve-002") == "noise"
+    assert verify_case(case).exit_code == 0
+    _rewrite(case, "findings.json", "F-steve-002", rejection_reason="confirmed benign")
+    r = verify_case(case)
+    assert (_verdict(r, "F-steve-002"), r.exit_code) == ("VALID", 0)

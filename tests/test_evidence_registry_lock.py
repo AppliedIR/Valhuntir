@@ -318,6 +318,56 @@ def test_a_register_while_prune_moves_manifests_survives_prunes_write(
     assert _path(case, "file", "late") in paths, paths
 
 
+def _unregistered(case: Path) -> list[str]:
+    log = case / "evidence_access.jsonl"
+    lines = log.read_text().splitlines() if log.exists() else []
+    entries = [json.loads(x) for x in lines]
+    return [e["detail"] for e in entries if e["action"] == "unregister"]
+
+
+def _take_lock(case: Path) -> bool:
+    with ev._registry_lock(case):
+        return True
+
+
+@pytest.mark.parametrize(
+    ("rewritten", "said"),
+    [
+        ("{not json", "Error reading"),
+        (json.dumps({"files": {"not": "a list"}}), "Unexpected evidence.json shape"),
+    ],
+)
+def test_prune_stops_if_the_registry_is_unreadable_when_it_reads_it_again(
+    case, monkeypatch, capsys, rewritten, said
+):
+    """GUARD: evidence.json changes, between prune's first read and its read
+    under the lock, to something prune can't read. Prune stops with exit 1 and
+    the reason, writes nothing to evidence.json, logs no unregister and lets
+    go of the lock. The manifest it moved stays moved, as it does today."""
+    _register(case, "file", "kept")
+    polluted = case / "evidence" / "host-evtx-Security.manifest.json"
+    polluted.write_text(json.dumps({"hostname": "host"}))
+    files = _registry(case) + [{"path": str(polluted), "description": "manifest"}]
+    (case / "evidence.json").write_text(json.dumps({"files": files}, indent=2))
+    real_move = shutil.move
+
+    def moving(src, dst, *args, **kwargs):
+        moved = real_move(src, dst, *args, **kwargs)
+        (case / "evidence.json").write_text(rewritten)  # before the lock
+        return moved
+
+    monkeypatch.setattr(pm.shutil, "move", moving)
+    with pytest.raises(SystemExit) as stop:
+        pm.cmd_prune_ingest_manifests(Namespace(case_id=None), IDENTITY)
+    assert stop.value.code == 1
+    assert said in capsys.readouterr().err
+    assert (case / "evidence.json").read_text() == rewritten
+    assert _unregistered(case) == []
+    assert _finished(*_in_thread(lambda: _take_lock(case)))
+    moved = case / "audit" / "ingest-manifests" / polluted.name
+    assert moved.is_file() and not polluted.exists()
+
+
 def test_the_lock_file_is_beside_the_registry_and_never_evidence(case):
     _register(case, "file", "only")
     assert (case / "evidence.json.lock").is_file()
