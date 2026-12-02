@@ -603,10 +603,9 @@ def test_a_fresh_enrol_s_own_approvals_are_valid_with_nothing_to_confirm(
         credentials.confirm_restored_key("steve", config)
 
 
-def _forgot_over_an_invalid_file(config, monkeypatch, *held: Examiner) -> None:
-    """--forgot-password over a keys file, holding `held`, that doesn't load."""
+def _forgot_over_an_invalid_file(config, monkeypatch, *entries: dict) -> None:
+    """--forgot-password over a keys file, holding `entries`, that doesn't load."""
     keys.KEYS_DIR.mkdir(parents=True, exist_ok=True)
-    entries = [_entry(ex) for ex in held]
     keys.keys_path("steve").write_text(json.dumps({"schema": 2, "keys": entries}))
     monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
     _typed(monkeypatch, NEW, NEW)
@@ -618,7 +617,7 @@ def test_forgot_over_an_invalid_file_its_keys_wait_like_ones_only_in_the_ledger(
 ):
     own, found = Examiner("steve"), Examiner("steve")
     _one_approved(case, found)  # signed by a key the invalid file doesn't hold
-    _forgot_over_an_invalid_file(config, monkeypatch, own)
+    _forgot_over_an_invalid_file(config, monkeypatch, _entry(own))
     by_pub = {k["public_key"]: k for k in keys.load("steve")["keys"]}
     assert not keys.held_here(by_pub[own.pub])  # the invalid file's key waits too
     assert not keys.held_here(by_pub[found.pub])
@@ -637,7 +636,7 @@ def test_a_key_planted_in_an_invalid_file_is_unanchored_until_confirmed(
 ):
     planted = Examiner("steve")
     _one_approved(case, planted)
-    _forgot_over_an_invalid_file(config, monkeypatch, planted)
+    _forgot_over_an_invalid_file(config, monkeypatch, _entry(planted))
     entry = next(
         k for k in keys.load("steve")["keys"] if k["public_key"] == planted.pub
     )
@@ -652,6 +651,75 @@ def test_a_key_planted_in_an_invalid_file_is_unanchored_until_confirmed(
     _typed(monkeypatch, NEW)
     credentials.confirm_restored_key("steve", config)
     assert _status(verify_case(case), "F-steve-001") == "VALID"
+
+
+def test_a_held_reason_and_a_confirmation_planted_in_an_invalid_file_still_wait(
+    case, config, monkeypatch
+):
+    planted = Examiner("steve")
+    _one_approved(case, planted)
+    forged = _entry(
+        planted,
+        "retired",
+        "forgotten-passphrase reset",
+        confirmed_by="steve",
+        confirmed_at="2026-11-20T09:00:00Z",
+    )
+    _forgot_over_an_invalid_file(config, monkeypatch, forged)
+    entry = next(
+        k for k in keys.load("steve")["keys"] if k["public_key"] == planted.pub
+    )
+    assert "confirmed_by" not in entry and not keys.held_here(entry)
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def _set_aside_by_0_6_6_2(case, *, confirmed: bool) -> Examiner:
+    """A keys file 0.6.6.2 wrote, which still loads: steve's credential and a
+    key it set aside at the upgrade (held there then), confirmed or not."""
+    old = Examiner("steve")
+    _one_approved(case, old)
+    data = keys.new_credential("steve", PW)
+    keys.add_retired(data, old.pub, "set aside at upgrade")
+    if confirmed:
+        data["keys"][-1].update(
+            confirmed_by="steve", confirmed_at="2026-11-20T09:00:00Z"
+        )
+    keys.save("steve", data)
+    return old
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_vhir_update_names_each_key_set_aside_by_0_6_6_2_that_waits(
+    case, monkeypatch, capsys, confirmed
+):
+    from vhir_cli.commands import update
+
+    old = _set_aside_by_0_6_6_2(case, confirmed=confirmed)
+    update._offer_signing_key({"examiner": "steve", "os_user": "steve"})
+    out = capsys.readouterr().out
+    assert "Signing key for steve: SHA256:" in out
+    named = [
+        line
+        for line in out.splitlines()
+        if old.fp in line and "VHIR_EXAMINER=steve vhir config --confirm-key" in line
+    ]
+    assert len(named) == (0 if confirmed else 1), out
+
+
+def test_a_key_set_aside_by_0_6_6_2_is_unanchored_until_confirmed(
+    case, config, monkeypatch
+):
+    from vhir_cli.ledger_verify import RECOVERY
+
+    old = _set_aside_by_0_6_6_2(case, confirmed=False)
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "UNANCHORED" and result.exit_code == 3
+    assert "a keys file vhir set aside" in RECOVERY["UNANCHORED"]
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    credentials.confirm_restored_key("steve", config)
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
 
 
 def _confirmed_then_set_aside(case, config, monkeypatch, how: str) -> Examiner:
