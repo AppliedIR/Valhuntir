@@ -45,7 +45,7 @@
 
 ## Dependencies
 
-- The backends it serves: [forensic-mcp](forensic-mcp.md), [case-mcp](case-mcp.md), [report-mcp](report-mcp.md), [sift-mcp](sift-mcp.md), [forensic-rag](forensic-rag.md), [windows-triage](windows-triage.md), [threatintel-mcp](threatintel-mcp.md) and [opensearch-mcp](opensearch-mcp.md) on the workstation, and optionally [wintools-mcp](wintools-mcp.md), REMnux and other remote MCP servers.
+- The backends it serves: [forensic-mcp](forensic-mcp.md), [case-mcp](case-mcp.md), [report-mcp](report-mcp.md), [sift-mcp](sift-mcp.md), [forensic-rag](forensic-rag.md), [windows-triage](windows-triage.md), [threatintel-mcp](threatintel-mcp.md) and [opensearch-mcp](opensearch-mcp.md) on the workstation, and optionally [wintools-mcp](wintools-mcp.md) and other remote MCP servers. REMnux isn't one: the AI client connects to it directly.
 - sift-common, for audit, server instructions and case handling.
 - The `mcp` Python SDK, Starlette, uvicorn, httpx, bcrypt and PyYAML.
 

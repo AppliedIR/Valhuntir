@@ -30,7 +30,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#opensearch-mcp).
 ## What it reads and writes
 
 - It reads its OpenSearch connection settings from `~/.vhir/opensearch.yaml`.
-- It writes each case's evidence to indices named `case-<case ID prefix>-<artifact type>-0`.
+- It writes each case's evidence to indices named `case-<c12>-<artifact type>-0`, where `<c12>` is the first 12 hex digits of the case's UUID, not its case ID.
 - It ingests into the active case (`~/.vhir/active_case`), and reads the case's evidence registry to accept registered originals.
 - It calls threatintel-mcp, windows-triage and wintools-mcp through the gateway, using the gateway settings in `~/.vhir/gateway.yaml`.
 - Each query's answer, as given to the AI, is saved in the case at `extractions/<audit ID>/response.json`, with its SHA-256 in the audit entry `audit/opensearch-mcp.jsonl`.

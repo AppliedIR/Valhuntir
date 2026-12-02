@@ -71,6 +71,5 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-mcp).
 - At most 10 artifacts per finding, and 65,536 characters for each artifact's content or extraction.
 - At most 5 supporting commands per finding are kept; each output excerpt is cut to 2,000 characters.
 - At most 100 IOCs per finding are stored; the rest are reported in a warning.
-- `findings.json` may not grow past 16 MiB.
 - `get_timeline` pages aren't a snapshot: an event recorded between two calls can repeat on the next page.
 - An install from a wheel has no procedures, and `get_procedure` says so.

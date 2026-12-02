@@ -28,7 +28,7 @@ The AI client can only stage: every finding, timeline event and IOC it records s
 
 ## Examiner identity
 
-The name each record carries, from `VHIR_EXAMINER`, else the examiner's settings, else the operating-system user name. Record IDs include it, such as `F-alice-001`. On the tools that record who did something, the gateway sets the examiner from the request's token, whatever the caller says. Each examiner has their own signing key for decisions.
+The name each record carries, from `VHIR_EXAMINER`, else `VHIR_ANALYST` (its older name), else the examiner's settings, else the operating-system user name. Record IDs include it, such as `F-alice-001`. On the tools that record who did something, the gateway sets the examiner from the request's token, whatever the caller says. Each examiner has their own signing key for decisions.
 
 ## Gateway
 
@@ -40,7 +40,7 @@ An MCP server behind the gateway. Most run on the SIFT workstation as programs t
 
 ## Audit trail
 
-The case's `audit/` folder: one JSONL file per backend. Most tool calls write an entry there, with a unique audit ID of the form `<backend>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. Some read-only status and list calls write none, for example case-mcp's `case_status`, `case_list`, `evidence_list` and `audit_summary`, and forensic-mcp's `get_findings` and `get_timeline`; sift-mcp logs `list_available_tools` and `check_tools` to `~/.vhir/logs/lookups.jsonl` instead. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
+The case's `audit/` folder: one JSONL file per backend. Most tool calls write an entry there, with a unique audit ID of the form `<prefix>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. The prefix is the backend's name without `-mcp` and without hyphens, for example `sift`, `forensic` or `siftgateway`. Some read-only status and list calls write none, for example case-mcp's `case_status`, `case_list`, `evidence_list` and `audit_summary`, and forensic-mcp's `get_findings` and `get_timeline`; sift-mcp logs `list_available_tools` and `check_tools` to `~/.vhir/logs/lookups.jsonl` instead. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
 
 ```mermaid
 --8<-- "diagrams/d-g-case-folder-audit.mmd"

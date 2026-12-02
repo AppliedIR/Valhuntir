@@ -130,7 +130,7 @@ Every action is attributed to an examiner. Set your identity:
 vhir config --examiner alice
 ```
 
-Resolution order: `--examiner` flag > `VHIR_EXAMINER` env var > `~/.vhir/config.yaml` > OS username.
+Resolution order: `--examiner` flag > `VHIR_EXAMINER` env var > `VHIR_ANALYST` env var (deprecated) > `~/.vhir/config.yaml` > OS username.
 
 ### Case Directory
 
