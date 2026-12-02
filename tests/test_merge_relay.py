@@ -256,12 +256,12 @@ def test_export_since_counts_the_items_it_cant_judge(tmp_path, monkeypatch, caps
     since = "2026-01-01T00:00:00+00:00"
     bundle = export_bundle(bob, since=since)
     assert [f["id"] for f in bundle["findings"]] == ["F-bob-001"]
-    assert bundle["untimed"] == {"findings": 1, "timeline": 0}
+    assert bundle["untimed"] == {"findings": 1, "timeline": 0, "iocs": 0}
     capsys.readouterr()
     cmd_export(argparse.Namespace(file=str(tmp_path / "out.json"), case=None, since=since),
                {"examiner": "bob"})  # fmt: skip
     assert (
-        "  Left out (no time recorded): 1 findings, 0 timeline events; "
+        "  Left out (no time recorded): 1 findings, 0 timeline events, 0 IOCs; "
         "export without --since to include them\n"
     ) in capsys.readouterr().out
 

@@ -1426,7 +1426,7 @@ def _revised_at(item: object) -> object:
 
 
 def export_bundle(case_dir: Path, since: str = "") -> dict:
-    """Export findings + timeline as JSON for sharing.
+    """Export findings, timeline and IOC records as JSON for sharing.
 
     Raises ValueError if `since` is given and isn't ISO 8601 or a date.
     """
@@ -1436,17 +1436,21 @@ def export_bundle(case_dir: Path, since: str = "") -> dict:
             "Use format like '2026-01-24T15:00:41Z' or '2026-01-24'."
         )
     meta = load_case_meta(case_dir)
-    findings = load_findings(case_dir)
-    timeline = load_timeline(case_dir)
+    records = {
+        "findings": load_findings(case_dir),
+        "timeline": load_timeline(case_dir),
+        "iocs": load_iocs(case_dir),
+    }
 
     untimed = {}
     if since:
         # an item with no time at all (imported before 0.6.4) can't be judged:
         # left out, and counted so the export says so
-        untimed = {k: sum(not _changed_at(i) for i in v)
-                   for k, v in (("findings", findings), ("timeline", timeline))}  # fmt: skip
-        findings = [f for f in findings if _at_or_after(_changed_at(f), since)]
-        timeline = [t for t in timeline if _at_or_after(_changed_at(t), since)]
+        untimed = {k: sum(not _changed_at(i) for i in v) for k, v in records.items()}
+        records = {
+            k: [i for i in v if _at_or_after(_changed_at(i), since)]
+            for k, v in records.items()
+        }
 
     from vhir_cli import case_copies
 
@@ -1457,8 +1461,7 @@ def export_bundle(case_dir: Path, since: str = "") -> dict:
         "case_id": meta.get("case_id", ""),
         "examiner": get_examiner(case_dir),
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "findings": findings,
-        "timeline": timeline,
+        **records,
         "ledger": case_copies.bundle_block(case_id_of(case_dir), case_dir, copied),
     }
 
@@ -1506,13 +1509,15 @@ _KIND_FAULTS = {
     "timeline": "has a timeline event's id (it starts with T-)",
     "ioc": "has an IOC's id (it starts with IOC-)",
 }
+# the prefix each kind's id starts with (a finding's is any other)
+_KIND_PREFIX = {"timeline": "T-", "ioc": "IOC-"}
 
 
 def _unmergeable(items: object, kind: str) -> str:
-    """Why the merge can't take a bundle's findings or timeline (`kind`:
-    finding or timeline), or "": it takes a list of objects, each id text when
-    it's set and naming that kind, none nested deeper than the writers can
-    store."""
+    """Why the merge can't take a bundle's findings, timeline or IOC records
+    (`kind`: finding, timeline or ioc), or "": it takes a list of objects,
+    each id text when it's set and naming that kind, none nested deeper than
+    the writers can store."""
     if not isinstance(items, list):
         return "isn't a list"
     for n, item in enumerate(items):
@@ -1522,8 +1527,8 @@ def _unmergeable(items: object, kind: str) -> str:
         if not isinstance(item_id, (str, type(None))):
             return f"item {n} has an id that isn't text"
         if item_id and id_kind(item_id) != kind:  # approval would read another kind
-            if kind == "timeline":
-                return f"item {n} has an id that doesn't start with T-"
+            if prefix := _KIND_PREFIX.get(kind):
+                return f"item {n} has an id that doesn't start with {prefix}"
             return f"item {n} {_KIND_FAULTS[id_kind(item_id)]}"
         if item_id and not _PLAIN_ID.fullmatch(item_id):  # a look-alike of another id
             return (
@@ -1535,19 +1540,27 @@ def _unmergeable(items: object, kind: str) -> str:
     return ""
 
 
-def import_bundle(case_dir: Path, bundle: dict | list) -> dict:
-    """Merge incoming bundle into local findings + timeline.
+# each record list a bundle carries: its key, the kind its ids name, its file
+_BUNDLE_RECORDS = (
+    ("findings", "finding", "findings.json"),
+    ("timeline", "timeline", "timeline.json"),
+    ("iocs", "ioc", "iocs.json"),
+)
 
-    Accepts both wrapper format ({"findings": [...], "timeline": [...]}) and
-    bare array format (forensic-mcp export). Uses last-write-wins based on
-    modified_at.
+
+def import_bundle(case_dir: Path, bundle: dict | list) -> dict:
+    """Merge incoming bundle into local findings, timeline and IOC records.
+
+    Accepts both wrapper format ({"findings": [...], "timeline": [...],
+    "iocs": [...]}, each optional) and bare array format (forensic-mcp
+    export). Uses last-write-wins based on modified_at.
     """
     # Bare array → treat as findings-only (forensic-mcp export format)
     if isinstance(bundle, list):
         bundle = {"findings": bundle}
     if not isinstance(bundle, dict):
         return {"status": "error", "message": "Bundle must be a JSON object or array"}
-    for key, kind in (("findings", "finding"), ("timeline", "timeline")):
+    for key, kind, _ in _BUNDLE_RECORDS:
         # refused by name, before the case is touched
         if key in bundle and (why := _unmergeable(bundle[key], kind)):
             return {"status": "error", "message": (
@@ -1560,27 +1573,28 @@ def import_bundle(case_dir: Path, bundle: dict | list) -> dict:
         "exported_at": str(bundle.get("exported_at") or ""),
     }
     # Host identity is this case's own: another case's machine ids and keys
-    # never come in with its findings and timeline items.
+    # never come in with its findings, timeline items and IOC records.
     bundle = {
         **bundle,
         **{
             k: _without_host_fields(bundle[k])
-            for k in ("findings", "timeline")
+            for k, _, _ in _BUNDLE_RECORDS
             if k in bundle
         },
     }
 
     from vhir_cli import ledger
 
-    findings_result = {"added": 0, "updated": 0, "skipped": 0}
-    timeline_result = {"added": 0, "updated": 0, "skipped": 0}
-    writes: list = []  # both merged in memory first: a failure writes neither
+    results = {
+        key: {"added": 0, "updated": 0, "skipped": 0} for key, _, _ in _BUNDLE_RECORDS
+    }
+    writes: list = []  # all merged in memory first: a failure writes none
 
     # A bundle's chains are never added: they are data, and its keys and
     # heads anchors (decisions don't travel by import; restore carries them).
     # Read first, so a malformed block can't fail the merge after it saved.
     anchors = _bundle_anchors(bundle.get("ledger"))
-    # One case-lock span around both merges and their saves, as every writer
+    # One case-lock span around the merges and their saves, as every writer
     # of the case files: a decision committed meanwhile can't be overwritten.
     with ledger.case_lock(case_id_of(case_dir)):
         # stamped once the lock is held: an import that waited for it stores
@@ -1590,10 +1604,7 @@ def import_bundle(case_dir: Path, bundle: dict | list) -> dict:
         # written back holding only the bundle's items: refuse before writing either.
         # So is an id held twice, in a local file or the bundle: the merge would
         # compare against one copy and write over the other (an APPROVED one too).
-        for key, filename in (
-            ("findings", "findings.json"),
-            ("timeline", "timeline.json"),
-        ):
+        for key, _, filename in _BUNDLE_RECORDS:
             local_file = case_dir / filename
             if key not in bundle:
                 continue
@@ -1614,25 +1625,17 @@ def import_bundle(case_dir: Path, bundle: dict | list) -> dict:
                 }
             if duplicated := _duplicate_ids(local):
                 return _duplicates_refused(filename, duplicated)
-        if "findings" in bundle:
-            findings_result = _merge_items(
-                case_dir, "findings.json", bundle["findings"], "id", origin, writes
-            )
-        if "timeline" in bundle:
-            timeline_result = _merge_items(
-                case_dir, "timeline.json", bundle["timeline"], "id", origin, writes
-            )
+        for key, _, filename in _BUNDLE_RECORDS:
+            if key in bundle:
+                results[key] = _merge_items(
+                    case_dir, filename, bundle[key], "id", origin, writes
+                )
         # every file's text first: one that can't be made writes none
         texts = [(p, json.dumps(v, indent=2, default=str)) for p, v in writes]
         for path, text in texts:
             _protected_write(path, text)
 
-    return {
-        "status": "merged",
-        "findings": findings_result,
-        "timeline": timeline_result,
-        "ledger": anchors,
-    }
+    return {"status": "merged", **results, "ledger": anchors}
 
 
 def _duplicate_ids(items: object) -> list:

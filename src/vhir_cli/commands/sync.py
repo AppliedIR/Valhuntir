@@ -52,10 +52,12 @@ def cmd_export(args, identity: dict) -> None:
     print(f"  Examiner: {bundle.get('examiner', '?')}")
     print(f"  Findings: {len(bundle.get('findings', []))}")
     print(f"  Timeline: {len(bundle.get('timeline', []))}")
+    print(f"  IOCs: {len(bundle.get('iocs', []))}")
     if untimed := bundle.get("untimed"):
         print(
             f"  Left out (no time recorded): {untimed['findings']} findings, "
-            f"{untimed['timeline']} timeline events; export without --since to include them"
+            f"{untimed['timeline']} timeline events, {untimed['iocs']} IOCs; "
+            "export without --since to include them"
         )
     for line in summary_lines(
         str(bundle.get("case_id", "")), bundle.get("ledger") or {}
@@ -116,6 +118,10 @@ def cmd_merge(args, identity: dict) -> None:
     )
     print(
         f"  Timeline: {tr.get('added', 0)} added, {tr.get('updated', 0)} updated, {tr.get('skipped', 0)} skipped{kept(tr)}"
+    )
+    ir = result.get("iocs", {})
+    print(
+        f"  IOCs: {ir.get('added', 0)} added, {ir.get('updated', 0)} updated, {ir.get('skipped', 0)} skipped{kept(ir)}"
     )
     anchors = result.get("ledger") or {}
     if anchors.get("keys") or anchors.get("heads"):
