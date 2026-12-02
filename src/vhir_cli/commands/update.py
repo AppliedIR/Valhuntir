@@ -1210,15 +1210,15 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
     if not source.is_dir():
         _stop(f"Source directory not found: {source}")
 
+    # Held until the process ends, across the hand-over. Taken before the venv
+    # is looked at: while setup-sift.sh holds it, the venv may be mid-rebuild.
+    _take_install_lock()
     venv_python = str(Path(venv) / "bin" / "python")
     if not Path(venv_python).exists():
         _stop(
             "Virtual environment corrupted — python not found.\n"
             "Re-run setup-sift.sh to rebuild."
         )
-    # Held until the process ends, across the hand-over. Taken before the venv
-    # is asked: while setup-sift.sh holds it, the venv may be mid-rebuild.
-    _take_install_lock()
     if after_pull is None:  # the process that pulled checked it before the pull
         _check_venv_python(manifest, venv)
 
