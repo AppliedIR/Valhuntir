@@ -51,7 +51,8 @@ def _approved(value) -> dict:  # as `vhir approve` leaves it
 
 
 def _expected(name, cited, source, value) -> list[str]:
-    return [value]  # the record's own value, whatever its status or citation
+    # the record's own value, whatever its status or citation, and a URL's host
+    return [value, "url.example.net"] if source == "a URL" else [value]
 
 
 ROWS = [  # (id, the finding's iocs field, the case's IOC record, its ledger line,
@@ -69,7 +70,7 @@ ROWS = [  # (id, the finding's iocs field, the case's IOC record, its ledger lin
     ("rejected by the examiner, written defanged",
      ["hxxp://rej2[.]example[.]org/q"],
      _record("http://rej2.example.org/q", "url", "REJECTED", True), "reject",
-     ["http://rej2.example.org/q"]),
+     ["http://rej2.example.org/q", "rej2.example.org"]),
     ("rejected by the examiner, written with hxxp inside the host",
      [{"value": "hxxp.example.com", "type": "domain-name"}],
      _record("http.example.com", "domain-name", "REJECTED", True), "reject",
@@ -77,7 +78,8 @@ ROWS = [  # (id, the finding's iocs field, the case's IOC record, its ledger lin
     ("rejected by the examiner, written with hxxp inside the path",
      [{"value": "https://safe.example.com/hxxp/payload", "type": "url"}],
      _record("https://safe.example.com/http/payload", "url", "REJECTED", True), "reject",
-     ["https://safe.example.com/http/payload", "https://safe.example.com/hxxp/payload"]),
+     ["https://safe.example.com/http/payload", "https://safe.example.com/hxxp/payload",
+      "safe.example.com"]),
     ("rejected by the examiner, its record written in upper case",
      [{"value": "evil-up.example.net", "type": "domain-name"}],
      _record("EVIL-UP.Example.NET", "domain-name", "REJECTED", True), "reject",
@@ -89,18 +91,19 @@ ROWS = [  # (id, the finding's iocs field, the case's IOC record, its ledger lin
     ("rejected by the examiner, cited with a port, typed ipv4-addr",
      [{"value": "http://10.0.0.5:8080", "type": "ipv4-addr"}],
      _record("http://10.0.0.5", "url", "REJECTED", True), "reject",
-     ["http://10.0.0.5:8080", "http://10.0.0.5"]),
+     ["http://10.0.0.5:8080", "http://10.0.0.5", "10.0.0.5"]),
     ("rejected by the examiner, cited with a port, typed url",
      [{"value": "http://10.0.0.5:8080", "type": "url"}],
      _record("http://10.0.0.5", "url", "REJECTED", True), "reject",
-     ["http://10.0.0.5:8080", "http://10.0.0.5"]),
+     ["http://10.0.0.5:8080", "http://10.0.0.5", "10.0.0.5"]),
     ("rejected by the examiner as an address, cited with a port, typed url",
      [{"value": "10.0.0.5:8080", "type": "url"}],
      _record("10.0.0.5", "ipv4-addr", "REJECTED", True), "reject", ["10.0.0.5"]),
     ("a rejected value is one beside the others",
      [{"value": "notrej.example.net", "type": "domain-name"}, "http://rej.example.net.au/"],
      _record("rej.example.net", "domain-name", "REJECTED", True), "reject",
-     ["http://rej.example.net.au/", "notrej.example.net", "rej.example.net"]),
+     ["http://rej.example.net.au/", "notrej.example.net", "rej.example.net.au",
+      "rej.example.net"]),
     ("manually reviewed as a string is no review",
      [{"value": "strrej.example.net", "type": "domain-name"}],
      _record("strrej.example.net", "domain-name", "REJECTED", "true"), "reject",

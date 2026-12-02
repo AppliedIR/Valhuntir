@@ -209,6 +209,15 @@ def network_ioc(value, typed: bool) -> str | None:
     return None
 
 
+def url_host(value: str) -> str | None:
+    """The host a live URL names, after any user@, if it is a domain name or
+    an IPv4 address; else None. A report defangs it too: a citation that
+    defanged only the scheme, or a [@] the defanger doesn't read, leaves the
+    host's dots live, and the URL alone no longer matches there."""
+    m = _URL.fullmatch(value)
+    return network_ioc(m.group(2).rpartition("@")[2], True) if m else None
+
+
 def _network_type(t) -> bool:
     """A type is a network type when its key holds domain, ipv4 or url: the
     table id it folds to, else the type as lower-case text. Never raises."""

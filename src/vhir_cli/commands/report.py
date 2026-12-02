@@ -174,9 +174,11 @@ def _report_iocs(
     records verify read for `view`, the records the reader read for the
     report (`read`), and findings.json and iocs.json read again just before
     the write (`again`, read here when not given), so a value recorded since
-    is defanged too. An unreadable file adds none. Live, longest first (a URL
-    before the host it holds), as report-mcp gathers them. A name a finding's
-    text merely mentions isn't one. Hashes, paths and the rest aren't."""
+    is defanged too. An unreadable file adds none. Each URL's host is one
+    too, so a citation of the URL with its host live is written defanged.
+    Live, longest first (a URL before the host it holds), as report-mcp
+    gathers them. A name a finding's text merely mentions isn't one. Hashes,
+    paths and the rest aren't."""
     result = view.get("result")
     records = [*(result.records if result is not None else [])]
     if again is None:
@@ -208,6 +210,7 @@ def _report_iocs(
             v = s
         if v is not None:
             kept.add(v)
+    kept |= {h for v in kept if (h := defang.url_host(v)) is not None}
     return sorted(kept, key=lambda v: (-len(v), v))
 
 

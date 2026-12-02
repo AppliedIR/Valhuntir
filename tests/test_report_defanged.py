@@ -48,6 +48,19 @@ def test_an_approved_findings_iocs_are_written_defanged(case_dir, identity, caps
     )  # the terminal shows the records as stored
 
 
+def test_a_url_is_written_defanged_before_its_own_host(case_dir, identity):  # noqa: F811
+    """A URL's host is an IOC of the report too; the URL is still defanged whole."""
+    url = "http://evil-s.example.com/a"
+    text = f"Beacon {url}, then evil-s.example.com again."
+    finding = {**APPROVED, "observation": text, "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert (
+        "Beacon hxxp://evil-s[.]example[.]com/a, then evil-s[.]example[.]com again."
+        in saved
+    )
+    assert "evil-s.example.com" not in saved
+
+
 def test_the_block_writes_them_defanged_too(case_dir, identity):  # noqa: F811
     saved = _saved(case_dir, identity, [APPROVED], report_findings="F-tester-001")
     block = saved[saved.index("VERIFICATION") :]
