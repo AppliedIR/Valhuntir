@@ -58,7 +58,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 - Tool-specific options that write, delete or execute are refused, such as `find -exec` and `-delete`, `sed -i`, and `tar` extraction; `awk` programs that run commands or write files are refused.
 - Input paths in system folders (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/vhir`) and in credential folders (`~/.vhir`, `~/.ssh`, the AI clients' own folders) are refused; `/dev` is allowed only for disk tools.
 - Output must go inside the active case; with no case, only `/tmp` and the working folder.
-- `rm` is refused on `/`, the cases folder and the active case. Commands that would delete or overwrite the case's records, its `audit/` folder or its evidence are refused.
+- `rm` is refused on `/`, the cases folder and the active case. A best-effort check refuses rm, shred, unlink, truncate, tee, mv, cp, install and ln when they would delete or overwrite the case's records, its `audit/` folder or its evidence. Other programs that write files, such as dd, aren't checked.
 - A command is stopped at its timeout or output limit, and the audit entry says which.
 - Every reply is marked as tool output that may contain untrusted evidence, and carries a rotating discipline reminder.
 - The security policy is loaded when a command is checked, not at startup: the server starts without it, and a `run_command` fails while the policy can't be loaded.

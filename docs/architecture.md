@@ -268,7 +268,7 @@ Flat layout. All data files at case root. No `examiners/` subdirectory.
 ```text
 cases/INC-2026-0225/
 ├── CASE.yaml                    # Case metadata (name, status, examiner)
-├── evidence/                    # Original evidence (read-only after registration)
+├── evidence/                    # Original evidence (lock with vhir evidence lock)
 ├── extractions/                 # Extracted artifacts and tool output
 ├── reports/                     # Generated reports
 ├── findings.json                # F-alice-001, F-alice-002, ...
