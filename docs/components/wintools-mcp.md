@@ -58,7 +58,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#wintools-mcp-separ
 - The installer makes a self-signed TLS certificate, which the SIFT workstation pins when it joins, and a firewall rule that admits the wintools port only from the SIFT workstation's address.
 - A command runs only if its program is in the catalog. Shells, script hosts and other launchers (cmd, PowerShell, wscript, mshta, rundll32, certutil and similar) are always refused.
 - Arguments that chain commands, run scripts or read arguments from a file are refused, and commands never run through a shell.
-- Input paths in `~/.vhir` are refused. An output path inside the command's arguments isn't checked against the system folders; only the server's own save folder is: a `run_windows_command` run's `extractions\<audit ID>`, or `extractions\wintools` for `batch_scan`'s large outputs, is checked against the Windows, Program Files and ProgramData folders.
+- Every path-like argument (a drive-letter or UNC path, or one containing `..`), input or output, is refused if it is inside `~/.vhir`, and one that names another system is refused, as above. Paths in the command's arguments aren't checked against the system folders; only the server's own save folder is: a `run_windows_command` run's `extractions\<audit ID>`, or `extractions\wintools` for `batch_scan`'s large outputs, is checked against the Windows, Program Files and ProgramData folders.
 - Nothing is written through the share unless its case marker names the active case.
 - A refused command is recorded in the audit log with the reason.
 - The installer goes on only after the installing person types `security_hole`, or passes `-AcknowledgeSecurityHole`.
