@@ -8,7 +8,7 @@ A case is a folder, by default under `~/cases`, holding everything about one inv
 
 ## Evidence registry
 
-The case's list of its original evidence, in `evidence.json`, with each file's SHA-256. A folder is registered as one entry with a manifest of its files. `vhir evidence verify` re-hashes what is registered, and the case keeps a chain-of-custody log, `evidence_access.jsonl`. Files the tools write under `extractions/` are never registered as originals.
+The case's list of its original evidence, in `evidence.json`, with each file's SHA-256. A folder is registered as one entry with a manifest of its files. `vhir evidence verify` re-hashes what is registered, and the case keeps a chain-of-custody log, `evidence_access.jsonl`. A file the case's own tools made, under `extractions/` or recorded as a run's output, is refused as an original, with one exception: the output of a live acquisition (a memory or disk collection) is evidence itself, and registers labelled with the run that acquired it.
 
 ## Finding
 
