@@ -36,9 +36,12 @@ def _state(case):  # noqa: F811
 
 
 @pytest.mark.parametrize("field", ["rejection_reason", "reason"])
-def test_an_edit_carrying_a_reason_is_refused_and_nothing_is_written(  # noqa: F811
-    case, capsys, monkeypatch, field  # noqa: F811
-):  # fmt: skip
+def test_an_edit_carrying_a_reason_is_refused_and_nothing_is_written(
+    case,  # noqa: F811
+    capsys,
+    monkeypatch,
+    field,
+):
     _approve_reject(case, "F-steve-002", "noise")
     before = _state(case)
     _review(case, _edit(**{field: "confirmed benign by IT"}), monkeypatch)
@@ -58,9 +61,12 @@ def _item(case, item_id="F-steve-002"):  # noqa: F811
 
 
 @pytest.mark.parametrize("status", ["DRAFT", "APPROVED"])
-def test_an_edit_carrying_a_reason_is_refused_on_a_draft_or_approved_item(  # noqa: F811
-    case, capsys, monkeypatch, status  # noqa: F811
-):  # fmt: skip
+def test_an_edit_carrying_a_reason_is_refused_on_a_draft_or_approved_item(
+    case,  # noqa: F811
+    capsys,
+    monkeypatch,
+    status,
+):
     if status == "APPROVED":
         A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg")
     assert _item(case)["status"] == status
@@ -74,9 +80,11 @@ def test_an_edit_carrying_a_reason_is_refused_on_a_draft_or_approved_item(  # no
     assert verify_case(case).exit_code == verdict
 
 
-def test_a_refused_edit_beside_an_approve_leaves_the_approve_signed(  # noqa: F811
-    case, capsys, monkeypatch  # noqa: F811
-):  # fmt: skip
+def test_a_refused_edit_beside_an_approve_leaves_the_approve_signed(
+    case,  # noqa: F811
+    capsys,
+    monkeypatch,
+):
     """Only the edit is skipped: the other entry of the same review is signed."""
     edit = {"id": "F-steve-001", "type": "finding", "action": "edit", "examiner": "steve",
             "modifications": {"title": {"original": "PsExec", "modified": "A backup agent"}},
@@ -99,9 +107,11 @@ def test_a_refused_edit_beside_an_approve_leaves_the_approve_signed(  # noqa: F8
     assert verify_case(case).exit_code == 0
 
 
-def test_a_whitespace_only_reason_on_an_edit_is_refused_as_a_reason(  # noqa: F811
-    case, capsys, monkeypatch  # noqa: F811
-):  # fmt: skip
+def test_a_whitespace_only_reason_on_an_edit_is_refused_as_a_reason(
+    case,  # noqa: F811
+    capsys,
+    monkeypatch,
+):
     """Today a reason of only spaces counts as a reason: the edit is refused."""
     _approve_reject(case, "F-steve-002", "noise")
     before = _state(case)

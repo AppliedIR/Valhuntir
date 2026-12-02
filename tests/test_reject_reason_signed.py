@@ -183,8 +183,9 @@ def _reason(d, item_id):
     return {x["id"]: x for x in items}[item_id].get("rejection_reason")
 
 
-def test_control_a_reasonless_re_reject_then_an_edit_compares_no_reason(  # noqa: F811
-    case, monkeypatch  # noqa: F811
+def test_control_a_reasonless_re_reject_then_an_edit_compares_no_reason(
+    case,  # noqa: F811
+    monkeypatch,
 ):
     # Rejected with a reason, rejected again without one, then a signed edit:
     # the item's latest reject line is the reasonless one, which signs no

@@ -45,7 +45,7 @@ def _commit(ex, decisions, at, prior=None):
         ledger.commit(lock, bodies, lines, ex.pub)
 
 
-def _second_box_rejects(case, ex, item, reason):
+def _second_box_rejects(case_dir, ex, item, reason):
     """A second box's chain for the case, its own genesis, rejecting `item`;
     returns its chain id."""
     genesis = (0, ledger.genesis_prev("C1"))
@@ -56,32 +56,34 @@ def _second_box_rejects(case, ex, item, reason):
         "legacy_bytes": 0,
     }
     cid = ledger.chain_id(body)
-    path = _copy_dir(case) / f"{cid}.jsonl"
+    path = _copy_dir(case_dir) / f"{cid}.jsonl"
     path.write_text(ledger.sign_body(body, ex.key) + "\n")
     return cid
 
 
-def _forked(case, ex, stored):
+def _forked(case_dir, ex, stored):
     """This box rejects finding 1 with "noise", another box with "sinkhole",
     and this box then signs an edit referencing the other's chain. The item is
     saved edited and REJECTED with `stored` as its reason (None: no reason)."""
     f = _finding()
-    _save(case, findings=[f])
+    _save(case_dir, findings=[f])
     _commit(ex, [_decision(f, "reject", "noise")], AT)
-    cid = _second_box_rejects(case, ex, f, "sinkhole")
-    refs, notes = chain_references(case, "C1")
+    cid = _second_box_rejects(case_dir, ex, f, "sinkhole")
+    refs, notes = chain_references(case_dir, "C1")
     assert [r["chain_id"] for r in refs] == [cid] and not notes, (refs, notes)
     edited = dict(f, title="Finding 1, edited")
     _commit(ex, [_decision(edited, "edit")], AT2, prior=refs)
     item = dict(edited, status="REJECTED", rejected_by=ex.name, rejected_at=AT)
     if stored is not None:
         item["rejection_reason"] = stored
-    _save(case, findings=[item])
+    _save(case_dir, findings=[item])
 
 
 @pytest.mark.parametrize("stored", ["noise", "sinkhole"])
-def test_guard_after_forked_rejects_either_signed_reason_verifies(  # noqa: F811
-    case, steve, stored  # noqa: F811
+def test_guard_after_forked_rejects_either_signed_reason_verifies(
+    case,  # noqa: F811
+    steve,  # noqa: F811
+    stored,
 ):
     _forked(case, steve, stored)
     r = verify_case(case)
@@ -93,8 +95,10 @@ def test_guard_after_forked_rejects_either_signed_reason_verifies(  # noqa: F811
 @pytest.mark.parametrize(
     "stored", ["confirmed benign by IT", None], ids=["another", "none"]
 )
-def test_after_forked_rejects_any_other_reason_fails_verify(  # noqa: F811
-    case, steve, stored  # noqa: F811
+def test_after_forked_rejects_any_other_reason_fails_verify(
+    case,  # noqa: F811
+    steve,  # noqa: F811
+    stored,
 ):
     _forked(case, steve, stored)
     r = verify_case(case)
