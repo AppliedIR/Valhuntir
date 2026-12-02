@@ -12,8 +12,8 @@ flowchart TB
         s7["vhir setup client<br/>configures the chosen AI client and its controls"]:::onbox
     end
 
-    cfg[("~/.vhir: gateway.yaml, manifest.json")]:::store
     cases[("~/cases")]:::store
+    cfg[("~/.vhir: gateway.yaml, manifest.json")]:::store
     os[("OpenSearch in Docker")]:::store
 
     examiner -->|"runs"| s1
@@ -33,7 +33,7 @@ flowchart TB
     end
 
     lg1 ~~~ lg2 ~~~ lg3 ~~~ lg4 ~~~ lg5
-    SETUP ~~~ LEGEND
+    s7 ~~~ LEGEND
 
     classDef human fill:#FDE7C8,stroke:#B45309,stroke-width:2px,color:#111827
     classDef onbox fill:#DBEAFE,stroke:#1D4ED8,stroke-width:1.5px,color:#111827
