@@ -403,6 +403,40 @@ def test_a_key_confirmed_meanwhile_in_another_terminal_changes_nothing_here(
     assert _sha(keys.keys_path("steve")) == seen["sha"]
 
 
+def test_a_reset_during_the_passphrase_check_changes_nothing_here(
+    case, config, monkeypatch
+):
+    """A --reset-password in another terminal lands while the passphrase is being
+    checked: confirm writes nothing, the reset's file stands, the old passphrase
+    stays refused, and the earlier failure count is neither cleared nor charged."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW, PW)
+    approval_auth._record_failure("steve")
+    check, seen = keys.check_password, {}
+
+    def checked_then_reset(data, password):
+        ok = check(data, password)
+        _another_terminal("reset")
+        seen["sha"] = _sha(keys.keys_path("steve"))
+        return ok
+
+    monkeypatch.setattr(keys, "check_password", checked_then_reset)
+    with pytest.raises(credentials.CredentialError, match="keys file meanwhile"):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == seen["sha"]
+    data = keys.load("steve")
+    assert check(data, NEW) and not check(data, PW)
+    entry = next(k for k in data["keys"] if k["public_key"] == old.pub)
+    assert "confirmed_by" not in entry
+    assert len(approval_auth._load_failures()["steve"]) == 1
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+    monkeypatch.setattr(keys, "check_password", check)  # afterwards, no reset
+    with pytest.raises(credentials.CredentialError, match="Incorrect passphrase"):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == seen["sha"]
+
+
 def test_vhir_config_takes_confirm_key():
     from vhir_cli.main import build_parser
 
