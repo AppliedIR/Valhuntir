@@ -210,6 +210,22 @@ def test_uninstall_cleans_every_file_in_any_order(run, script, order, link):  # 
 
 
 @pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_a_begin_with_no_end_leaves_that_file_and_warns(run, script):
+    # the user's lines after it would go with it: nothing in that file changes
+    rc, zshenv = run.home / ".bashrc", run.home / ".zshenv"
+    broken = SKEL + f"{BEGIN}\nexport VHIR_EXAMINER='ex1'\n" + "alias x=y\n" + OLD
+    rc.write_text(broken)
+    zshenv.write_text(f"{BEGIN}\nexport VHIR_EXAMINER='ex1'\n{END}\n" + ZSHRC)
+    out = _remove(run, script)
+    assert rc.read_text() == broken
+    assert zshenv.read_text() == ZSHRC  # a whole block elsewhere still goes
+    line = SKEL.count("\n") + 1
+    msg = "has no END line: this file is left unchanged; remove the block by hand"
+    want = f"WARN {rc} line {line}: '{BEGIN[:31]}' {msg}"
+    assert [x for x in out.splitlines() if "has no END" in x] == [want], out
+
+
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
 def test_a_changed_value_rewrites_the_one_block(run, script):  # 003q
     _shells(run, zsh=True)
     (run.home / ".bashrc").write_text(SKEL)
