@@ -79,20 +79,27 @@ replace_file() {
 }
 # vhir_block NAME VALUE sets NAME to VALUE ("" removes it) in Valhuntir's block,
 # first in ~/.bashrc if bash is installed and ~/.zshenv if zsh is; false if neither.
+# Claude Code's CA line from an older install (marked "# vhir-gateway-ca") is
+# carried into the block as it was; none is added where vhir wrote none.
 vhir_block() {
-    local l="" sh rc="" tmp
+    local l="" sh rc="" tmp o
     [[ -n "$2" ]] && l="export $1='$(printf %s "$2" | sed "s/'/'\\\\''/g")'"
+    o=$(sed -n 's/^\(export NODE_EXTRA_CA_CERTS=.*\)  # vhir-gateway-ca$/\1/p' \
+        "$HOME/.bashrc" "$HOME/.zshenv" "$HOME/.zshrc" 2> /dev/null | head -n 1 || true)
     for sh in bash:.bashrc zsh:.zshenv; do
         command -v "${sh%:*}" > /dev/null || continue
         rc="$HOME/${sh#*:}" tmp=$(mktemp)
         [[ -e "$rc" ]] || : > "$rc"
-        VB_P="export $1=" VB_L="$l" awk 'NR == 1 { b = $0 } NR == 2 { e = $0 } NR < 3 { next }
+        VB_P="export $1=" VB_L="$l" VB_O="$o" awk 'NR == 1 { b = $0 } NR == 2 { e = $0 } NR < 3 { next }
             $0 == b && !s { s = 1; next }
             s == 1 && $0 == e { s = 2; next }
-            s == 1 { if (index($0, ENVIRON["VB_P"]) == 1) { $0 = ENVIRON["VB_L"]; d = 1 }
+            s == 1 { if (index($0, "export NODE_EXTRA_CA_CERTS=") == 1) nd = 1
+                     if (index($0, ENVIRON["VB_P"]) == 1) { $0 = ENVIRON["VB_L"]; d = 1 }
                      if ($0 != "") k = k $0 "\n"; next }
             !/  # vhir-gateway-ca$|^export (VHIR|Valhuntir)_EXAMINER=[^$]*$/ { r = r $0 "\n" }
-            END { if (!d && ENVIRON["VB_L"] != "") k = k ENVIRON["VB_L"] "\n"
+            END { if (!nd && ENVIRON["VB_O"] != "" && ENVIRON["VB_P"] != "export NODE_EXTRA_CA_CERTS=")
+                      k = k ENVIRON["VB_O"] "\n"
+                  if (!d && ENVIRON["VB_L"] != "") k = k ENVIRON["VB_L"] "\n"
                   printf "%s\n%s%s\n%s", b, k, e, r }' - "$rc" > "$tmp" << 'EOF'
 # BEGIN Valhuntir managed block (vhir setup client)
 # END Valhuntir managed block
