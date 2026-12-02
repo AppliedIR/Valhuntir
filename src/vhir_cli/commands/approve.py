@@ -653,6 +653,37 @@ _EditLoader.yaml_implicit_resolvers = {
 }
 
 
+# the alternative fields _alternative_lines reads as text; status and evidence
+# may also be unset (None), as it reads them
+_ALTERNATIVE_TEXT = {
+    "status": (str, type(None)),
+    "explanation": str,
+    "evidence": (str, type(None)),
+}
+
+
+def _edit_type_fault(key: str, value: object) -> str:
+    """Why an edited field's value can't be stored, or "": every editable
+    field is text except a finding's alternatives, a list whose items are each
+    text or a set of fields with the types _alternative_lines reads."""
+    if key != "alternatives":
+        return "" if isinstance(value, str) else "isn't text"
+    if not isinstance(value, list):
+        return "isn't a list"
+    for n, alt in enumerate(value):
+        if isinstance(alt, str):
+            continue
+        if not isinstance(alt, dict):
+            return f"item {n} isn't text or a set of fields"
+        for field, kinds in _ALTERNATIVE_TEXT.items():
+            if field in alt and not isinstance(alt[field], kinds):
+                return f"item {n}'s {field} isn't text"
+        ids = alt.get("audit_ids", [])
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            return f"item {n}'s audit_ids isn't a list of text"
+    return ""
+
+
 def _apply_edit(item: dict, identity: dict) -> None:
     """Open item in $EDITOR as YAML, track modifications."""
     editor = os.environ.get("EDITOR", "vi")
@@ -723,6 +754,14 @@ def _apply_edit(item: dict, identity: dict) -> None:
     if other:
         print(f"  Not editable here, left unchanged: {_one_line(', '.join(other))}",
               file=sys.stderr)  # fmt: skip
+
+    # A changed field keeps its type (YAML reads `yes` as True, `2024` as a
+    # number): refused as invalid YAML is, the field named and nothing applied
+    for key, new_val in edited.items():
+        changed = key in editable and new_val != editable[key]
+        if changed and (why := _edit_type_fault(key, new_val)):
+            print(f"  The edited {key} {why}; the item is unchanged.", file=sys.stderr)
+            return
 
     # Diff and record modifications
     modifications = {}
