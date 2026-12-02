@@ -102,7 +102,7 @@ Verify integrity and manage access at any time:
 ```bash
 vhir evidence verify              # Re-hash all registered evidence
 vhir evidence lock                # Set evidence directory to read-only
-vhir evidence unlock              # Restore write access for re-extraction
+vhir evidence unlock              # Folders writable again (755); files stay read-only
 ```
 
 The LLM can register and verify evidence through case-mcp. Evidence lock/unlock requires the CLI (terminal confirmation).
