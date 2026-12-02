@@ -3,8 +3,8 @@
 Before it fetches or pulls anything, update takes ~/.vhir/install.lock and
 stops when another install or update holds it. Then it asks the manifest
 venv's own python for its version (not the interpreter running vhir). It
-stops when that python is older than 3.11 or a pre-release, can't run, or
-setup-sift.sh left ~/.vhir/python-rebuild.json. It exits 1 having changed
+stops when that python is missing, older than 3.11 or a pre-release, can't
+run, or setup-sift.sh left ~/.vhir/python-rebuild.json. It exits 1 having changed
 nothing, and says what finishes the update: the lock text, or the
 setup-sift.sh re-run with the install's own choices (never -y). Otherwise it
 holds install.lock for its whole run, across the hand-over to the pulled code.
@@ -68,6 +68,7 @@ REBUILD_LEFT = (
     " and it couldn't be put back automatically (~/.vhir/python-rebuild.json)."
     " Nothing more was changed. Re-run: {}"
 )
+NO_PYTHON = "Virtual environment corrupted — python not found. Re-run: {}"
 # What the process that pulled hands to the pulled code (--after-pull).
 HANDOFF = json.dumps(
     {
@@ -287,7 +288,9 @@ def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
     assert NO_RUN.format(python, rerun) in err, err
 
 
-@pytest.mark.parametrize("why", ["old python", "can't run", "rebuild left"])
+@pytest.mark.parametrize(
+    "why", ["old python", "can't run", "rebuild left", "no python"]
+)
 def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
     box, capsys, monkeypatch, why
 ):
@@ -307,6 +310,8 @@ def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
     _venv_on(monkeypatch, {"old python": PY310, "can't run": None}.get(why, PY312))
     if why == "rebuild left":
         _rebuild_left(box)
+    elif why == "no python":
+        (box.home / "venv" / "bin" / "python").unlink()
     calls, exited = _update(box, manifest=edit)
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
@@ -323,6 +328,7 @@ def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
         "old python": _refusal("3.10.12", rerun),
         "can't run": NO_RUN.format(python, rerun),
         "rebuild left": REBUILD_LEFT.format(rerun),
+        "no python": NO_PYTHON.format(rerun),
     }[why]
     assert text in err, err
 
@@ -429,7 +435,11 @@ def test_a_venv_with_no_python_stops_update_after_taking_the_lock(
     calls, exited = _update(box, manifest=_install(box))
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
-    assert CORRUPTED in err, err
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+        f" --venv={box.home / 'venv'}"
+    )
+    assert NO_PYTHON.format(rerun) in err, err
     # held by this process until teardown: taken before the venv was checked
     assert _held_elsewhere(box.home / ".vhir" / "install.lock")
     assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
