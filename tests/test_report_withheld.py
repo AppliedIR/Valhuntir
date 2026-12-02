@@ -204,6 +204,16 @@ def item_missing(name):
     return change
 
 
+def ioc_missing_draft(case):
+    """IOC-tester-001's record gone (ITEM_MISSING), and iocs.json holding a
+    DRAFT record of VALUE under another id: a real record holds the value, so
+    a saved text defangs it whatever the record's status."""
+    draft = {"id": "IOC-tester-002", "value": VALUE, "type": "domain-name",
+             "status": "DRAFT", "source_findings": [FINDING["id"]]}  # fmt: skip
+    _writable(case / "iocs.json")
+    (case / "iocs.json").write_text(json.dumps([draft], indent=2))
+
+
 def key_second(case):
     ev = json.loads((case / "timeline.json").read_text())[0]
     key = Ed25519PrivateKey.generate()
@@ -466,15 +476,21 @@ def _withheld_as_its_code(res, cell, mode, save):
 @pytest.mark.parametrize("cell", sorted(CASE_LEVEL))
 def test_a_failing_case_saves_its_iocs_defanged(tmp_path, monkeypatch, cell, mode):
     """VALUE is an IOC record's value and is named in the finding and the
-    event. The saved text holds it defanged only."""
-    if cell == "ITEM_MISSING_ioc":
-        pytest.skip("its iocs.json is []: no record holds VALUE, only text names it")
-    if cell == "ITEM_MISSING_findings" and mode == "findings":
-        pytest.skip("the lookup miss saves nothing (the withheld test asserts it)")
+    event. The saved text holds it defanged only. ITEM_MISSING_ioc's iocs.json
+    holds VALUE in a DRAFT record of another id (with [] no record holds it).
+    --findings on ITEM_MISSING_findings is a lookup miss: it saves nothing."""
     build, change, codes = CASE_LEVEL[cell]
+    if cell == "ITEM_MISSING_ioc":
+        change = ioc_missing_draft
     case = _fixture(build, change, tmp_path, monkeypatch)
     _measured_case_level(case, codes)
     res = _run(case, mode, True)
+    if cell == "ITEM_MISSING_findings" and mode == "findings":
+        assert res["raised"] is None, res["raised"]
+        assert (res["rc"], res["saved"]) == (1, None), (res["rc"], res["err"])
+        assert res["after"] == res["before"], "reports/ changed"
+        assert VALUE not in res["out"] + res["err"], (res["out"], res["err"])
+        return
     _ran(res, mode, True)
     assert res["saved"].count(VALUE) == 0, res["saved"][-1500:]
     if mode == "findings":  # control: the report prints the value
