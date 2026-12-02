@@ -70,8 +70,9 @@ _IPV4 = re.compile(
     r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 )
 _URL = re.compile(r"(?i)(https?)://([^/\s:?#]+)(\S*)")
-# A URL _URL matches, split as userinfo with its last @ (or none), host, rest
-_AUTHORITY = re.compile(r"(?i)https?://((?:[^/\s?#]*@)?)([^/\s:?#]*)(\S*)")
+# A URL, split as userinfo with its last @ (or none), host, rest, read after
+# any more slashes, as _AUTH reads them
+_AUTHORITY = re.compile(r"(?i)https?:///*((?:[^/\s?#]*@)?)([^/\s:?#]*)(\S*)")
 # Every scheme, then its authority (any more slashes, userinfo and host, each of
 # which may be empty), read only up to the next scheme
 _SCHEME = re.compile(r"(?i)(https?)://")
