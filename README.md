@@ -686,7 +686,7 @@ commands to run after an update.
 
 ## Valhuntir Lite
 
-> **Deprecated:** Valhuntir Lite (`quickstart-lite.sh`) is deprecated and will be removed in 0.7.0. Use the full Valhuntir install.
+> **Deprecated:** Valhuntir Lite (`quickstart-lite.sh`) and wintools-mcp's standalone mode (`setup-windows.ps1 -Standalone`) are deprecated and will be removed in 0.7.0. Use the full Valhuntir install.
 
 In its simplest form, Valhuntir Lite provides Claude Code with forensic knowledge and instructions on how to enforce forensic rigor, present findings for human review, and audit actions taken. MCP servers enhance accuracy by providing authoritative information — a forensic knowledge RAG and a Windows triage database — plus optional OpenCTI threat intelligence and REMnux malware analysis.
 

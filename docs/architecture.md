@@ -20,7 +20,7 @@ These are structural facts. If any other document contradicts these, the invaria
 
 1. **All client-to-server connections use MCP Streamable HTTP.** No client connects via stdio. Stdio is internal only (gateway to backend MCPs).
 2. **The gateway runs on the SIFT workstation.** It is required for Valhuntir (not optional). Valhuntir Lite (deprecated; removed in 0.7.0) uses stdio MCPs directly without a gateway.
-3. **wintools-mcp runs on a Windows machine.** The gateway proxies requests to wintools-mcp over HTTPS — the LLM client does not connect directly (except in Lite mode).
+3. **wintools-mcp runs on a Windows machine.** The gateway proxies requests to wintools-mcp over HTTPS — the LLM client does not connect directly (except in Lite mode, wintools-mcp's `-Standalone` install, deprecated and removed in 0.7.0).
 4. **Clients connect to two endpoints at most:** the gateway (SIFT tools) and remnux-mcp (malware analysis, if configured). The gateway proxies wintools-mcp and OpenCTI.
 5. **The case directory is local per examiner.** Multi-examiner collaboration uses export/merge, not shared filesystem.
 6. **Human approval is structural.** The AI cannot approve its own work. Only the Examiner Portal (preferred) or vhir CLI — both signing each decision with the examiner's key, unlocked by their passphrase — can move findings to APPROVED.
