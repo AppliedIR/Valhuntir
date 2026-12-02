@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -252,10 +253,18 @@ def _save_output(
         sys.exit(1)
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        with open(out, "w") as f:
-            f.write(content)
-            f.flush()
-            os.fsync(f.fileno())
+        # a new file renamed over the old one: a write that raises leaves it whole
+        tmp = resolved.parent / f".{resolved.name}.{secrets.token_hex(4)}.tmp"
+        try:
+            with open(tmp, "x") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, resolved)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
         print(f"\nSaved to: {out}", file=sys.stderr)
     except OSError as e:
         print(f"Failed to save report: {e}", file=sys.stderr)
