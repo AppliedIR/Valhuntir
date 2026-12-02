@@ -205,6 +205,31 @@ def test_the_apparmor_fix_names_the_install_s_own_setup_re_run(
     assert "re-run setup-sift.sh" not in out
 
 
+@pytest.mark.parametrize("box", ["1"], indirect=True)
+@pytest.mark.parametrize(
+    "manifest", [None, "{not json", '["codex"]'], ids=["missing", "bad-json", "list"]
+)
+def test_the_apparmor_fix_with_no_usable_manifest_names_the_default_re_run(
+    box, monkeypatch, capsys, tmp_path, manifest
+):
+    """A manifest that is missing, isn't JSON, or isn't an object is read as an
+    empty one: the line names the default setup-sift.sh with config.yaml's
+    examiner, and setup test goes on to its end."""
+    vhir = tmp_path / "home" / ".vhir"
+    if manifest is None:
+        (vhir / "manifest.json").unlink()
+    else:
+        (vhir / "manifest.json").write_text(manifest)
+    (vhir / "config.yaml").write_text("examiner: alice\n")
+    monkeypatch.delenv(VAR, raising=False)
+    monkeypatch.setattr("socket.socket", _socket("allowed"))
+    setup._run_connectivity_test()
+    out = capsys.readouterr().out
+    rerun = "~/.vhir/src/sift-mcp/setup-sift.sh --examiner=alice"
+    assert f"    If no profile exists, re-run: {rerun}\n" in out, out
+    assert "Gateway: OFFLINE" in out  # it went on past the line
+
+
 def test_the_userns_notice_is_never_in_the_state_lines_in_codex_s_sandbox(
     box, monkeypatch
 ):
