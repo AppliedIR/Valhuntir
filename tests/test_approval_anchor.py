@@ -437,6 +437,41 @@ def test_a_reset_during_the_passphrase_check_changes_nothing_here(
     assert _sha(keys.keys_path("steve")) == seen["sha"]
 
 
+def test_a_keys_file_unreadable_after_the_passphrase_check_changes_nothing(
+    case, config, monkeypatch
+):
+    """The keys file can't be read again once the passphrase is checked (the
+    read that guards against a write meanwhile raises OSError): confirm writes
+    nothing, the file is as it was, and the failure count stays as it was."""
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    approval_auth._record_failure("steve")
+    path = keys.keys_path("steve")
+    before = _sha(path)
+    check, read, unreadable = keys.check_password, Path.read_bytes, []
+
+    def read_bytes(self):
+        if unreadable and self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return read(self)
+
+    def checked_then_unreadable(data, password):
+        ok = check(data, password)
+        unreadable.append(True)
+        return ok
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(keys, "check_password", checked_then_unreadable)
+    with pytest.raises(credentials.CredentialError, match="keys file meanwhile"):
+        credentials.confirm_restored_key("steve", config)
+    unreadable.clear()
+    assert _sha(path) == before
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert "confirmed_by" not in entry
+    assert len(approval_auth._load_failures()["steve"]) == 1
+
+
 def _saved_as(kind: str, raw: bytes) -> bytes:
     """The keys file's bytes as an editor might save them again."""
     if kind == "utf-8-bom":
