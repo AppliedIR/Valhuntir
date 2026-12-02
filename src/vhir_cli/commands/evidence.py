@@ -237,7 +237,18 @@ def register_evidence_data(
         )  # fmt: skip
 
     # The hash, and the stat fields the approval check compares, of the same bytes
-    file_hash, entry_fields = _hash_stable(evidence_path)
+    if folder_hasher is None:  # the CLI: hashed now
+        file_hash, entry_fields = _hash_stable(evidence_path)
+    else:  # through the hasher, as a folder's files go: a job means call again
+        file_hash, entry_fields, job_id, error = _hash_through(
+            folder_hasher, case_dir, str(resolved)
+        )
+        if error:
+            raise ValueError(f"{resolved} can't be hashed: {error}")
+        if file_hash is None:
+            return _record_pending(
+                case_dir, resolved, job_id, examiner, description, registered_via
+            )
     why, acquired = _not_an_original(case_dir, str(resolved), file_hash)
     if why:
         raise ValueError(why)
@@ -253,6 +264,12 @@ def register_evidence_data(
     # Dedup check — match by resolved path
     for existing in registry.get("files", []):
         if existing.get("path") == str(resolved):
+            if not existing.get("sha256"):  # recorded pending: this hash completes it
+                _complete(existing, file_hash, entry_fields)
+                if description:
+                    existing["description"] = description
+                _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+                return {**existing, "note": "registered (its hash job completed)"}
             if existing.get("sha256") == file_hash:
                 if "size" in entry_fields and not any(
                     k in existing for k in _STAT_FIELDS
@@ -358,6 +375,115 @@ def _hash_stable(path, tries: int = 3) -> tuple[str, dict]:
         if fields == _stat_fields(after):
             return sha.hexdigest(), fields
     return sha.hexdigest(), {"hash_note": "changed while hashing"}
+
+
+def _hash_through(hasher, case_dir, path: str) -> tuple:
+    """A single file through the hasher as a one-path list, as a folder's files
+    go: (its SHA-256 or None, the stat fields of those bytes, the job id while
+    a job hashes it, why it can't be hashed or ""). A background job's hash is
+    taken only while the file is as the job hashed it, so a stat unchanged
+    across the call is that of the hashed bytes; a file that changed meanwhile
+    gets no stat fields, as _hash_stable notes it."""
+    before = _stat_fields(os.stat(path))
+    hashes, job_id, *more = hasher(case_dir, [path])
+    error = (more[0] if more else {}).get(path, "")
+    if path not in hashes:
+        why = error or ("" if job_id else "not readable as a regular file")
+        return None, {}, job_id, why
+    same = before == _stat_fields(os.stat(path))
+    fields = before if same else {"hash_note": "changed while hashing"}
+    return hashes[path], fields, "", ""
+
+
+def _complete(entry: dict, sha256: str, fields: dict) -> None:
+    """A pending entry completed by its hash: the hash and its bytes' fields
+    in, the job id out."""
+    entry["sha256"] = sha256
+    entry.pop("job_id", None)
+    entry.update(fields)
+
+
+def _record_pending(
+    case_dir: Path,
+    resolved: Path,
+    job_id: str,
+    examiner: str,
+    description: str,
+    registered_via: str | None,
+) -> dict:
+    """A single file still hashing is recorded pending: its entry has the job
+    id and no hash, and a later register or verify that gets the job's hash
+    completes it. A file already registered with a hash is left as it is: the
+    next call compares the job's hash with it."""
+    from vhir_cli.case_io import _atomic_write
+
+    answer = {"status": "hashing", "job_id": job_id, "path": str(resolved)}
+    reg_file = case_dir / "evidence.json"
+    registry = _read_registry(reg_file)
+    files = registry.setdefault("files", [])
+    existing = next((e for e in files if e.get("path") == str(resolved)), None)
+    if existing and existing.get("sha256"):
+        return answer
+    if existing:
+        existing["job_id"] = job_id
+    else:
+        entry = {
+            "path": str(resolved),
+            "description": description,
+            "registered_at": datetime.now(timezone.utc).isoformat(),
+            "registered_by": examiner,
+            "job_id": job_id,
+        }
+        if registered_via:
+            entry["registered_via"] = registered_via
+        files.append(entry)
+    _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
+    return answer
+
+
+def _job_result(job_id: str):
+    """The CLI's hasher for a file still pending: the hash (or error) its
+    background job recorded while the file is unchanged, never one made now;
+    while there's none, still that job."""
+
+    def hasher(case_dir, paths):
+        fi = _file_identity()
+        done = fi.completed_hashes(case_dir, paths) if fi is not None else {}
+        hashes = {p: r["sha256"] for p, r in done.items() if "sha256" in r}
+        errors = {p: r["error"] for p, r in done.items() if "error" in r}
+        return hashes, "" if len(done) == len(paths) else job_id, errors
+
+    return hasher
+
+
+def _verify_single(case_dir: Path, entry: dict, hasher) -> tuple[dict, bool]:
+    """A single file's status through the hasher, as a folder member's: OK,
+    MODIFIED, ERROR, or PENDING with its job id while a job hashes it. An entry
+    still pending is completed by its hash (checked as registration checks it):
+    (the result, whether the entry was completed)."""
+    p, expected = entry.get("path", ""), entry.get("sha256", "")
+    result = {
+        "path": p,
+        "status": "ERROR",
+        "expected_hash": expected,
+        "actual_hash": None,
+    }
+    try:
+        sha, fields, job_id, error = _hash_through(hasher, case_dir, p)
+    except OSError as e:
+        return {**result, "error": str(e)}, False
+    if error:
+        return {**result, "error": error}, False
+    if sha is None:
+        return {**result, "status": "PENDING", "job_id": job_id}, False
+    if expected:
+        status = "OK" if sha == expected else "MODIFIED"
+        return {**result, "status": status, "actual_hash": sha}, False
+    why, acquired = _not_an_original(case_dir, os.path.realpath(p), sha)
+    if why:
+        return {**result, "actual_hash": sha, "error": why}, False
+    _complete(entry, sha, {**fields, **(acquired or {})})
+    return {**result, "status": "OK", "expected_hash": sha, "actual_hash": sha}, True
 
 
 def _outputs_of(case_dir: Path, entry: dict) -> list[tuple[str, str]]:
@@ -953,7 +1079,7 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
 
     Returns:
         Dict with "results" list and summary counts (verified, modified,
-        missing, errors).
+        missing, errors; and pending while any file is still hashing).
 
     Raises:
         OSError: If registry can't be read.
@@ -970,9 +1096,8 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
         return {"results": [], "verified": 0, "modified": 0, "missing": 0, "errors": 0}
 
     results = []
-    verified = modified = missing = errors = 0
+    completed = False  # a pending entry got its hash: the registry is written
 
-    pending = 0
     for entry in files:
         notes = [entry[k] for k in ("hash_note", "derivation_note") if entry.get(k)]
         if notes:  # this entry's results, appended below, carry its notes
@@ -982,10 +1107,6 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
             results.extend(folder)
             for r in results[mark:] if notes else []:
                 r["notes"] = list(notes)  # its own: a member's notes may grow
-            n = Counter(r["status"] for r in folder)
-            verified, modified = verified + n["OK"], modified + n["MODIFIED"]
-            missing, errors = missing + n["MISSING"], errors + n["ERROR"]
-            pending += n["PENDING"]
             continue
         path = Path(entry.get("path", ""))
         expected_hash = entry.get("sha256", "")
@@ -999,7 +1120,17 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
                     "actual_hash": None,
                 }
             )
-            missing += 1
+            continue
+
+        # through the hasher, as a folder's files are; a pending entry (no
+        # hash yet) waits for its job's, even from the CLI
+        pending_job = "" if expected_hash else entry.get("job_id", "")
+        if folder_hasher is not None or pending_job:
+            result, done = _verify_single(
+                case_dir, entry, folder_hasher or _job_result(pending_job)
+            )
+            results.append(result)
+            completed = completed or done
             continue
 
         try:
@@ -1018,30 +1149,21 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
                     "error": str(e),
                 }
             )
-            errors += 1
             continue
 
-        if actual_hash == expected_hash:
-            results.append(
-                {
-                    "path": str(path),
-                    "status": "OK",
-                    "expected_hash": expected_hash,
-                    "actual_hash": actual_hash,
-                }
-            )
-            verified += 1
-        else:
-            results.append(
-                {
-                    "path": str(path),
-                    "status": "MODIFIED",
-                    "expected_hash": expected_hash,
-                    "actual_hash": actual_hash,
-                }
-            )
-            modified += 1
+        results.append(
+            {
+                "path": str(path),
+                "status": "OK" if actual_hash == expected_hash else "MODIFIED",
+                "expected_hash": expected_hash,
+                "actual_hash": actual_hash,
+            }
+        )
 
+    if completed:
+        from vhir_cli.case_io import _atomic_write
+
+        _atomic_write(reg_file, json.dumps(registry, indent=2, default=str))
     # a registered file's notes on its result (a folder's are set above)
     file_notes = {str(Path(e.get("path", ""))): [e[k] for k in ("hash_note", "derivation_note")
                   if e.get(k)] for e in files if e.get("kind") != "folder"}  # fmt: skip
@@ -1051,15 +1173,16 @@ def verify_evidence_data(case_dir, folder_hasher=None) -> dict:
                 r["notes"].append(note)
         if not r.get("notes"):
             r.pop("notes", None)
+    n = Counter(r["status"] for r in results)
     summary = {
         "results": results,
-        "verified": verified,
-        "modified": modified,
-        "missing": missing,
-        "errors": errors,
+        "verified": n["OK"],
+        "modified": n["MODIFIED"],
+        "missing": n["MISSING"],
+        "errors": n["ERROR"],
     }
-    if pending:
-        summary["pending"] = pending
+    if n["PENDING"]:
+        summary["pending"] = n["PENDING"]
     return summary
 
 
@@ -1128,6 +1251,8 @@ def cmd_verify_evidence(args, identity: dict) -> None:
     print(
         f"\n{data['verified']} verified, {data['modified']} MODIFIED, {data['missing']} missing, {data['errors']} errors"
     )
+    if data.get("pending"):  # registered through case-mcp, its hash job not done
+        print(f"{data['pending']} still hashing: verify again once its job completes")
     if data["modified"]:
         print("ALERT: Evidence files have been modified since registration.")
         sys.exit(2)
