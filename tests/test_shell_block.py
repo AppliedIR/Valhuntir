@@ -406,6 +406,7 @@ def test_an_update_keeps_the_old_installs_cases_folder(sh, monkeypatch, where):
 # the base installer's line
 NODE_OLD = "export NODE_EXTRA_CA_CERTS=/old/ca.pem  # vhir-gateway-ca\n"
 CODEX_OLD = "export CODEX_CA_CERTIFICATE=/old/ca.pem  # vhir-gateway-ca\n"
+NODE_KEPT = NODE_OLD.split("  #")[0]  # the line carried as it was, its mark gone
 
 
 def _node(path: Path) -> list[str]:
@@ -460,3 +461,39 @@ def test_removing_codexs_ca_leaves_claude_codes(sh, monkeypatch, rerun):
         assert _node(sh.rc)[0] in _block(sh.rc)
     else:
         assert _node(sh.rc) == [NODE_OLD.rstrip("\n")]
+
+
+@pytest.mark.parametrize("ca", ["", None], ids=["no-ca", "none"])
+@pytest.mark.parametrize("before", [".bashrc", "block"])
+def test_with_no_ca_the_claude_code_line_is_kept_as_it_was(sh, before, ca):
+    """ca "" (an http gateway, or no CA found) or None (keep the block's): the
+    line vhir wrote is carried into the block as it was."""
+    if before == "block":
+        line = "export NODE_EXTRA_CA_CERTS='/old/ca.pem'"
+        sh.rc.write_text(f"{BEGIN}\n{line}\n{END}\n" + SKEL)
+    else:
+        line = NODE_KEPT
+        sh.rc.write_text(SKEL + NODE_OLD)
+    cs._write_shell_block("ex1", ca)
+    assert _node(sh.rc) == [line] and line in _block(sh.rc)
+    assert "vhir-gateway-ca" not in sh.rc.read_text()
+
+
+@pytest.mark.parametrize("ca", [True, False], ids=["ca", "no-ca"])
+def test_an_update_carries_the_claude_code_line_into_the_block(sh, ca):
+    _setup(sift="https://127.0.0.1:4508")
+    sh.rc.write_text(sh.rc.read_text() + NODE_OLD)  # the base installer's line
+    if not ca:
+        sh.ca.unlink()
+    cs.deploy_codex_assets()
+    want = f"export NODE_EXTRA_CA_CERTS='{sh.ca}'" if ca else NODE_KEPT
+    assert _node(sh.rc) == [want] and want in _block(sh.rc)
+    assert "vhir-gateway-ca" not in sh.rc.read_text()
+
+
+def test_claude_code_setup_carries_the_line_as_it_was(sh):
+    sh.rc.write_text(SKEL + NODE_OLD)
+    _setup(client="claude-code", sift="https://127.0.0.1:4508")
+    assert _node(sh.rc) == [NODE_KEPT] and NODE_KEPT in _block(sh.rc)
+    assert "vhir-gateway-ca" not in sh.rc.read_text()
+    assert _src(sh, show='printf "%s" "$NODE_EXTRA_CA_CERTS"') == "/old/ca.pem"

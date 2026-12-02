@@ -197,3 +197,15 @@ def test_uninstall_removes_the_catalog(box, server, monkeypatch):
     monkeypatch.setattr(cs, "_prompt_yn_strict", lambda *a, **k: True)
     cs._uninstall_codex()
     assert not _catalog(box).exists()
+
+
+def test_update_keeps_a_stored_window_for_a_model_no_longer_served(box, server, capsys):
+    server.models = {"g": 256000, "k": 256000}
+    _setup(server, "--model", "g", "--model-context-window", "g=100000")
+    del server.models["g"]
+    capsys.readouterr()
+    assert cs.deploy_codex_assets() in ("updated", "unchanged")  # no exit
+    assert _entry(box, "g")["context_window"] == 100000
+    assert _stored(box)["windows"]["g"] == {"window": 100000, "source": "operator"}
+    said = [x for x in capsys.readouterr().out.splitlines() if " 100000 " in f"{x} "]
+    assert len(said) == 1 and "not served" in said[0], said
