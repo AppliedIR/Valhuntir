@@ -331,3 +331,20 @@ def test_a_codex_run_adds_no_node_line_and_leaves_the_users(run, script, own):
     _install(run, script, claude=False)
     assert rc.read_text().endswith("\n" + SKEL + own)
     assert _node(rc) == own.split("\n")[:-1]
+
+
+@pytest.mark.parametrize("before", ["", NODE_OLD], ids=["new", "older-install"])
+@pytest.mark.parametrize("script", sorted(SCRIPTS))
+def test_claude_codes_ca_line_is_the_blocks_last(run, script, before):
+    """Last, as vhir setup client writes it. An older install's line moves in at
+    the examiner step, before Codex's line is there."""
+    _shells(run, zsh=True)
+    rc, zshenv = run.home / ".bashrc", run.home / ".zshenv"
+    rc.write_text(SKEL + before)
+    ca = _ca(run.home)
+    want = [BEGIN, "export VHIR_EXAMINER='ex1'", f"export CODEX_CA_CERTIFICATE='{ca}'"]
+    want += [f"export NODE_EXTRA_CA_CERTS='{ca}'", END]
+    for _ in range(2):  # the install, then a rerun
+        _install(run, script)
+        for f in (rc, zshenv):
+            assert _block(f) == want, f.read_text()
