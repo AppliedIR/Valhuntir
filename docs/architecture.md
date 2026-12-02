@@ -318,6 +318,10 @@ Findings recorded via `record_finding()` are classified by provenance tier based
 
 ## Execution Pipeline
 
+```mermaid
+--8<-- "diagrams/d-b-tool-call.mmd"
+```
+
 Every tool call on sift-mcp and wintools-mcp follows the same pipeline:
 
 ```text

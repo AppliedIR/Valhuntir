@@ -2,6 +2,10 @@
 
 How to update an existing Valhuntir install. Do the steps in this order: SIFT first, then the Windows workstation, then any remote examiner machines.
 
+```mermaid
+--8<-- "diagrams/d-f2-update.mmd"
+```
+
 ## 1. Update the SIFT workstation
 
 Run `vhir update` on the SIFT workstation, in your own terminal:

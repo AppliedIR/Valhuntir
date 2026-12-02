@@ -134,6 +134,10 @@ Restore asks where to put the case, offering the folder it was backed up from (E
 
 When opensearch-mcp is installed, evidence is parsed programmatically and indexed into OpenSearch, giving the LLM purpose-built query tools instead of consuming billions of tokens reading raw artifacts.
 
+```mermaid
+--8<-- "diagrams/d-c-evidence-path.mmd"
+```
+
 ### Ingesting Evidence
 
 Full triage package (auto-discovers hosts and artifact types):

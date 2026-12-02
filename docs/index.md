@@ -12,6 +12,10 @@ Valhuntir is a forensic investigation platform that connects LLM clients to fore
 - Enriches tool output with artifact caveats, corroboration suggestions, and discipline reminders from forensic-knowledge
 - Generates IR reports using data-driven profiles with Zeltser IR Writing guidance
 
+```mermaid
+--8<-- "diagrams/d-a-overview.mmd"
+```
+
 ## Components
 
 | Component | Purpose |

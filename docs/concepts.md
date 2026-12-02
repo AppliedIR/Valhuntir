@@ -22,6 +22,10 @@ A timestamped event in the incident's story, recorded with `record_timeline_even
 
 The AI client can only stage: every finding, timeline event and IOC it records starts as DRAFT. An examiner approves or rejects each one, with `vhir approve` and `vhir reject` at a terminal or in the [Examiner Portal](components/examiner-portal.md). Each decision is signed, and only approved items whose signature verifies go into a report.
 
+```mermaid
+--8<-- "diagrams/d-d-finding-lifecycle.mmd"
+```
+
 ## Examiner identity
 
 The name each record carries, from `VHIR_EXAMINER`, else the examiner's settings, else the operating-system user name. Record IDs include it, such as `F-alice-001`. On the tools that record who did something, the gateway sets the examiner from the request's token, whatever the caller says. Each examiner has their own signing key for decisions.
@@ -37,6 +41,10 @@ An MCP server behind the gateway. Most run on the SIFT workstation as programs t
 ## Audit trail
 
 The case's `audit/` folder: one JSONL file per backend, with an entry for every tool call. Each entry has a unique audit ID of the form `<backend>-<examiner>-<YYYYMMDD>-<ULID>`, which findings cite. Under Claude Code, while a case is active, a hook also records each shell command in `audit/claude-code.jsonl`.
+
+```mermaid
+--8<-- "diagrams/d-g-case-folder-audit.mmd"
+```
 
 ## Signed decision ledger
 

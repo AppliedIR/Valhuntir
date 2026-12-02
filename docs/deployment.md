@@ -38,6 +38,10 @@ The installer:
 7. Starts the gateway
 8. Runs `vhir setup client` to configure your LLM client
 
+```mermaid
+--8<-- "diagrams/d-f1-install.mmd"
+```
+
 ## Windows Workstation Setup
 
 ### Prerequisites
@@ -66,6 +70,10 @@ The installer:
 6. Optionally creates a Windows service
 
 ### Connecting to SIFT
+
+```mermaid
+--8<-- "diagrams/d-f3-windows-join.mmd"
+```
 
 Copy the bearer token from the installer output. On the SIFT workstation, add a wintools backend to `gateway.yaml`:
 
