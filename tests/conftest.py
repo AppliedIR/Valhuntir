@@ -191,11 +191,16 @@ def venv_python_3_12(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _install_lock_holder_restored():
-    """vhir update names itself the install lock's holder in the environment
-    (VHIR_INSTALL_LOCK_PID) for the commands it runs; no test leaves that set
-    for the next one."""
+    """vhir update holds install.lock until its process ends and names itself
+    the holder in the environment (VHIR_INSTALL_LOCK_PID) for the commands it
+    runs; no test leaves either for the next one."""
+    from vhir_cli.commands import update
+
     saved = os.environ.pop("VHIR_INSTALL_LOCK_PID", None)
     yield
+    if update._lock_fd is not None:
+        os.close(update._lock_fd)
+        update._lock_fd = None
     os.environ.pop("VHIR_INSTALL_LOCK_PID", None)
     if saved is not None:
         os.environ["VHIR_INSTALL_LOCK_PID"] = saved

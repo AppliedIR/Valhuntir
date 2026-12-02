@@ -197,16 +197,17 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
     _changed_nothing(box, calls, before)
     assert not (box.home / ".vhir" / "install.lock").exists()
-    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu --opensearch"
+    # setup-sift.sh finds the PyTorch build and opensearch itself
+    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice"
     assert _refusal(py[1], rerun) in err, err
 
 
-def test_the_re_run_carries_a_custom_tier_and_the_gpu_build(box, capsys, monkeypatch):
+def test_the_re_run_carries_a_custom_tier(box, capsys, monkeypatch):
     _venv_on(monkeypatch, PY310)
     edit = _install(box, tier="custom", torch="gpu", examiner="bob", quoted=False)
     calls, exited = _update(box, manifest=edit, opensearch=False)
     err = capsys.readouterr().err
-    rerun = f"{box.src}/setup-sift.sh --custom --examiner=bob --gpu"
+    rerun = f"{box.src}/setup-sift.sh --custom --examiner=bob"
     assert exited is not None and exited.code == 1, err
     assert _refusal("3.10.12", rerun) in err, err
 
@@ -220,18 +221,6 @@ def test_the_re_run_leaves_out_what_the_install_never_recorded(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     assert _refusal("3.10.12", f"{box.src}/setup-sift.sh --quick") in err, err
-
-
-def test_an_opensearch_clone_alone_is_not_an_opensearch_install(
-    box, capsys, monkeypatch
-):
-    _venv_on(monkeypatch, PY310)
-    calls, exited = _update(
-        box, manifest=_install(box), opensearch=False, os_clone=True
-    )
-    err = capsys.readouterr().err
-    rerun = f"{box.src}/setup-sift.sh --recommended --examiner=alice --cpu"
-    assert exited is not None and _refusal("3.10.12", rerun) in err, err
 
 
 def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
@@ -317,7 +306,6 @@ def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):
         "at --installed": True,
         "holder": str(os.getpid()),  # the pulled --installed lets its holder on
     }, seen
-    assert not _held_elsewhere(lock)  # given up when the run ends
 
 
 def test_the_lock_stays_held_and_is_inherited_across_the_hand_over(manifest_dir):
