@@ -3,16 +3,18 @@
 The Domain pattern read over a whole text is quadratic on a long dotted run
 that never reaches a TLD ("a." * n + "invalid"): every start tries every dot
 after it, so `vhir review --iocs` and `vhir report` over a finding holding a
-1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time: a run
-longer than a DNS name (253 characters) is read in its leading and trailing
-253 characters only, each as a run of its own, so a domain glued to either
-end is still found, and the time is linear in the text. Every other run gives
-the domains the whole text gave there: in a URL, after a backslash, defanged,
-before a sentence's period, in any letter case the pattern reads. report-mcp
-reads a domain the same way, and its rows read the same case
+1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time: a run of
+at most two DNS names (506 characters) is read whole, so it gives the domains
+the whole text gave there; a longer run is read in its leading and trailing
+253 characters only, so a domain glued to either end is still found, a match
+either piece's inner edge cuts out of a longer word is not given, and the
+time is linear in the text. Every run gives the domains the whole text gave
+there in each shape here: in a URL, after a backslash, defanged, before a
+sentence's period, in any letter case the pattern reads. report-mcp reads a
+domain the same way, and its rows read the same case
 (fixtures/ioc_domain_runs_case.json), so every view lists the same IOCs. All
-values are synthetic (example.* domains, and evil.com in the glued shapes
-the rows name).
+values are synthetic (example.* domains, and evil.com in the shapes the rows
+name).
 """
 
 from __future__ import annotations
@@ -52,35 +54,94 @@ def _f(observation: str) -> dict:
             "observation": observation, "interpretation": ""}  # fmt: skip
 
 
-# --- a run longer than a DNS name is read at its two ends only ---------------
+# --- a run of at most 506 characters is read whole ---------------------------
 
 
-def test_a_run_over_253_characters_is_read_in_its_leading_and_trailing_253():
-    assert _domains(f"seen {LONG} today") == [LONG[-253:]]
-    assert _domains(LONG) == [LONG[-253:]]
-    assert _domains("-" * 300 + "evil.example.com" + "-" * 300) == []  # middle
-
-
-def test_a_run_of_253_characters_is_read_whole():
+def test_a_run_of_up_to_506_characters_reads_as_the_whole_text_did():
+    """Its first and last 253 characters would cover it, so it is read whole:
+    each value is the one the whole text gives."""
+    assert _domains(f"seen {LONG} today") == [LONG]
+    assert _domains(LONG) == [LONG]
     name = "a" * 236 + ".evil.example.com"  # 253 characters, the DNS limit
     assert len(name) == 253
     assert _domains(f"seen {name} today") == [name]
-    assert _domains(f"seen a{name} today") == [name]  # 254: its trailing 253
-    assert _domains(f"seen {'a.' * 127} today") == []  # 254, no TLD at either end
+    assert _domains(f"seen a{name} today") == ["a" + name]  # a run of 254
+    assert _domains(f"seen {'a.' * 127} today") == []  # 254, no TLD in it
+    run = "a." * 200 + "evil.example.com"  # 416
+    assert _domains(run) == [run]
 
 
-def test_a_long_run_ending_in_a_tld_is_read_in_its_trailing_253():
-    run = "a." * 200 + "evil.example.com"
+# A domain lying across where the trailing 253 of a run of 254 to 506 start,
+# or where its leading 253 end: two shapes (a fragment beside the domain, or
+# in place of it), the cut after a dot or a dash, and the mirror at the head
+ACROSS = "sub.domain.evil.com"
+DOTTED = "sub.evil.com.example.org"
+CUT = [
+    ("ran " + ACROSS + "-" * 240 + " ok", [ACROSS]),
+    ("x" * 100 + ".evil.com" + "-" * 200, ["x" * 100 + ".evil.com"]),
+    (ACROSS + "-" * 237, [ACROSS]),
+    ("sub-domain.evil.com" + "-" * 238, ["sub-domain.evil.com"]),
+    ("-" * 241 + "sub.evil.comxyz" + "-" * 100, []),
+    ("-" * 241 + DOTTED + "-" * 100, [DOTTED]),
+    ("-" * 241 + "sub.evil.com-x.net" + "-" * 100, ["sub.evil.com-x.net"]),
+]
+
+
+@pytest.mark.parametrize(("text", "want"), CUT)
+def test_a_domain_across_an_edge_of_a_run_up_to_506_reads_as_the_whole_text(
+    text, want
+):
+    assert 254 <= len(re.search(r"[A-Za-z0-9.-]{254,}", text)[0]) <= 506
+    assert _domains(text) == want == _whole(text)
+
+
+@pytest.mark.parametrize(("n", "want"), [(505, [ACROSS]), (506, [ACROSS]), (507, [])])
+def test_a_domain_across_both_edges_is_read_up_to_506_only(n, want):
+    """At 507 the two pieces no longer meet: a domain in neither wholly is not
+    read, and neither is the part of it a piece holds."""
+    text = "-" * 240 + ACROSS + "-" * (n - 240 - len(ACROSS))
+    assert len(text) == n
+    assert _domains(text) == want
+
+
+# --- a longer run is read at its two ends only -------------------------------
+
+
+def test_a_run_over_506_characters_is_read_in_its_leading_and_trailing_253():
+    assert _domains("-" * 300 + "evil.example.com" + "-" * 300) == []  # middle
+    run = "a." * 300 + "evil.example.com"  # 616: its trailing 253, from the dot
     assert run[-253] == "."
     assert _domains(run) == [run[-252:]]
 
 
-# The shapes the rows name, and the mirror: a domain glued to a run of 254+
+def test_a_match_an_inner_edge_cuts_from_a_longer_word_is_not_given():
+    """A letter or digit beyond the edge: the whole text has no \\b there."""
+    assert _domains("-" * 300 + ACROSS + "-" * 240) == []  # tail from "main."
+    assert _domains("-" * 241 + "sub.evil.comxyz" + "-" * 300) == []  # head
+    # A domain starting where the trailing 253 start, or ending where the
+    # leading 253 end, with a dash beyond the edge, is read
+    assert _domains("-" * 300 + "evil.com" + "-" * 245) == ["evil.com"]
+    assert _domains("-" * 245 + "evil.com" + "-" * 300) == ["evil.com"]
+
+
+def test_a_cut_at_a_dot_or_dash_over_506_gives_the_part_in_the_piece():
+    """The stated limit: there the piece has a \\b the whole text may lack, so
+    it gives what it holds of a longer name."""
+    assert _domains("-" * 300 + ACROSS + "-" * 237) == ["domain.evil.com"]
+    assert _domains("-" * 241 + DOTTED + "-" * 300) == ["sub.evil.com"]
+
+
+# The shapes the rows name, and the mirror: a domain glued to a run of 254+, read
+# whole up to 506 and in its ends past it
 GLUED = [
     "-" * 254 + "evil.com",
     "." * 254 + "evil.com",
     "a" * 300 + "..evil.com",
     "evil.com" + "-" * 254,
+    "-" * 600 + "evil.com",
+    "." * 600 + "evil.com",
+    "a" * 600 + "..evil.com",
+    "evil.com" + "-" * 600,
 ]
 
 
@@ -138,13 +199,15 @@ def test_each_shape_reads_alike_in_a_long_paragraph(text):
 
 # Each is timed in a child stopped at 60 s: the whole text read at once would
 # take hours, and this suite has no per-test time limit. "runs": 1 MB of
-# 253-character dotted runs with no TLD, the most work per character
+# 253-character dotted runs with no TLD; "runs506": of 506-character ones, the
+# most work per character (each the longest read whole)
 _TIMED = """
 import sys, time
 from vhir_cli.ioc_groups import ioc_groups, text_iocs
-run = "a." * 126 + "a"
+run, run506 = "a." * 126 + "a", "a." * 253
 text = {"dotted": "a." * 500_000 + "invalid",
-        "runs": " ".join([run] * (1_000_000 // 254 + 1))}[sys.argv[2]]
+        "runs": " ".join([run] * (1_000_000 // 254 + 1)),
+        "runs506": " ".join([run506] * (1_000_000 // 507 + 1))}[sys.argv[2]]
 finding = {"id": "F-tester-001", "status": "APPROVED", "observation": text}
 start = time.perf_counter()
 got = text_iocs(text) if sys.argv[1] == "text_iocs" else ioc_groups([finding], [])
@@ -176,6 +239,12 @@ def test_a_finding_holding_a_1_mb_dotted_run_is_grouped_within_a_second():
 
 def test_1_mb_of_253_character_dotted_runs_reads_within_10_s():
     took, n = _timed("text_iocs", "runs")
+    assert n == 0
+    assert took < 10.0, took
+
+
+def test_1_mb_of_506_character_dotted_runs_reads_within_10_s():
+    took, n = _timed("text_iocs", "runs506")
     assert n == 0
     assert took < 10.0, took
 
