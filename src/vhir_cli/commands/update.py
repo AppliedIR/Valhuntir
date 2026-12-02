@@ -453,9 +453,9 @@ def _path_flags(manifest: dict) -> list[str]:
 def _setup_rerun(manifest: dict) -> str:
     """The setup-sift.sh re-run with the install's own choices (never -y): its
     tier, config.yaml's examiner, and the paths and port it was made with.
-    Every stop text here that sends the examiner to setup-sift.sh about the
-    venv (its python missing, old or not running, or a rebuild left) and the
-    old-interpreter banner (main.py) print it."""
+    Every printed setup command is this one: each stop text here that has the
+    examiner run setup-sift.sh (the venv's python missing, old or not running,
+    a rebuild left, or no uv) and the old-interpreter banner (main.py)."""
     from vhir_cli import sift_tools
 
     parts = []
@@ -1231,7 +1231,7 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
     except FileNotFoundError:
         uv_ok = False
     if not uv_ok:
-        _stop("uv not found. Run setup-sift.sh to install it.")
+        _stop(f"uv not found. Re-run: {_setup_rerun(manifest)}")
 
     # Keep uv current (handles stale installs and pre-existing user installs)
     if after_pull is None:
