@@ -166,6 +166,34 @@ def test_a_url_whose_host_cant_be_read_is_written_defanged(  # noqa: F811
     assert not re.search(r"(?i)https?://", line), line
 
 
+def test_a_url_whose_host_cant_be_read_is_defanged_after_one_slash(  # noqa: F811
+    case_dir, identity  # noqa: F811
+):  # fmt: skip
+    """A recorded URL whose host can't be read is a URL, not a name: right after
+    a single / it is defanged, as a URL whose host is read is there, not left as
+    a path component. The proxy URL isn't an IOC: left as written."""
+    url = "http://:p@bank.example/"
+    text = f"Beacon https://proxy.example/{url} then."
+    finding = {**APPROVED, "observation": text, "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert "Beacon https://proxy.example/hxxp://:p@bank[.]example/ then." in saved
+    assert url not in saved
+
+
+def test_a_url_holding_whitespace_has_its_host_written_defanged(  # noqa: F811
+    case_dir, identity  # noqa: F811
+):  # fmt: skip
+    """A recorded value starting http(s):// is a URL IOC even when it holds
+    whitespace, and its host is an IOC of the report too, as any URL's is:
+    defanged where the text names the host alone."""
+    url = "http://evil-w.example/a b"
+    text = f"Beacon {url} then evil-w.example again."
+    finding = {**APPROVED, "observation": text, "iocs": [url]}
+    saved = _saved(case_dir, identity, [finding], report_findings="F-tester-001")
+    assert "Beacon hxxp://evil-w[.]example/a b then evil-w[.]example again." in saved
+    assert "evil-w.example" not in saved
+
+
 def test_2000_nested_urls_save_defanged_in_time(case_dir, identity):  # noqa: F811
     """A value is evidence: a deep one can't crash or stall a save. 2000 nested
     URLs, each written defanged. The 10 s bound is a tripwire for recursion or
