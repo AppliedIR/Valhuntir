@@ -25,8 +25,9 @@ from vhir_cli.commands.evidence import (
     register_evidence_data,
     verify_evidence_data,
 )
+from vhir_cli.commands.review import _hash_shown
 
-JOB = "hash-0123456789abcdef"
+JOB ="hash-0123456789abcdef"
 NEW = "hash-fedcba9876543210"
 DISK = b"not really a disk image"
 ENDED = "its hash job ended without a result: register it again"
@@ -34,6 +35,7 @@ NO_RESULT = (
     "no result recorded for its job; if case-mcp has restarted since, register "
     "it again (vhir evidence register <path>) or verify through case-mcp"
 )
+FAILED = "[Errno 13] Permission denied"  # an error a job recorded as its result
 
 
 class _FileIdentity:
@@ -216,6 +218,29 @@ def test_evidence_list_says_a_file_still_hashing_is_pending(
         hint,
         None,
     ), e
+
+
+@pytest.mark.parametrize("state", ["running", "ended", "undecided"])
+def test_evidence_list_and_review_show_the_error_a_job_recorded_as_verify_does(
+    case,
+    monkeypatch,
+    state,
+):
+    """The job recorded an error for the unchanged file, its result: listed
+    and reviewed as ERROR with that error, as verify reports it."""
+    done = {_disk(case): {"error": FAILED, "job_id": JOB}}
+    _sift(monkeypatch, _FileIdentity({JOB: state}, done))
+    r = _only(verify_evidence_data(case))
+    assert (r["status"], r.get("error")) == ("ERROR", FAILED), r
+    e = _listed(case)
+    assert (e.get("hash_status"), e.get("error"), e.get("job_id")) == (
+        "ERROR",
+        FAILED,
+        JOB,
+    ), e
+    assert "hint" not in e, e
+    (entry,) = _registry(case)
+    assert _hash_shown(case, entry) == FAILED
 
 
 def test_evidence_list_of_a_file_whose_job_ended_says_error_until_registered_again(

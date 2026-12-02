@@ -21,7 +21,7 @@ from vhir_cli.commands import approve as A
 from vhir_cli.commands import reject as RJ
 from vhir_cli.ledger_verify import _malformed, verify_case
 
-from .test_signed_decisions import IDENT, case  # noqa: F401
+from .test_signed_decisions import IDENT, _review, case  # noqa: F401
 
 
 def _rewrite(d, name, item_id, **fields):
@@ -147,6 +147,25 @@ def test_control_an_edited_rejected_observation_fails_verify(case):  # noqa: F81
     _rewrite(case, "findings.json", "F-steve-002", observation="something else")
     r = verify_case(case)
     assert _verdict(r, "F-steve-002") != "VALID" and r.exit_code != 0
+
+
+def test_a_rewritten_reason_fails_verify_after_a_signed_edit(case, monkeypatch):  # noqa: F811
+    # The item's latest line is a signed edit that kept it REJECTED, not its
+    # reject line: the stored reason is still compared with that reject line's.
+    _approve_reject(case, "F-steve-002", "noise")
+    edit = {"id": "F-steve-002", "type": "finding", "action": "edit", "examiner": "steve",
+            "modifications": {"title": {"original": "Other", "modified": "Other host"}}}  # fmt: skip
+    _review(case, edit, monkeypatch)
+    line = _last_line("F-steve-002")
+    assert (line["decision"], line["status_after"]) == ("edit", "REJECTED"), line
+    assert verify_case(case).exit_code == 0
+    edited = "confirmed benign by IT"
+    _rewrite(case, "findings.json", "F-steve-002", rejection_reason=edited)
+    r = verify_case(case)
+    v = {x.item_id: x for x in r.items}["F-steve-002"]
+    got = (v.status, v.label, r.exit_code)
+    want = ("UNSIGNED_STATUS", "rejection_reason differs from the signed line", 2)
+    assert got == want, f"edited reason after an edit: {got}"
 
 
 def test_control_a_reject_line_without_a_reason_verifies_as_before(case):  # noqa: F811

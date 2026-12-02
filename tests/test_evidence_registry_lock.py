@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from vhir_cli.commands import client_setup as cs
 from vhir_cli.commands import evidence as ev
 from vhir_cli.commands import prune_manifests as pm
 from vhir_cli.commands.evidence import (
@@ -33,6 +34,8 @@ from vhir_cli.commands.evidence import (
 )
 
 JOB = "hash-0123456789abcdef"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ("setup-client-linux.sh", "setup-client-macos.sh", "setup-client-windows.ps1")
 IDENTITY = {"examiner": "tester", "os_user": "tester"}
 # Long enough for a register that takes no lock to finish; one that waits on
 # the lock is still waiting when it ends, and finishes after the first write
@@ -279,3 +282,11 @@ def test_the_lock_file_is_beside_the_registry_and_never_evidence(case):
     v = verify_evidence_data(case)
     assert [r["path"] for r in v["results"]] == [only], v
     assert v["verified"] == 1, v
+
+
+def test_the_lock_file_is_a_protected_case_record_like_the_registry():
+    rule = "Edit(**/evidence.json.lock)"
+    assert rule in cs._FORENSIC_DENY_RULES
+    for name in SCRIPTS:
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert f'"{rule}"' in text, name
