@@ -17,7 +17,7 @@ OpenCTI-mcp is always optional (requires an OpenCTI instance).
 ### Prerequisites
 
 - Ubuntu 22.04+ (SIFT Workstation recommended)
-- Python 3.10+
+- Python 3.11+
 - Git
 - sudo access (required — creates the ledger and signing-key folders under `/var/lib/vhir/`)
 

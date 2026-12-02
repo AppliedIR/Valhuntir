@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - SIFT Workstation (Ubuntu-based). WSL2 on Windows is also supported.
-- Python 3.10+
+- Python 3.11+
 - sudo access (required for the ledger and signing-key folders under `/var/lib/vhir/`)
 - A **locally installed** MCP-compatible LLM client that supports Streamable HTTP transport with Bearer token authentication (Claude Code, Codex, self-hosted LibreChat, etc.). The client must run on your machine or local network — cloud-hosted LLM services (claude.ai, etc.) cannot reach internal gateway addresses. OAuth is not supported.
 
