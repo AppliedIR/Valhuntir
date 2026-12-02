@@ -108,6 +108,43 @@ def test_setup_records_a_key_this_name_signed_with_here_as_retired(config, monke
     assert retired[0]["retired_reason"] == "found in ledger, not confirmed"
 
 
+def test_the_reason_enrol_writes_for_a_key_found_is_the_one_held_here_reads(
+    config, monkeypatch
+):
+    _sign_line("C1", "steve", Ed25519PrivateKey.generate())
+    _typed(monkeypatch, PW, PW)
+    credentials.enrol("steve", config)
+    (entry,) = [k for k in keys.load("steve")["keys"] if k["status"] == "retired"]
+    assert entry["retired_reason"] == keys.FOUND_IN_LEDGER
+    assert keys.held_once_confirmed(entry) and not keys.held_here(entry)
+
+
+def test_forgot_over_an_invalid_file_writes_the_reason_held_here_reads(
+    config, monkeypatch
+):
+    _sign_line("C1", "steve", Ed25519PrivateKey.generate())
+    keys.KEYS_DIR.mkdir(parents=True, exist_ok=True)
+    keys.keys_path("steve").write_text('{"schema": 3}')
+    monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
+    _typed(monkeypatch, NEW, NEW)
+    credentials.forgot("steve", config)
+    (entry,) = [k for k in keys.load("steve")["keys"] if k["status"] == "retired"]
+    assert entry["retired_reason"] == keys.FOUND_IN_LEDGER
+    assert keys.held_once_confirmed(entry) and not keys.held_here(entry)
+
+
+def test_setup_says_how_many_earlier_keys_wait_for_confirmation(
+    config, monkeypatch, capsys
+):
+    _sign_line("C1", "steve", Ed25519PrivateKey.generate())
+    _sign_line("C2", "steve", Ed25519PrivateKey.generate())
+    _typed(monkeypatch, PW, PW)
+    credentials.enrol("steve", config)
+    out = capsys.readouterr().out
+    assert "2 earlier signing keys of steve" in out
+    assert "VHIR_EXAMINER=steve vhir config --confirm-key" in out
+
+
 def test_a_passphrase_the_rule_rejects_three_times_sets_nothing(
     config, monkeypatch, capsys
 ):

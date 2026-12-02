@@ -1,10 +1,11 @@
 """An approval counts only when its key is anchored: held here, or pinned.
 
 "Held here": the examiner's keys file holds the key as active, as retired for
-any reason other than a restore, or as a restored key the examiner has
-confirmed on a terminal. A restored key ("restored", "restored from a
-backup") isn't held until it is confirmed. An otherwise-VALID item signed by
-a key that isn't anchored is UNANCHORED: exit 3 when nothing fails, and never
+any reason other than a restore or a find in this box's ledger, or as such a
+key the examiner has confirmed on a terminal. A restored key ("restored",
+"restored from a backup") or one known only from this box's ledger ("found in
+ledger, not confirmed") isn't held until it is confirmed. An otherwise-VALID
+item signed by a key that isn't anchored is UNANCHORED: exit 3 when nothing fails, and never
 approved in the report view. Keys are made in memory; keys files and chains
 live under the redirected /var/lib/vhir.
 """
@@ -301,6 +302,94 @@ def test_vhir_config_takes_confirm_key():
 
     args = build_parser().parse_args(["config", "--confirm-key"])
     assert args.confirm_key is True
+
+
+# --- A key known only from this box's ledger waits for confirmation -------------
+
+
+def _rebuilt_box(case, config, monkeypatch):
+    """A rebuilt box: this box's ledger holds an approval signed by steve's
+    old key, there is no keys file, and steve enrols: enrol records the old
+    key as found in the ledger."""
+    old = Examiner("steve")
+    _one_approved(case, old)
+    _typed(monkeypatch, PW, PW)
+    credentials.enrol("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert entry["retired_reason"] == "found in ledger, not confirmed"
+    return old
+
+
+def test_a_key_found_only_in_the_ledger_is_unanchored_and_waits(
+    case, config, monkeypatch, capsys
+):
+    _rebuilt_box(case, config, monkeypatch)
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "UNANCHORED" and result.exit_code == 3
+    _tty(monkeypatch, "SHA256:wrong\n")  # the waiting keys print before this is read
+    with pytest.raises(credentials.CredentialError, match="isn't the fingerprint"):
+        credentials.confirm_restored_key("steve", config)
+    assert "found in ledger, not confirmed" in capsys.readouterr().out
+
+
+def test_enrol_names_the_key_found_and_once_confirmed_its_approvals_are_valid(
+    case, config, monkeypatch, capsys
+):
+    old = _rebuilt_box(case, config, monkeypatch)
+    out = capsys.readouterr().out
+    assert "1 earlier signing key of steve" in out
+    assert "read UNANCHORED until" in out
+    assert "VHIR_EXAMINER=steve vhir config --confirm-key" in out
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    credentials.confirm_restored_key("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert entry["confirmed_by"] == "steve" and entry["confirmed_at"]
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+
+
+def test_a_fresh_enrol_s_own_approvals_are_valid_with_nothing_to_confirm(
+    case, config, monkeypatch, capsys
+):
+    _typed(monkeypatch, PW, PW)
+    credentials.enrol("steve", config)  # this box's ledger holds nothing of steve's
+    assert "earlier signing key" not in capsys.readouterr().out
+    data = keys.load("steve")
+    assert [k["status"] for k in data["keys"]] == ["active"]
+    steve = Examiner("steve")  # signs with the key enrol made
+    steve.key = keys.open_key(data, "steve", PW)
+    steve.pub = keys.b64(keys.public_raw(steve.key))
+    steve.fp = keys.fingerprint(keys.public_raw(steve.key))
+    _one_approved(case, steve)
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+    _tty(monkeypatch, steve.fp + "\n")
+    with pytest.raises(credentials.CredentialError, match="waiting for confirmation"):
+        credentials.confirm_restored_key("steve", config)
+
+
+def test_forgot_over_an_invalid_file_holds_its_keys_but_not_ones_only_in_the_ledger(
+    case, config, monkeypatch, capsys
+):
+    own, found = Examiner("steve"), Examiner("steve")
+    _one_approved(case, found)  # signed by a key the invalid file doesn't hold
+    keys.KEYS_DIR.mkdir(parents=True, exist_ok=True)
+    keys.keys_path("steve").write_text(json.dumps({"schema": 2, "keys": [_entry(own)]}))
+    monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
+    _typed(monkeypatch, NEW, NEW)
+    credentials.forgot("steve", config)
+    by_pub = {k["public_key"]: k for k in keys.load("steve")["keys"]}
+    assert keys.held_here(by_pub[own.pub])  # the invalid file's own key stays held
+    assert not keys.held_here(by_pub[found.pub])
+    assert "VHIR_EXAMINER=steve vhir config --confirm-key" in capsys.readouterr().out
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "UNANCHORED" and result.exit_code == 3
+    _tty(monkeypatch, found.fp + "\n")
+    _typed(monkeypatch, NEW)
+    credentials.confirm_restored_key("steve", config)
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
 
 
 # --- KEY_CHANGED doesn't fire when every key is held here ----------------

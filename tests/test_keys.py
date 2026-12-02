@@ -161,6 +161,28 @@ def test_a_retired_record_is_added_once(cred):
     assert [k["status"] for k in cred["keys"]] == ["active", "retired"]
 
 
+@pytest.mark.parametrize(
+    ("reason", "waits"),
+    [
+        ("found in ledger, not confirmed", True),
+        ("found in ledger, not confirmed; set aside: the keys file was invalid", True),
+        ("restored from a backup", True),
+        ("restored from a backup; set aside at upgrade", True),
+        ("set aside: the keys file was invalid", False),
+        ("forgotten-passphrase reset", False),
+        ("not found in ledger, not confirmed", False),
+    ],
+)
+def test_a_key_only_found_or_restored_is_held_once_confirmed(cred, reason, waits):
+    other = keys.active(keys.new_credential("steve", PW))["public_key"]
+    keys.add_retired(cred, other, reason)
+    entry = cred["keys"][-1]
+    assert keys.held_once_confirmed(entry) is waits
+    assert keys.held_here(entry) is not waits
+    entry["confirmed_by"] = "steve"
+    assert keys.held_here(entry)
+
+
 def test_every_wrap_uses_a_fresh_nonce(cred):
     """AES-GCM under one key must never reuse a nonce: wrapping the same key
     under the same KEK twice gives two different nonces."""
