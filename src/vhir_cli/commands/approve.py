@@ -1088,6 +1088,8 @@ def _display_ioc(item: dict) -> None:
             value = ", ".join(str(x) for x in value)
         print(f"  {label}: {_one_line(value)}")
     print("  Sources, sightings, confidence, MITRE: derived, not signed")
+    if note := _byte_note(item):
+        print(f"  {note}")
     print()
 
 
