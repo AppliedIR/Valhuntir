@@ -3058,12 +3058,20 @@ def _our_ca(lines: list[str]) -> set[int]:
 
 
 def _rewrite_rc(rc: Path, lines: list[str]) -> None:
-    """Replace rc with `lines`, keeping its mode."""
+    """Replace rc with `lines`, keeping its mode. On failure rc is as it was,
+    and our temp file is removed if it can be."""
     tmp = rc.with_name(rc.name + ".vhir-new")
-    tmp.write_bytes("".join(lines).encode("utf-8", "surrogateescape"))
-    if rc.exists():
-        shutil.copymode(rc, tmp)
-    os.replace(tmp, rc)
+    try:
+        tmp.write_bytes("".join(lines).encode("utf-8", "surrogateescape"))
+        if rc.exists():
+            shutil.copymode(rc, tmp)
+        os.replace(tmp, rc)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"  Note: {tmp} couldn't be removed ({e}).")
+        raise
 
 
 def _rc_lines(rc: Path) -> list[str]:
@@ -3107,7 +3115,11 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
                     keep["VHIR_CASES_DIR"] = x.rstrip("\r\n") + "\n"
                 if m := _OLD_NODE.match(x):
                     keep.setdefault(_NODE, m[1] + "\n")
+    failed = None  # blocks first: ~/.zshrc loses old lines only if every block got them
     for rc in rcs:
+        if failed and rc not in blocks:
+            print(f"  Note: nothing moved from {rc}: {failed} couldn't be changed.")
+            continue
         try:
             lines = _rc_lines(rc) if rc.exists() else []
             i, j = _block_span(lines)
@@ -3124,6 +3136,7 @@ def _write_shell_block(examiner: str | None, ca: str | None) -> None:
                 did = "has Valhuntir's block" if rc in blocks else "lost old lines"
                 print(f"  Shell:     {rc} {did}; open a new terminal.")
         except OSError as e:
+            failed = failed or rc
             print(f"  Note: {rc} couldn't be changed ({e}).")
 
 

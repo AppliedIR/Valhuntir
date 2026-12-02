@@ -577,3 +577,35 @@ def test_a_failed_block_write_leaves_the_old_lines_where_they_were(
     for rc in blocks:
         assert _node(rc) == [f"export NODE_EXTRA_CA_CERTS='{sh.ca}'"], rc
         assert _node(rc)[0] in _block(rc)
+
+
+@pytest.mark.parametrize("unlink", [True, False], ids=["removed", "unlink-fails"])
+@pytest.mark.parametrize("how", FAULTS)
+def test_a_failed_block_write_leaves_zshrc_and_no_temp_file(
+    sh, monkeypatch, capsys, how, unlink
+):
+    """A failed block write leaves ~/.zshrc byte for byte as it was, and the
+    note names the file that failed and says nothing moved. Our temp file is
+    removed, or the note says it couldn't be."""
+    sh.rc.write_text(SKEL)
+    sh.zshrc.write_text(ZSHRC + OLD + NODE_OLD)
+    before = sh.zshrc.read_bytes()
+    rc, zshrc = (Path(os.path.realpath(p)) for p in (sh.rc, sh.zshrc))
+    tmp = rc.with_name(".bashrc.vhir-new")
+    if not unlink:
+        real_unlink = Path.unlink
+
+        def refuse(self, *a, **k):
+            if self.name == tmp.name:
+                raise OSError(errno.EACCES, "Permission denied")
+            return real_unlink(self, *a, **k)
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+    _fault(monkeypatch, ".bashrc", how)
+    capsys.readouterr()
+    cs._write_shell_block("ex1", str(sh.ca))
+    out = capsys.readouterr().out
+    assert sh.zshrc.read_bytes() == before
+    assert f"Note: nothing moved from {zshrc}: {rc} couldn't be changed." in out
+    assert tmp.exists() is not unlink
+    assert (f"Note: {tmp} couldn't be removed" in out) is not unlink
