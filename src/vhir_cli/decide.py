@@ -609,7 +609,8 @@ def sign_and_commit(
                 committed = True
                 for d, item, body in zip(every, items, bodies, strict=True):
                     set_status(item, d.decision, d.status_after, body["examiner"],
-                               body["at"], reason=d.reason,
+                               body["at"],  # only a reject line signs a reason
+                               reason=d.reason if d.decision == "reject" else "",
                                fresh_approver=d.fresh_approver)  # fmt: skip
                 save_error = _save_twice(case_dir, lists, {d.type for d in every})
             if inside_lock is not None and not unreadable and save_error is None:
