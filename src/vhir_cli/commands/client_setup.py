@@ -65,6 +65,7 @@ _FORENSIC_DENY_RULES = {
     "Edit(**/audit/*.jsonl)",
     "Edit(**/evidence.json)",
     "Edit(**/evidence-verified.json)",
+    "Edit(**/evidence.json.lock)",
     "Edit(**/iocs.json)",
     # Saved reports: written by save_report and `vhir report --save` only
     "Edit(**/reports/**)",

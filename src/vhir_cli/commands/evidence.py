@@ -493,7 +493,8 @@ NO_RESULT = (
 
 def _unfinished(case_dir, path: str, job_id: str) -> dict:
     """What's known of the job a pending entry waits on: {} while it can still
-    record the hash, or once a result is recorded (verify takes it);
+    record the hash, or once a hash is recorded (verify takes it); {"error":
+    <it>} once the job recorded an error, its result, as verify reports it;
     {"error": JOB_ENDED} when the process that ran it is gone and no result was
     recorded; {"hint": NO_RESULT} when that can't be judged from here (a job
     started on another host, or no record of its start)."""
@@ -502,7 +503,11 @@ def _unfinished(case_dir, path: str, job_id: str) -> dict:
     state = states(case_dir, [job_id]).get(job_id) if states else "undecided"
     # the results are read after the state: a result recorded before the
     # process ended is seen, so that job is never called ended
-    if fi is not None and fi.completed_hashes(case_dir, [path]):
+    done = fi.completed_hashes(case_dir, [path]) if fi is not None else {}
+    if done:
+        rec = done.get(path)
+        if isinstance(rec, dict) and "error" in rec and "sha256" not in rec:
+            return {"error": rec["error"]}
         return {}
     if state == "ended":
         return {"error": JOB_ENDED}

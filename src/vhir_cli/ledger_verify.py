@@ -956,8 +956,13 @@ def verify_case(
     for ln in every_line:
         latest_of.setdefault(str(ln.obj.get("item_id")), []).append(ln)
 
-    def latest_line(item_id: str) -> tuple[Line | None, list[Line]]:
+    def latest_line(
+        item_id: str, decision: str | None = None
+    ) -> tuple[Line | None, list[Line]]:
+        # with `decision`, the latest of the item's lines with that decision
         mine = latest_of.get(item_id, [])
+        if decision is not None:
+            mine = [ln for ln in mine if ln.obj.get("decision") == decision]
         last_per_chain: dict[str, Line] = {}
         for ln in mine:
             if ln.chain not in last_per_chain or ln.seq > last_per_chain[ln.chain].seq:
@@ -1324,14 +1329,14 @@ def _v3_verdict(
             f"changed since it was signed: {', '.join(fields)}",
             [f"signed content: {o.get('content_snapshot', '')}"],
         )  # fmt: skip
-    # a reject line that signed its reason: the item's must be that reason
-    # (a line from before reasons were signed carries none to compare)
-    if (
-        status == "REJECTED"
-        and o.get("decision") == "reject"
-        and "rejection_reason" in o
-        and item.get("rejection_reason") != o["rejection_reason"]
-    ):
+    # its latest reject line, when it signed its reason: the item's must be
+    # that reason, though a signed edit came after it (a line from before
+    # reasons were signed carries none to compare)
+    rejects = [ln] if o.get("decision") == "reject" else []
+    if status == "REJECTED" and not rejects:
+        rejects = latest_line(item_id, "reject")[1]
+    signed = [r.obj["rejection_reason"] for r in rejects if "rejection_reason" in r.obj]
+    if status == "REJECTED" and signed and item.get("rejection_reason") not in signed:
         return ItemVerdict(
             item_id,
             kind,

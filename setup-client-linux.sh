@@ -831,6 +831,7 @@ if [[ "$CLIENT" == "claude-code" ]]; then
       "Edit(**/audit/*.jsonl)",
       "Edit(**/evidence.json)",
       "Edit(**/evidence-verified.json)",
+      "Edit(**/evidence.json.lock)",
       "Read(//var/lib/vhir/**)",
       "Edit(//var/lib/vhir/**)",
       "Bash(vhir approve*)",

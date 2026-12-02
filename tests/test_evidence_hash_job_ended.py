@@ -27,7 +27,7 @@ from vhir_cli.commands.evidence import (
 )
 from vhir_cli.commands.review import _hash_shown
 
-JOB ="hash-0123456789abcdef"
+JOB = "hash-0123456789abcdef"
 NEW = "hash-fedcba9876543210"
 DISK = b"not really a disk image"
 ENDED = "its hash job ended without a result: register it again"

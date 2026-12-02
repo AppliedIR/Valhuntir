@@ -1815,6 +1815,9 @@ def _merge_items(
         "rejected_by",
         "rejection_reason",
         "verification",
+        # An IOC decided on its own in the case it came from: here, the
+        # findings that cite it move it
+        "manually_reviewed",
         # A read-time annotation (get_findings, export_bundle: whether the
         # source case's approval verifies), never stored content
         "approval_verification",
