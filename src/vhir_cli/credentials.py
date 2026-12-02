@@ -541,7 +541,9 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
     try:
         current = state(examiner, config_path)
     except keys.KeysFileInvalid as e:
-        raise CredentialError(f"The keys file doesn't load ({e}); nothing was changed.") from e
+        raise CredentialError(
+            f"The keys file doesn't load ({e}); nothing was changed."
+        ) from e
     if current != "schema3":
         raise CredentialError(
             "Confirming a key needs your own signing credential on this box "

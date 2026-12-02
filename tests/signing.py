@@ -62,7 +62,9 @@ def hold(examiner: str, public_b64: str) -> None:
         keys.save(examiner, data)
 
 
-def sign_approved(case_dir: Path, examiner: str = "tester", *, held: bool = True) -> None:
+def sign_approved(
+    case_dir: Path, examiner: str = "tester", *, held: bool = True
+) -> None:
     """Sign every APPROVED item; the signing key is held here unless `held`
     is False (an approval this box can't anchor)."""
     case_id = load_case_meta(case_dir).get("case_id") or case_dir.name

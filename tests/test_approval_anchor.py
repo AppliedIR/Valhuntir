@@ -152,9 +152,7 @@ def test_a_restored_key_is_not_held(case, reason):
     assert _status(verify_case(case, registry=reg), "F-steve-001") == "UNANCHORED"
 
 
-def test_enrol_after_a_restore_keeps_the_restore_reason(
-    case, config, monkeypatch
-):
+def test_enrol_after_a_restore_keeps_the_restore_reason(case, config, monkeypatch):
     steve = Examiner("steve")
     _one_approved(case, steve)
     credentials.merge_restored_keys("steve", [steve.pub])
@@ -174,9 +172,7 @@ def _legacy(password: str) -> None:
     )
 
 
-def test_a_set_aside_at_upgrade_keeps_the_restore_reason(
-    case, config, monkeypatch
-):
+def test_a_set_aside_at_upgrade_keeps_the_restore_reason(case, config, monkeypatch):
     steve = Examiner("steve")
     _one_approved(case, steve)
     credentials.merge_restored_keys("steve", [steve.pub])
@@ -283,9 +279,7 @@ def test_without_a_terminal_or_with_a_wrong_answer_nothing_changes(
     assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
 
 
-def test_with_no_credential_of_their_own_nothing_changes(
-    case, config, monkeypatch
-):
+def test_with_no_credential_of_their_own_nothing_changes(case, config, monkeypatch):
     old = Examiner("steve")
     _one_approved(case, old)
     credentials.merge_restored_keys("steve", [old.pub])  # a box nobody enrolled on

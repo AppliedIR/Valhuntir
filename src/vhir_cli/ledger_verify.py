@@ -1621,7 +1621,9 @@ def render(result: Result) -> str:
         out.append(f"  {s(v.item_id):<24} {shown}{label}")
         for d in v.detail:
             out.append(f"      {s(d)}")
-        if v.status in RECOVERY and (v.status in _FAIL_ITEM or v.status == "UNANCHORED"):
+        if v.status in RECOVERY and (
+            v.status in _FAIL_ITEM or v.status == "UNANCHORED"
+        ):
             out.append(f"      Recovery: {RECOVERY[v.status]}")
             if v.status in _RESTORE_ROWS:
                 out.append(f"      {REPLACE_NOTE}")
