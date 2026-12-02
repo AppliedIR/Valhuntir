@@ -133,16 +133,19 @@ def test_forgot_over_an_invalid_file_writes_the_reason_held_here_reads(
     assert keys.held_once_confirmed(entry) and not keys.held_here(entry)
 
 
-def test_setup_says_how_many_earlier_keys_wait_for_confirmation(
+def test_setup_says_in_one_fixed_line_that_earlier_keys_wait_for_confirmation(
     config, monkeypatch, capsys
 ):
     _sign_line("C1", "steve", Ed25519PrivateKey.generate())
     _sign_line("C2", "steve", Ed25519PrivateKey.generate())
     _typed(monkeypatch, PW, PW)
     credentials.enrol("steve", config)
-    out = capsys.readouterr().out
-    assert "2 earlier signing keys of steve" in out
-    assert "VHIR_EXAMINER=steve vhir config --confirm-key" in out
+    out = capsys.readouterr().out.splitlines()
+    assert (
+        "Signing keys found in this box's ledger under steve's name wait for "
+        "confirmation; the approvals they signed read UNANCHORED until then. "
+        "Confirm yours with: VHIR_EXAMINER=steve vhir config --confirm-key"
+    ) in out
 
 
 def test_a_passphrase_the_rule_rejects_three_times_sets_nothing(

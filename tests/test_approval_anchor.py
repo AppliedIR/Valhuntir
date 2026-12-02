@@ -292,33 +292,49 @@ def test_with_no_credential_of_their_own_nothing_changes(case, config, monkeypat
 
 
 @pytest.mark.parametrize("changed", [True, False], ids=["changed", "control"])
-def test_confirming_refuses_when_the_keys_file_changed_meanwhile(
+def test_confirming_is_recorded_in_the_keys_file_as_it_is_after_the_passphrase(
     case, config, monkeypatch, changed
 ):
     """A --reset-password in another terminal finishes while the examiner
-    types their passphrase here: the confirm writes nothing, so the reset
-    stands (the old passphrase doesn't work again)."""
+    types their passphrase here: the confirmation is recorded in the file as
+    it is then, so the reset stands and the key is held; nothing is lost."""
     old = _restored_box(case)
     _tty(monkeypatch, old.fp + "\n")
-    seen = {}
 
     def prompt(text=""):
         if changed:
             keys.save("steve", keys.rewrap(keys.load("steve"), "steve", PW, NEW))
-            seen["sha"] = _sha(keys.keys_path("steve"))
         return PW
 
     monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
-    if not changed:
-        credentials.confirm_restored_key("steve", config)
-        assert _status(verify_case(case), "F-steve-001") == "VALID"
-        return
-    with pytest.raises(credentials.CredentialError, match="changed while you were"):
+    credentials.confirm_restored_key("steve", config)
+    data = keys.load("steve")
+    now, then = (NEW, PW) if changed else (PW, NEW)
+    assert keys.check_password(data, now) and not keys.check_password(data, then)
+    entry = next(k for k in data["keys"] if k["public_key"] == old.pub)
+    assert entry["confirmed_by"] == "steve" and entry["confirmed_at"]
+    assert _status(verify_case(case), "F-steve-001") == "VALID"
+
+
+def test_a_key_confirmed_meanwhile_in_another_terminal_changes_nothing_here(
+    case, config, monkeypatch
+):
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    seen = {}
+
+    def prompt(text=""):  # the other terminal's confirm finishes first
+        data = keys.load("steve")
+        entry = next(k for k in data["keys"] if k["public_key"] == old.pub)
+        entry["confirmed_by"], entry["confirmed_at"] = "steve", "2026-12-02T05:00:00Z"
+        keys.save("steve", data)
+        seen["sha"] = _sha(keys.keys_path("steve"))
+        return PW
+
+    monkeypatch.setattr(approval_auth, "getpass_prompt", prompt)
+    with pytest.raises(credentials.CredentialError, match="no longer waits"):
         credentials.confirm_restored_key("steve", config)
     assert _sha(keys.keys_path("steve")) == seen["sha"]
-    data = keys.load("steve")
-    assert keys.check_password(data, NEW) and not keys.check_password(data, PW)
-    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
 
 
 def test_vhir_config_takes_confirm_key():
@@ -329,6 +345,12 @@ def test_vhir_config_takes_confirm_key():
 
 
 # --- A key known only from this box's ledger waits for confirmation -------------
+
+FOUND_KEYS_WAIT = (  # one fixed line, however many keys wait
+    "Signing keys found in this box's ledger under steve's name wait for "
+    "confirmation; the approvals they signed read UNANCHORED until then. "
+    "Confirm yours with: VHIR_EXAMINER=steve vhir config --confirm-key"
+)
 
 
 def _rebuilt_box(case, config, monkeypatch):
@@ -360,10 +382,7 @@ def test_enrol_names_the_key_found_and_once_confirmed_its_approvals_are_valid(
     case, config, monkeypatch, capsys
 ):
     old = _rebuilt_box(case, config, monkeypatch)
-    out = capsys.readouterr().out
-    assert "1 earlier signing key of steve" in out
-    assert "read UNANCHORED until" in out
-    assert "VHIR_EXAMINER=steve vhir config --confirm-key" in out
+    assert FOUND_KEYS_WAIT in capsys.readouterr().out.splitlines()
     _tty(monkeypatch, old.fp + "\n")
     _typed(monkeypatch, PW)
     credentials.confirm_restored_key("steve", config)
@@ -378,7 +397,7 @@ def test_a_fresh_enrol_s_own_approvals_are_valid_with_nothing_to_confirm(
 ):
     _typed(monkeypatch, PW, PW)
     credentials.enrol("steve", config)  # this box's ledger holds nothing of steve's
-    assert "earlier signing key" not in capsys.readouterr().out
+    assert FOUND_KEYS_WAIT not in capsys.readouterr().out.splitlines()
     data = keys.load("steve")
     assert [k["status"] for k in data["keys"]] == ["active"]
     steve = Examiner("steve")  # signs with the key enrol made
