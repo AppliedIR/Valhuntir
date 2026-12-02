@@ -22,7 +22,7 @@ Valhuntir ensures accountability and enforces human review of findings through s
 
 Valhuntir is **LLM client agnostic** — connect any locally installed MCP-compatible client through the gateway. Supported clients are Claude Code and Codex (agents with a shell, set up with Valhuntir's controls) and self-hosted LibreChat (MCP-only, with a locked configuration). Other clients that support Streamable HTTP transport with Bearer token authentication can be pointed at the gateway by hand, unsupported. The client must run on your machine or local network — cloud-hosted services cannot reach internal gateway addresses. Forensic discipline is provided structurally at the gateway and MCP layer, not through client-specific prompt engineering, so the same rigor applies regardless of which AI model or client drives the investigation.
 
-> Looking for a simpler setup without the gateway or OpenSearch? See [Valhuntir Lite](#valhuntir-lite).
+> Looking for a simpler setup without the gateway or OpenSearch? See [Valhuntir Lite](#valhuntir-lite) (deprecated; removed in 0.7.0).
 
 ### Evidence Indexing with OpenSearch (Optional)
 
@@ -52,7 +52,7 @@ Without OpenSearch, steps 3-6 are replaced by the LLM doing direct tool executio
 |-----------|------|-----------|-----------|------|-------|
 | **Valhuntir with sift-mcp** | Gateway + MCP backends | 16 GB | 16 GB | 50 GB + evidence/extractions | SIFT Workstation (Ubuntu). Gateway capped at 4 GB. 24 GB for memory analysis with Volatility 3. |
 | **Valhuntir + OpenSearch** | Above + evidence indexing | 32 GB | 32 GB | 100 GB + evidence/extractions/indices | OpenSearch JVM 6 GB, container 8 GB. Can run on separate host. |
-| **Valhuntir Lite** | Stdio MCPs only, no gateway | 8 GB | 16 GB | 30 GB + evidence/extractions | No OpenSearch. Direct MCP from LLM client. |
+| **Valhuntir Lite** (deprecated; removed in 0.7.0) | Stdio MCPs only, no gateway | 8 GB | 16 GB | 30 GB + evidence/extractions | No OpenSearch. Direct MCP from LLM client. |
 | **OpenSearch (remote)** | Dedicated indexing host | 12 GB | 16 GB | 100 GB + indices | Alternative to co-located. Connects via HTTPS. |
 | **wintools-mcp** | Windows forensic tools | 8 GB | 16 GB | 60 GB | Separate Windows VM to run Windows-only tools. |
 | **REMnux** | Malware analysis | 4 GB | 8 GB | 100 GB | Optional. Separate VM. [Docs](https://docs.remnux.org). |
@@ -685,6 +685,8 @@ test. It does not update a remote examiner machine or the Windows workstation. T
 commands to run after an update.
 
 ## Valhuntir Lite
+
+> **Deprecated:** Valhuntir Lite (`quickstart-lite.sh`) is deprecated and will be removed in 0.7.0. Use the full Valhuntir install.
 
 In its simplest form, Valhuntir Lite provides Claude Code with forensic knowledge and instructions on how to enforce forensic rigor, present findings for human review, and audit actions taken. MCP servers enhance accuracy by providing authoritative information — a forensic knowledge RAG and a Windows triage database — plus optional OpenCTI threat intelligence and REMnux malware analysis.
 

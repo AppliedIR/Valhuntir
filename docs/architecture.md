@@ -19,7 +19,7 @@ The AI client sends MCP over Streamable HTTP (POST `/mcp`, with SSE responses). 
 These are structural facts. If any other document contradicts these, the invariant is correct.
 
 1. **All client-to-server connections use MCP Streamable HTTP.** No client connects via stdio. Stdio is internal only (gateway to backend MCPs).
-2. **The gateway runs on the SIFT workstation.** It is required for Valhuntir (not optional). Valhuntir Lite uses stdio MCPs directly without a gateway.
+2. **The gateway runs on the SIFT workstation.** It is required for Valhuntir (not optional). Valhuntir Lite (deprecated; removed in 0.7.0) uses stdio MCPs directly without a gateway.
 3. **wintools-mcp runs on a Windows machine.** The gateway proxies requests to wintools-mcp over HTTPS — the LLM client does not connect directly (except in Lite mode).
 4. **Clients connect to two endpoints at most:** the gateway (SIFT tools) and remnux-mcp (malware analysis, if configured). The gateway proxies wintools-mcp and OpenCTI.
 5. **The case directory is local per examiner.** Multi-examiner collaboration uses export/merge, not shared filesystem.
