@@ -84,7 +84,7 @@ Report generation with 6 data-driven profiles. Aggregates approved findings, IOC
 
 ### sift-mcp
 
-Forensic tool execution on Linux/SIFT: discovery tools plus `run_command`. A denylist, an accident guard on the program name, refuses a few programs by exact name; it doesn't limit what an allowed program does once it starts. Catalog-enriched responses for the tools the forensic-knowledge package describes, basic envelopes for uncataloged tools. The enrichment delivery system manages token budget over long sessions (accuracy content always delivered, discovery content decays after 3 calls per tool).
+Forensic tool execution on Linux/SIFT: discovery tools plus `run_command`. A denylist, an accident guard on the program name, blocks the system-destructive binaries listed in security.yaml, as the command or behind sudo, timeout, nice, nohup, stdbuf or time; it doesn't limit what an allowed program does once it starts, and code run through a shell or an interpreter is not inspected. Catalog-enriched responses for the tools the forensic-knowledge package describes, basic envelopes for uncataloged tools. The enrichment delivery system manages token budget over long sessions (accuracy content always delivered, discovery content decays after 3 calls per tool).
 
 ### wintools-mcp
 
