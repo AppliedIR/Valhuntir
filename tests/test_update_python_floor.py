@@ -20,7 +20,11 @@ import fcntl
 import json
 import os
 import platform
+import shlex
+import subprocess
 import sys
+import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -370,6 +374,166 @@ def test_a_process_update_started_finds_the_lock_held_and_stops(
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
     assert LOCK_HELD in err, err
+
+
+# --- The lock across real processes ---------------------------------------------
+# The rows above run update in this process. These run it in real ones: a real
+# child of the holder, and a real os.execv into the --after-pull step. Only uv
+# and git are stand-ins (the only commands on PATH); each records its call.
+# A stand-in uv called by the step the holder handed over to (the same pid,
+# named in VHIR_INSTALL_LOCK_PID) says so and waits there, so this test can
+# try the lock while that step runs.
+
+STAND_IN = """\
+import json, os, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+argv = sys.argv[1:]
+with open(os.path.join(here, "calls"), "a") as f:
+    f.write(json.dumps(argv) + "\\n")
+if argv != ["uv", "--version"]:
+    sys.exit(1)  # no fetch, pull or install happens
+holder = os.environ.get("VHIR_INSTALL_LOCK_PID")
+if holder == str(os.getppid()):
+    with open(os.path.join(here, "reached.part"), "w") as f:
+        json.dump({"pid": os.getppid(), "holder": holder}, f)
+    os.replace(os.path.join(here, "reached.part"), os.path.join(here, "reached"))
+    deadline = time.monotonic() + 60
+    while not os.path.exists(os.path.join(here, "go")) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    sys.exit(1)  # that step stops here, after the lock
+print("uv 0.12.20")
+"""
+# The first process: take the lock as update does, then hand over to the
+# --after-pull step with update's own hand-over (os.execv, the same pid).
+HAND_OVER = """\
+import sys
+from types import SimpleNamespace
+from vhir_cli import human_steps
+from vhir_cli.commands import update
+venv = sys.argv[1]
+human_steps.start()
+update._take_install_lock()
+update._reexec_after_pull(
+    SimpleNamespace(no_restart=True, cpu=True, gpu=False),
+    venv, venv + "/bin/python", {"sift-mcp": "v1", "vhir": "v1"}, "cpu",
+)
+"""
+
+
+@pytest.fixture
+def real(box):
+    """The box for real processes: the venv's python is this one (final 3.11
+    or later), its vhir script runs vhir_cli.main, and PATH holds only the
+    stand-in uv and git. Returns (env for update, the stand-ins' folder)."""
+    python = box.home / "venv" / "bin" / "python"
+    python.unlink()
+    python.symlink_to(sys.executable)
+    (box.home / "venv" / "bin" / "vhir").write_text(
+        "from vhir_cli.main import main\nmain()\n"
+    )
+    stubs = box.home / "stubs"
+    stubs.mkdir()
+    (stubs / "stand_in.py").write_text(STAND_IN)
+    for name in ("uv", "git"):
+        wrapper = stubs / name
+        wrapper.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -I"
+            f' {shlex.quote(str(stubs / "stand_in.py"))} {name} "$@"\n'
+        )
+        wrapper.chmod(0o755)
+    src = str(Path(update.__file__).parents[2])
+    env = {
+        "HOME": str(box.home),
+        "USER": "alice",
+        "PATH": str(stubs),
+        "PYTHONPATH": os.pathsep.join([src, *(p for p in sys.path if p)]),
+    }
+    return env, stubs
+
+
+def _calls(stubs):
+    try:
+        lines = (stubs / "calls").read_text().splitlines()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in lines]
+
+
+def _vhir_update(env, **kw):
+    return subprocess.run(
+        [sys.executable, "-m", "vhir_cli.main", "update", "--no-restart"],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        **kw,
+    )
+
+
+def test_a_real_child_of_the_lock_holder_stops_with_the_lock_text(box, real):
+    """The holder's descriptor is inherited and the variable names the holder,
+    not the child: the child's `vhir update` is another update and stops."""
+    env, stubs = real
+    lock = box.home / ".vhir" / "install.lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.set_inheritable(fd, True)
+        child = _vhir_update(
+            {**env, "VHIR_INSTALL_LOCK_PID": str(os.getpid())}, pass_fds=(fd,)
+        )
+        assert child.returncode == 1, child.stderr
+        assert LOCK_HELD in child.stderr, child.stderr
+        assert [c for c in _calls(stubs) if c != ["uv", "--version"]] == []
+        assert not (box.home / ".vhir" / "update-state.json").exists()
+        assert _held_elsewhere(lock)  # still this process's
+    finally:
+        os.close(fd)
+
+
+def test_a_real_hand_over_keeps_the_lock_and_another_update_is_refused(
+    box, real, tmp_path
+):
+    """A real process takes the lock and execs the --after-pull step: the same
+    pid, which goes on past the lock without taking it again. Meanwhile a
+    third process (another `vhir update`) is refused, and so is a flock from
+    here. When the step ends the lock goes with it."""
+    env, stubs = real
+    lock = box.home / ".vhir" / "install.lock"
+    out, err = tmp_path / "first.out", tmp_path / "first.err"
+    with out.open("w") as o, err.open("w") as e:
+        first = subprocess.Popen(
+            [sys.executable, "-c", HAND_OVER, str(box.home / "venv")],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=o,
+            stderr=e,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while not (stubs / "reached").exists() and first.poll() is None:
+            assert time.monotonic() < deadline, "the --after-pull step never ran"
+            time.sleep(0.05)
+        assert (stubs / "reached").exists(), err.read_text()
+        reached = json.loads((stubs / "reached").read_text())
+        assert reached == {"pid": first.pid, "holder": str(first.pid)}, reached
+        assert _held_elsewhere(lock)
+        third = _vhir_update(env)
+        assert third.returncode == 1, third.stderr
+        assert LOCK_HELD in third.stderr, third.stderr
+    finally:
+        (stubs / "go").touch()
+        try:
+            first.wait(timeout=120)
+        finally:
+            if first.poll() is None:
+                first.kill()
+                first.wait()
+    assert first.returncode == 1, err.read_text()
+    assert LOCK_HELD not in err.read_text(), err.read_text()
+    assert [c for c in _calls(stubs) if c != ["uv", "--version"]] == []
+    assert not _held_elsewhere(lock)  # given up with the process
 
 
 # --- The venv's python, asked ------------------------------------------------------
