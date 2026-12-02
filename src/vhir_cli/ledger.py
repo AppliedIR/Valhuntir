@@ -311,7 +311,8 @@ def prepare(
     A direct approval of a finding or a timeline event also carries `checks`
     (what the approval-time checks found) and, when they failed, the
     examiner's `approval_override_reason`; both are signed. No other line
-    carries either.
+    carries either. A reject may carry its `rejection_reason` (text), signed
+    too; an empty one is left off the line.
     `retired`: the examiner's retired fingerprints; those that signed lines
     here are named in `supersedes` on this key's first line in the chain.
     `case_uuid`: the identity of the case folder signing (CASE.yaml's). A first
@@ -334,7 +335,7 @@ def prepare(
             raise ValueError(f"decision {d['decision']!r} on a {d['type']!r}")
         if d["status_after"] not in _STATUS_AFTER:
             raise ValueError(f"status_after {d['status_after']!r}")
-        checked = _checked_fields(d)
+        checked = {**_checked_fields(d), **_rejection_field(d)}
         snapshot = d["content_snapshot"]
         seq += 1
         body = {
@@ -402,6 +403,19 @@ def _checked_fields(d: dict) -> dict:
     if reason is not None:
         raise ValueError("approval_override_reason without a failed check")
     return {"checks": checks}
+
+
+def _rejection_field(d: dict) -> dict:
+    """`rejection_reason` for a reject line that has one, or ValueError
+    naming the field when it isn't text or the line isn't a reject."""
+    reason = d.get("rejection_reason")
+    if reason is None:
+        return {}
+    if not isinstance(reason, str):
+        raise ValueError("rejection_reason: a reason is text")
+    if d["decision"] != "reject":
+        raise ValueError("rejection_reason on a line that isn't a reject")
+    return {"rejection_reason": reason} if reason else {}
 
 
 # --- The case lock --------------------------------------------------------------

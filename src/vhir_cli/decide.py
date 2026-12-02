@@ -588,7 +588,9 @@ def sign_and_commit(
                      "content_snapshot": signed_text(item, d.type),
                      **({"checks": d.checks} if d.checks is not None else {}),
                      **({"approval_override_reason": d.approval_override_reason}
-                        if d.approval_override_reason is not None else {})}
+                        if d.approval_override_reason is not None else {}),
+                     **({"rejection_reason": d.reason}
+                        if d.decision == "reject" and d.reason else {})}
                     for d, item in zip(every, items, strict=True)
                 ]  # fmt: skip
                 refs, ref_notes = chain_references(case_dir, case_id)

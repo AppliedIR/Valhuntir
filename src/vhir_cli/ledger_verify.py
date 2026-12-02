@@ -571,6 +571,9 @@ def _malformed(obj: dict) -> str:
     reason = obj.get("approval_override_reason")
     if reason is not None and not isinstance(reason, str):
         return "approval_override_reason"
+    rejected = obj.get("rejection_reason")
+    if rejected is not None and not isinstance(rejected, str):
+        return "rejection_reason"
     if not _int(obj.get("seq")) or obj["seq"] < 1:
         return "seq"
     bad = [f for f in _STR_FIELDS if not isinstance(obj.get(f), str)]
@@ -1321,6 +1324,21 @@ def _v3_verdict(
             f"changed since it was signed: {', '.join(fields)}",
             [f"signed content: {o.get('content_snapshot', '')}"],
         )  # fmt: skip
+    # a reject line that signed its reason: the item's must be that reason
+    # (a line from before reasons were signed carries none to compare)
+    if (
+        status == "REJECTED"
+        and o.get("decision") == "reject"
+        and "rejection_reason" in o
+        and item.get("rejection_reason") != o["rejection_reason"]
+    ):
+        return ItemVerdict(
+            item_id,
+            kind,
+            "UNSIGNED_STATUS",
+            "rejection_reason differs from the signed line",
+            [printed],
+        )
     label = ""
     if status == "APPROVED":
         if o.get("decision") == "reattest":
