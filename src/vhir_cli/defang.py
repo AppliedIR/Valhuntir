@@ -188,7 +188,7 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
         at = folded.find(key) if v else -1
         if at < 0:
             continue
-        name = not (_URL.fullmatch(v) or _IPV4.fullmatch(v))
+        name = not (_SCHEME.match(v) or _IPV4.fullmatch(v))  # a URL, read or not
         whole = re.compile(r"(?<![\w.-])" + re.escape(v) + r"(?![\w-]|\.[\w-])", re.I)
         parts, fparts, done = [], [], 0
         while at >= 0:
@@ -230,14 +230,15 @@ def network_ioc(value, typed: bool) -> str | None:
 
 
 def url_host(value: str) -> str | None:
-    """The host a live URL names, after the last @ of any userinfo and without
+    """The host a live URL names (any value starting http(s)://, its first
+    word if it holds whitespace), after the last @ of any userinfo and without
     a :port, if it is a domain name or an IPv4 address; else None. A report
     defangs it too: a citation that defanged only the scheme, or a [@] the
     defanger doesn't read, leaves the host's dots live, and the URL alone no
     longer matches there."""
-    if not _URL.fullmatch(value):
+    if not _SCHEME.match(value):
         return None
-    return network_ioc(_AUTHORITY.fullmatch(value).group(2), True)
+    return network_ioc(_AUTHORITY.match(value).group(2), True)
 
 
 def _network_type(t) -> bool:
