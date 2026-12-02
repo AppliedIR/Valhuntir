@@ -50,19 +50,6 @@ ROWS = [  # (id, the IOC, the forms the finding cites)
       for name, (_, _, forms) in CORPUS.items()),
 ]  # fmt: skip
 IDS = [r[0] for r in ROWS]
-KNOWN = {  # forms a saved report writes as cited, host live, as public main (0.6.5) does
-    "hxxp://evil-s.example.com/a", "HXXP://EVIL-S.EXAMPLE.COM/A",
-    "hxxp://user[[@]]evil-u.example.org/x", "hxxp://user[[[@]]]evil-u.example.org/x",
-    "HXXP://USER[@]EVIL-U.EXAMPLE.ORG/X",
-}  # fmt: skip
-WRITTEN_LIVE = pytest.mark.xfail(strict=True, reason=(
-    "known issue, as at public main (0.6.5): a URL cited with its host's dots live "
-    "(only the scheme defanged, or a nested [@] the defanger doesn't read) is written "
-    "as cited; there: AssertionError: assert ['evil-s.example.com'] == []"))  # fmt: skip
-HOST_IN_TEXT = pytest.mark.xfail(strict=True, reason=(
-    "known issue, as at public main (0.6.5): the IOC report lists the host inside a "
-    "recorded URL, named in the finding's text, as found in text and not recorded, and "
-    "writes it live; there: Found in text, not recorded (1): evil-s.example.com"))  # fmt: skip
 
 
 def stored(forms: list[str], kind: str) -> list[dict]:
@@ -137,18 +124,8 @@ REPORTS = {
 }
 
 
-def _known(name: str, forms: list[str], report: str) -> list:
-    """The known issue a row of the test below fails on, if any."""
-    if report == "the findings report":
-        return [WRITTEN_LIVE] if KNOWN & set(forms) else []
-    # The IOC report writes the text's IOCs only, and the text pattern reads a
-    # lowercase top-level domain only
-    lower = any(f != f.upper() for f in forms)
-    return [HOST_IN_TEXT] if CORPUS[name][0] == "url" and lower else []
-
-
 @pytest.mark.parametrize(("name", "forms", "report"), [
-    pytest.param(name, forms, report, id=f"{row}-{report}", marks=_known(name, forms, report))
+    pytest.param(name, forms, report, id=f"{row}-{report}")
     for report in REPORTS for row, name, forms in ROWS
 ])  # fmt: skip
 def test_a_saved_report_writes_no_form_of_an_ioc_live(  # noqa: F811
@@ -170,10 +147,7 @@ def test_a_signed_rejection_keeps_every_form_out_of_the_listing(  # noqa: F811
     assert live(saved, name) == []
 
 
-@pytest.mark.parametrize(("name", "forms"), [
-    pytest.param(name, forms, id=row, marks=_known(name, forms, "the findings report"))
-    for row, name, forms in ROWS
-])  # fmt: skip
+@pytest.mark.parametrize(("name", "forms"), [r[1:] for r in ROWS], ids=IDS)
 def test_a_saved_report_writes_no_form_of_a_rejected_ioc_live(  # noqa: F811
     case_dir, identity, name, forms  # noqa: F811
 ):  # fmt: skip
