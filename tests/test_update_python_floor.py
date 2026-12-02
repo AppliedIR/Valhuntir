@@ -247,36 +247,6 @@ def test_the_re_run_leaves_out_what_the_install_never_recorded(
     assert _refusal("3.10.12", rerun) in err, err
 
 
-def test_the_re_run_carries_the_install_s_own_paths_and_port(
-    box, capsys, monkeypatch
-):
-    """An install made with --install-dir, --venv and --port: the re-run names
-    each (setup-sift.sh would otherwise use its defaults), and the source dir
-    is where the re-run's setup-sift.sh is."""
-    _venv_on(monkeypatch, PY310)
-    src = box.home / "opt" / "vhir src"  # a space: quoted for the shell
-    src.mkdir(parents=True)
-    tier = _install(box)
-
-    def edit(manifest):
-        manifest = tier(manifest)
-        manifest.update(source=str(src), gateway_port=4600)
-        return manifest
-
-    calls, exited = _update(box, manifest=edit)
-    err = capsys.readouterr().err
-    assert exited is not None and exited.code == 1, err
-    rerun = " ".join(
-        [
-            shlex.quote(f"{src}/setup-sift.sh"),
-            "--recommended --examiner=alice",
-            shlex.quote(f"--install-dir={src}"),
-            f"--venv={box.home / 'venv'} --port=4600",
-        ]
-    )
-    assert _refusal("3.10.12", rerun) in err, err
-
-
 def test_the_re_run_leaves_out_paths_and_port_at_setup_sift_s_defaults(
     box, capsys, monkeypatch
 ):
@@ -309,32 +279,50 @@ def test_a_venv_python_that_can_t_run_stops_update_before_the_fetch(
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
     python = box.home / "venv" / "bin" / "python"
-    assert NO_RUN.format(python, f"{box.src}/setup-sift.sh") in err, err
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+        f" --venv={box.home / 'venv'}"
+    )
+    assert NO_RUN.format(python, rerun) in err, err
 
 
-@pytest.mark.parametrize("left", [False, True], ids=["can't run", "rebuild left"])
-def test_the_can_t_run_and_rebuild_texts_name_the_install_s_setup_sift(
-    box, capsys, monkeypatch, left
+@pytest.mark.parametrize("why", ["old python", "can't run", "rebuild left"])
+def test_every_stop_text_carries_the_same_re_run_on_a_custom_venv_install(
+    box, capsys, monkeypatch, why
 ):
-    """Each names setup-sift.sh in the install's own source dir."""
-    src = box.home / "opt" / "vhir src"
+    """An install made with --install-dir, --venv and --port: each text names
+    each (setup-sift.sh would otherwise use its defaults), the source dir is
+    where the re-run's setup-sift.sh is, and no text recreates the venv at
+    setup-sift.sh's default."""
+    src = box.home / "opt" / "vhir src"  # a space: quoted for the shell
     src.mkdir(parents=True)
     tier = _install(box)
 
     def edit(manifest):
         manifest = tier(manifest)
-        manifest["source"] = str(src)
+        manifest.update(source=str(src), gateway_port=4600)
         return manifest
 
-    _venv_on(monkeypatch, PY312 if left else None)
-    if left:
+    _venv_on(monkeypatch, {"old python": PY310, "can't run": None}.get(why, PY312))
+    if why == "rebuild left":
         _rebuild_left(box)
     calls, exited = _update(box, manifest=edit)
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
-    setup = shlex.quote(f"{src}/setup-sift.sh")
+    rerun = " ".join(
+        [
+            shlex.quote(f"{src}/setup-sift.sh"),
+            "--recommended --examiner=alice",
+            shlex.quote(f"--install-dir={src}"),
+            f"--venv={box.home / 'venv'} --port=4600",
+        ]
+    )
     python = box.home / "venv" / "bin" / "python"
-    text = REBUILD_LEFT.format(setup) if left else NO_RUN.format(python, setup)
+    text = {
+        "old python": _refusal("3.10.12", rerun),
+        "can't run": NO_RUN.format(python, rerun),
+        "rebuild left": REBUILD_LEFT.format(rerun),
+    }[why]
     assert text in err, err
 
 
@@ -348,7 +336,11 @@ def test_a_rebuild_setup_left_unfinished_stops_update_before_the_fetch(
     err = capsys.readouterr().err
     assert exited is not None and exited.code == 1, err
     _changed_nothing(box, calls, before)
-    assert REBUILD_LEFT.format(f"{box.src}/setup-sift.sh") in err, err
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+        f" --venv={box.home / 'venv'}"
+    )
+    assert REBUILD_LEFT.format(rerun) in err, err
     assert (box.home / ".vhir" / "python-rebuild.json").exists()  # setup's to clear
 
 
