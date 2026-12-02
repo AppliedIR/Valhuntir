@@ -72,8 +72,8 @@ The committed images were made this way:
 
 Commit the `.mmd` change and both images together.
 
-The current images were rendered from the sources at vhir commit
-`74e44e1ab2571801cb80972839e20bae185c6276`. Their SHA-256s:
+The current images were rendered from the `.mmd` sources in this folder.
+Their SHA-256s:
 
 | File | SVG | PNG |
 |------|-----|-----|
