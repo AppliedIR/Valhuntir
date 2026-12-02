@@ -37,25 +37,30 @@ def _rewrite(d, name, item_id, **fields):
 
 
 def _last_line(item_id, case_id="C-9"):
-    return [o for _, _, o in ledger.read_lines(ledger.chain_path(case_id))
-            if o and o.get("item_id") == item_id][-1]  # fmt: skip
+    lines = ledger.read_lines(ledger.chain_path(case_id))
+    return [o for _, _, o in lines if o and o.get("item_id") == item_id][-1]
 
 
 def _reject(ids, reason):
-    RJ.cmd_reject(Namespace(ids=ids, reason=reason, case=None, review=False,
-                            analyst=None), IDENT)  # fmt: skip
+    args = Namespace(ids=ids, reason=reason, case=None, review=False, analyst=None)
+    RJ.cmd_reject(args, IDENT)
+
+
+def _approve_reject(d, item_id, reason):
+    """The CLI approve --reject."""
+    kw = {"decision": "reject", "reason": reason}
+    A._approve_specific(d, [item_id], IDENT, d / "cfg", **kw)
 
 
 def _verdict(r, item_id):
     return {x.item_id: x.status for x in r.items}[item_id]
 
 
-# --- the reason is on the signed line ------------------------------------------------
+# --- the reason is on the signed line ---
 
 
 def test_reject_reason_is_in_the_signed_line_finding(case):  # noqa: F811
-    A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg", decision="reject",
-                        reason="noise")  # fmt: skip
+    _approve_reject(case, "F-steve-002", "noise")
     line = _last_line("F-steve-002")
     assert line["decision"] == "reject"
     assert line.get("rejection_reason") == "noise", f"line fields: {sorted(line)}"
@@ -72,7 +77,8 @@ def test_reject_reason_is_in_the_signed_line_timeline(case):  # noqa: F811
     _reject(["T-steve-001"], "clock skew")
     line = _last_line("T-steve-001")
     assert line["decision"] == "reject"
-    assert line.get("rejection_reason") == "clock skew", f"line fields: {sorted(line)}"
+    got = line.get("rejection_reason")
+    assert got == "clock skew", f"line fields: {sorted(line)}"
 
 
 def test_control_a_reject_with_no_reason_has_no_reason_field(case):  # noqa: F811
@@ -82,9 +88,15 @@ def test_control_a_reject_with_no_reason_has_no_reason_field(case):  # noqa: F81
 
 
 def _decision(**extra):
-    return {"item_id": "F-steve-002", "type": "finding", "decision": "reject",
-            "status_after": "REJECTED", "coupled_from": None,
-            "content_snapshot": "x", **extra}  # fmt: skip
+    return {
+        "item_id": "F-steve-002",
+        "type": "finding",
+        "decision": "reject",
+        "status_after": "REJECTED",
+        "coupled_from": None,
+        "content_snapshot": "x",
+        **extra,
+    }
 
 
 _PUBLIC = base64.b64encode(b"\x01" * 32).decode()
@@ -92,33 +104,33 @@ _PUBLIC = base64.b64encode(b"\x01" * 32).decode()
 
 def test_prepare_signs_a_text_reason_and_refuses_any_other(case):  # noqa: F811
     at = "2026-12-02T00:00:00+00:00"
-    body = ledger.prepare("C-9", [_decision(rejection_reason="noise")], "steve",
-                          _PUBLIC, "cli", at)[0]  # fmt: skip
+    text = [_decision(rejection_reason="noise")]
+    body = ledger.prepare("C-9", text, "steve", _PUBLIC, "cli", at)[0]
     assert body.get("rejection_reason") == "noise"
+    other = [_decision(rejection_reason=7)]
     with pytest.raises(ValueError, match="rejection_reason"):
-        ledger.prepare("C-9", [_decision(rejection_reason=7)], "steve", _PUBLIC,
-                       "cli", at)  # fmt: skip
+        ledger.prepare("C-9", other, "steve", _PUBLIC, "cli", at)
 
 
 def test_a_line_whose_reason_is_not_text_is_malformed(case):  # noqa: F811
-    A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg", decision="reject",
-                        reason="noise")  # fmt: skip
+    _approve_reject(case, "F-steve-002", "noise")
     line = _last_line("F-steve-002")
     assert _malformed(line) == ""
     assert _malformed({**line, "rejection_reason": 7}) == "rejection_reason"
 
 
-# --- verify compares the stored reason with the line's -------------------------------
+# --- verify compares the stored reason with the line's ---
 
 
 def test_an_edited_rejection_reason_fails_verify(case):  # noqa: F811
-    A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg", decision="reject",
-                        reason="noise")  # fmt: skip
+    _approve_reject(case, "F-steve-002", "noise")
     assert verify_case(case).exit_code == 0
-    _rewrite(case, "findings.json", "F-steve-002", rejection_reason="confirmed benign by IT")
+    edited = "confirmed benign by IT"
+    _rewrite(case, "findings.json", "F-steve-002", rejection_reason=edited)
     r = verify_case(case)
     v = _verdict(r, "F-steve-002")
-    assert (v != "VALID", r.exit_code) == (True, 2), f"edited reason: {v}, exit {r.exit_code}"
+    got = (v != "VALID", r.exit_code)
+    assert got == (True, 2), f"edited reason: {v}, exit {r.exit_code}"
 
 
 def test_an_edited_ioc_rejection_reason_fails_verify(case):  # noqa: F811
@@ -126,12 +138,12 @@ def test_an_edited_ioc_rejection_reason_fails_verify(case):  # noqa: F811
     _rewrite(case, "iocs.json", "IOC-steve-001", rejection_reason="false positive")
     r = verify_case(case)
     v = _verdict(r, "IOC-steve-001")
-    assert (v != "VALID", r.exit_code) == (True, 2), f"edited reason: {v}, exit {r.exit_code}"
+    got = (v != "VALID", r.exit_code)
+    assert got == (True, 2), f"edited reason: {v}, exit {r.exit_code}"
 
 
 def test_control_an_edited_rejected_observation_fails_verify(case):  # noqa: F811
-    A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg", decision="reject",
-                        reason="noise")  # fmt: skip
+    _approve_reject(case, "F-steve-002", "noise")
     _rewrite(case, "findings.json", "F-steve-002", observation="something else")
     r = verify_case(case)
     assert _verdict(r, "F-steve-002") != "VALID" and r.exit_code != 0

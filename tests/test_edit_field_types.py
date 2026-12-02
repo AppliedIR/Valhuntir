@@ -44,17 +44,23 @@ def _edit_to(monkeypatch, text):
     monkeypatch.setattr(subprocess, "run", runner)
 
 
-def _edit(case, monkeypatch, text):
-    before = _items(case, "findings.json")["F-steve-001"]
+def _edit(d, monkeypatch, text):
+    before = _items(d, "findings.json")["F-steve-001"]
     _edit_to(monkeypatch, text)
-    A._approve_specific(case, ["F-steve-001"], IDENT, case / "cfg", edit=True)
-    return before, _items(case, "findings.json")["F-steve-001"]
+    A._approve_specific(d, ["F-steve-001"], IDENT, d / "cfg", edit=True)
+    return before, _items(d, "findings.json")["F-steve-001"]
+
+
+def _fields(item, *names):
+    return tuple(item.get(n) for n in names)
 
 
 def test_edit_refuses_a_non_text_confidence(case, monkeypatch, capsys):  # noqa: F811
     before, stored = _edit(case, monkeypatch, "title: PsExec\nconfidence: yes\n")
-    assert isinstance(stored["confidence"], str), f"confidence stored as {stored['confidence']!r}"
-    assert (stored["title"], stored["confidence"]) == (before["title"], before["confidence"])
+    got = stored["confidence"]
+    assert isinstance(got, str), f"confidence stored as {got!r}"
+    names = ("title", "confidence")
+    assert _fields(stored, *names) == _fields(before, *names)
     assert "confidence" in capsys.readouterr().err
 
 
@@ -67,27 +73,36 @@ def test_edit_refuses_a_non_text_title(case, monkeypatch, capsys):  # noqa: F811
 
 def test_edit_refuses_alternatives_that_are_not_a_list(case, monkeypatch, capsys):  # noqa: F811
     before, stored = _edit(case, monkeypatch, "title: PsExec\nalternatives: 5\n")
-    assert stored.get("alternatives") == before.get("alternatives"), stored.get("alternatives")
+    got = stored.get("alternatives")
+    assert got == before.get("alternatives"), got
     assert "alternatives" in capsys.readouterr().err
 
 
 def test_edit_refuses_an_alternative_with_a_mistyped_field(case, monkeypatch, capsys):  # noqa: F811
     text = "title: PsExec\nalternatives:\n- explanation: 2024\n  status: open\n"
     before, stored = _edit(case, monkeypatch, text)
-    assert stored.get("alternatives") == before.get("alternatives"), stored.get("alternatives")
+    got = stored.get("alternatives")
+    assert got == before.get("alternatives"), got
     assert "alternatives" in capsys.readouterr().err
 
 
 def test_control_edit_applies_a_text_value(case, monkeypatch):  # noqa: F811
-    _, stored = _edit(case, monkeypatch, "title: PsExec lateral\nconfidence: HIGH\n")
-    assert (stored["title"], stored["confidence"], stored["status"]) == (
-        "PsExec lateral", "HIGH", "APPROVED")  # fmt: skip
+    text = "title: PsExec lateral\nconfidence: HIGH\n"
+    _, stored = _edit(case, monkeypatch, text)
+    got = _fields(stored, "title", "confidence", "status")
+    assert got == ("PsExec lateral", "HIGH", "APPROVED")
 
 
 def test_guard_a_title_edit_keeps_stored_object_alternatives(case, monkeypatch):  # noqa: F811
-    alts = [{"explanation": "admin maintenance window", "status": "open",
-             "evidence": "change ticket", "audit_ids": ["sift-steve-001"]},
-            "a plain text alternative"]  # fmt: skip
+    alts = [
+        {
+            "explanation": "admin maintenance window",
+            "status": "open",
+            "evidence": "change ticket",
+            "audit_ids": ["sift-steve-001"],
+        },
+        "a plain text alternative",
+    ]
     _rewrite(case, "findings.json", "F-steve-001", alternatives=alts)
     text = (
         "title: PsExec lateral\nalternatives:\n"
@@ -96,5 +111,5 @@ def test_guard_a_title_edit_keeps_stored_object_alternatives(case, monkeypatch):
         "- a plain text alternative\n"
     )
     _, stored = _edit(case, monkeypatch, text)
-    assert (stored["title"], stored["alternatives"], stored["status"]) == (
-        "PsExec lateral", alts, "APPROVED")  # fmt: skip
+    got = _fields(stored, "title", "alternatives", "status")
+    assert got == ("PsExec lateral", alts, "APPROVED")

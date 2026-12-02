@@ -30,21 +30,49 @@ def _other(tmp_path, case_id):
 
 
 def _ioc(**kw):
-    return {"id": "IOC-alice-001", "value": "198.51.100.7", "type": "ipv4-addr",
-            "category": "network", "description": "", "status": "DRAFT",
-            "source_findings": ["F-alice-001"], "manually_reviewed": False, "tags": [],
-            "mitre_techniques": [], "examiner": "alice", "modified_at": _T0, **kw}  # fmt: skip
+    return {
+        "id": "IOC-alice-001",
+        "value": "198.51.100.7",
+        "type": "ipv4-addr",
+        "category": "network",
+        "description": "",
+        "status": "DRAFT",
+        "source_findings": ["F-alice-001"],
+        "manually_reviewed": False,
+        "tags": [],
+        "mitre_techniques": [],
+        "examiner": "alice",
+        "modified_at": _T0,
+        **kw,
+    }
 
 
 def _finding():
-    return {"id": "F-alice-001", "title": "t", "observation": "o", "interpretation": "i",
-            "confidence": "LOW", "status": "DRAFT", "iocs": ["198.51.100.7"],
-            "modified_at": _T0}  # fmt: skip
+    return {
+        "id": "F-alice-001",
+        "title": "t",
+        "observation": "o",
+        "interpretation": "i",
+        "confidence": "LOW",
+        "status": "DRAFT",
+        "iocs": ["198.51.100.7"],
+        "modified_at": _T0,
+    }
 
 
 def _bundle(**kw):
-    return {"case_id": "C-1", "examiner": "alice", "findings": [_finding()],
-            "timeline": [], **kw}  # fmt: skip
+    return {
+        "case_id": "C-1",
+        "examiner": "alice",
+        "findings": [_finding()],
+        "timeline": [],
+        **kw,
+    }
+
+
+def _stored_iocs(d):
+    path = d / "iocs.json"
+    return json.loads(path.read_text()) if path.exists() else []
 
 
 def test_export_bundle_carries_the_ioc_records(case):  # noqa: F811
@@ -62,8 +90,8 @@ def test_import_bundle_merges_the_ioc_records(tmp_path):
     other = _other(tmp_path, "C-10")
     result = import_bundle(other, _bundle(iocs=[_ioc()]))
     assert result["status"] == "merged", result
-    iocs = json.loads((other / "iocs.json").read_text()) if (other / "iocs.json").exists() else []
-    assert [i["id"] for i in iocs] == ["IOC-alice-001"], f"iocs.json after import: {iocs}"
+    iocs = _stored_iocs(other)
+    assert [i["id"] for i in iocs] == ["IOC-alice-001"], f"after import: {iocs}"
     assert iocs[0]["status"] == "DRAFT" and result.get("iocs", {}).get("added") == 1
 
 
@@ -77,8 +105,8 @@ def test_import_strips_an_incoming_iocs_decision(tmp_path):
 
 def test_an_approved_local_ioc_is_not_overwritten_by_an_incoming_one(tmp_path):
     other = _other(tmp_path, "C-13")
-    local = _ioc(status="APPROVED", value="203.0.113.9", approved_by="bob",
-                 approved_at=_T0)  # fmt: skip
+    decided = {"status": "APPROVED", "approved_by": "bob", "approved_at": _T0}
+    local = _ioc(value="203.0.113.9", **decided)
     (other / "iocs.json").write_text(json.dumps([local], indent=2))
     later = _ioc(value="198.51.100.99", modified_at="2026-12-02T00:00:00+00:00")
     result = import_bundle(other, _bundle(iocs=[later]))
@@ -91,14 +119,15 @@ def test_a_bundle_whose_iocs_hold_a_finding_is_refused_by_name(tmp_path):
     other = _other(tmp_path, "C-14")
     result = import_bundle(other, _bundle(iocs=[{**_ioc(), "id": "F-alice-009"}]))
     assert result["status"] == "error" and "iocs" in result["message"], result
-    assert not (other / "findings.json").exists() and not (other / "iocs.json").exists()
+    assert not (other / "findings.json").exists()
+    assert not (other / "iocs.json").exists()
 
 
 def test_control_a_bundle_without_iocs_imports_as_before(tmp_path):
     other = _other(tmp_path, "C-15")
     result = import_bundle(other, _bundle())
-    assert result["status"] == "merged" and sorted(_items(other, "findings.json")) == [
-        "F-alice-001"]  # fmt: skip
+    assert result["status"] == "merged"
+    assert sorted(_items(other, "findings.json")) == ["F-alice-001"]
     assert not (other / "iocs.json").exists()
 
 
