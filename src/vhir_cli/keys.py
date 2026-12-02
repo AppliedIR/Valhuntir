@@ -134,6 +134,9 @@ def unwrap(entry: dict, kek: bytes, examiner: str) -> Ed25519PrivateKey:
 # --- The file -----------------------------------------------------------------
 
 
+_TEXT = ("retired_reason", "confirmed_by", "confirmed_at")  # absent or non-empty
+
+
 def keys_path(examiner: str, keys_dir: Path | None = None) -> Path:
     if not valid_name(examiner):
         raise ValueError(f"Invalid examiner name: {examiner!r}")
@@ -141,8 +144,9 @@ def keys_path(examiner: str, keys_dir: Path | None = None) -> Path:
 
 
 def _validate(data: object) -> dict:
-    """The parsed file, or KeysFileInvalid: a malformed file, a schema this
-    release doesn't write, or iterations below 600000."""
+    """The parsed file, or KeysFileInvalid: a malformed file (a key's reason or
+    confirmation that isn't text included), a schema this release doesn't
+    write, or iterations below 600000."""
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise KeysFileInvalid("not a schema-3 keys file")
     kdf = data.get("kdf")
@@ -157,9 +161,10 @@ def _validate(data: object) -> dict:
         if not isinstance(keys, list):
             raise TypeError
         for k in keys:
-            if len(unb64(k["public_key"])) != 32 or k.get("status") not in (
-                "active",
-                "retired",
+            if (
+                len(unb64(k["public_key"])) != 32
+                or k.get("status") not in ("active", "retired")
+                or any(not (isinstance(k[f], str) and k[f]) for f in _TEXT if f in k)
             ):
                 raise ValueError
     except (AttributeError, KeyError, TypeError, ValueError) as e:

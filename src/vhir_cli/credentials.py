@@ -275,8 +275,8 @@ def _found_keys(examiner: str) -> list[str]:
 def _restore_records(examiner: str) -> dict[str, dict]:
     """The entries of the keys file on disk held only once confirmed (restored,
     or found in this box's ledger), by public key (read raw, so a file that
-    doesn't load still gives them): a set-aside keeps their reason and any
-    confirmation."""
+    doesn't load still gives them): a set-aside keeps their reason, never a
+    confirmation (the file set aside is untrusted)."""
     try:
         found = json.loads(keys.keys_path(examiner).read_text())
         entries = [k for k in found.get("keys", []) if isinstance(k, dict)]
@@ -312,13 +312,13 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
     the replace leaves everything as it was, including a file that doesn't
     load, which is replaced only because its copy was just made."""
     new_fp = keys.key_fingerprint(keys.active(data))
-    restored = _restore_records(examiner)
+    restored, waiting = _restore_records(examiner), []
     for pub in retired:
         if pub != keys.active(data)["public_key"]:
             was = restored.get(pub)
             why = f"{was['retired_reason']}; {reason}" if was else reason
             if keys.add_retired(data, pub, why, superseded_by=new_fp) and was:
-                _carry_confirmation(data["keys"][-1], was)
+                waiting.append(keys.key_fingerprint(data["keys"][-1]))
     path = keys.keys_path(examiner)
     target = None
     if path.exists():
@@ -330,6 +330,12 @@ def _replace_credential(examiner: str, data: dict, retired: list[str], reason: s
         print(f"{what} was set aside: {target}")
     keys.save(examiner, data, set_aside=target)
     _write_stub(examiner)
+    for fp in waiting:
+        print(
+            f"Signing key {fp}, from the file set aside, waits for confirmation; "
+            "the approvals it signed read UNANCHORED until then. Confirm it with: "
+            f"VHIR_EXAMINER={examiner} vhir config --confirm-key"
+        )
 
 
 def upgrade(examiner: str, config_path: Path, typed: str | None = None) -> bool:
