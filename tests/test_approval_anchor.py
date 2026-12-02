@@ -1,0 +1,417 @@
+"""An approval counts only when its key is anchored: held here, or pinned.
+
+"Held here": the examiner's keys file holds the key as active, as retired for
+any reason other than a restore, or as a restored key the examiner has
+confirmed on a terminal. A restored key ("restored", "restored from a
+backup") isn't held until it is confirmed. An otherwise-VALID item signed by
+a key that isn't anchored is UNANCHORED: exit 3 when nothing fails, and never
+approved in the report view. Keys are made in memory; keys files and chains
+live under the redirected /var/lib/vhir.
+"""
+
+from __future__ import annotations
+
+import builtins
+import hashlib
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from vhir_cli import approval_auth, credentials, keys
+from vhir_cli.ledger_verify import approved_view, verification_json, verify_case
+
+from .test_verify_case import Examiner, _approve, _finding, _load, _save
+
+PW = "plum orbit lantern 2026"
+NEW = "quiet river copper 1987"
+OLD_06 = "lab-pass-0.6"
+DOCS = Path(__file__).parents[1] / "docs"
+
+
+@pytest.fixture
+def case(tmp_path):
+    from vhir_cli import ledger
+
+    d = tmp_path / "C1"
+    d.mkdir()
+    (d / "CASE.yaml").write_text("case_id: C1\nstatus: open\n")
+    ledger.LEDGER_DIR.mkdir(parents=True, exist_ok=True)
+    _save(d, findings=[], timeline=[], iocs=[])
+    return d
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch):
+    monkeypatch.setattr(approval_auth, "_LOCKOUT_FILE", tmp_path / "lockout")
+    return tmp_path / "config.yaml"
+
+
+def _typed(monkeypatch, *answers):
+    replies = iter(answers)
+    monkeypatch.setattr(
+        approval_auth, "getpass_prompt", lambda prompt="": next(replies)
+    )
+
+
+def _tty(monkeypatch, text: str | None):
+    """/dev/tty reads `text`; None: there is no terminal."""
+    real = builtins.open
+
+    def fake(f, *a, **k):
+        if f == "/dev/tty":
+            if text is None:
+                raise OSError("no terminal")
+            return io.StringIO(text)
+        return real(f, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", fake)
+
+
+def _entry(ex: Examiner, status="active", reason=None, **extra) -> dict:
+    e = {"public_key": ex.pub, "wrapped_private": None, "status": status}
+    if reason is not None:
+        e["retired_reason"] = reason
+    return {**e, **extra}
+
+
+def _registry(*entries, name="steve") -> dict:
+    return {name: {"keys": list(entries)}}
+
+
+def _status(result, item_id):
+    return result.verdict(item_id).status
+
+
+def _one_approved(case, ex) -> dict:
+    f = _finding(1)
+    _save(case, findings=[f])
+    _approve(case, ex, f)
+    return f
+
+
+def _held_file(name: str, *entries) -> None:
+    """A keys file with no credential, holding `entries` (public keys only)."""
+    data = keys.public_only()
+    data["keys"] = list(entries)
+    keys.save(name, data)
+
+
+def _sha(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+# --- An otherwise-VALID item whose key isn't anchored is UNANCHORED --
+
+
+def test_an_item_signed_by_a_key_not_held_here_is_unanchored(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    result = verify_case(case, registry={})
+    assert _status(result, "F-steve-001") == "UNANCHORED"
+
+
+def test_the_same_item_with_its_key_pinned_is_valid(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    result = verify_case(case, registry={}, expect_keys=[steve.pin()])
+    assert _status(result, "F-steve-001") == "VALID"
+
+
+# --- Exit 2 on any failure, else 3 on any UNANCHORED, else 0 ----------
+
+
+def test_one_unanchored_item_exits_3(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    assert verify_case(case, registry={}).exit_code == 3
+
+
+def test_a_failure_outranks_unanchored(case):
+    steve = Examiner("steve")
+    f1, f2 = _finding(1), _finding(2)
+    _save(case, findings=[f1, f2])
+    _approve(case, steve, f1)
+    findings = _load(case, "findings")
+    findings[1].update(status="APPROVED", approved_by="steve", approved_at="x")
+    _save(case, findings=findings)  # F-002: approved with no signed line
+    assert verify_case(case, registry={}).exit_code == 2
+
+
+# --- A key held only for a restore reason isn't held ------------------
+
+
+@pytest.mark.parametrize("reason", ["restored", "restored from a backup"])
+def test_a_restored_key_is_not_held(case, reason):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    reg = _registry(_entry(steve, "retired", reason))
+    assert _status(verify_case(case, registry=reg), "F-steve-001") == "UNANCHORED"
+
+
+def test_enrol_after_a_restore_keeps_the_restore_reason(
+    case, config, monkeypatch
+):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    credentials.merge_restored_keys("steve", [steve.pub])
+    _typed(monkeypatch, PW, PW)
+    credentials.enrol("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == steve.pub)
+    assert entry["retired_reason"] in ("restored", "restored from a backup")
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def _legacy(password: str) -> None:
+    salt = bytes(range(32))
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000).hex()
+    approval_auth._PASSWORDS_DIR.mkdir(parents=True, exist_ok=True)
+    (approval_auth._PASSWORDS_DIR / "steve.json").write_text(
+        json.dumps({"hash": digest, "salt": salt.hex()})
+    )
+
+
+def test_a_set_aside_at_upgrade_keeps_the_restore_reason(
+    case, config, monkeypatch
+):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    credentials.merge_restored_keys("steve", [steve.pub])
+    _legacy(OLD_06)
+    _typed(monkeypatch, OLD_06, NEW, NEW)
+    credentials.reset("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == steve.pub)
+    assert "restored" in entry["retired_reason"], entry
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def test_a_set_aside_of_an_invalid_file_keeps_the_restore_reason(
+    case, config, monkeypatch
+):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    credentials.merge_restored_keys("steve", [steve.pub])
+    path = keys.keys_path("steve")
+    broken = json.loads(path.read_text())
+    broken["schema"] = 2  # the file no longer loads
+    path.write_text(json.dumps(broken))
+    monkeypatch.setattr(credentials, "_confirm_new_key", lambda: None)
+    _typed(monkeypatch, NEW, NEW)
+    credentials.forgot("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == steve.pub)
+    assert "restored" in entry["retired_reason"], entry
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+# --- The report view and its JSON ------------------------------
+
+
+def test_approved_view_lists_an_unanchored_item_only_as_not_verified(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    view = approved_view(case)
+    assert view["findings"] == []
+    assert view["not_verified"] == [{"id": "F-steve-001", "status": "UNANCHORED"}]
+
+
+def test_the_json_key_entry_says_the_key_is_not_anchored(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    (entry,) = verification_json(approved_view(case))["keys"]
+    assert entry["anchored"] is False
+
+
+def test_a_held_key_s_json_entry_says_it_is_anchored(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    _held_file("steve", _entry(steve, "retired", "forgotten-passphrase reset"))
+    (entry,) = verification_json(approved_view(case))["keys"]
+    assert entry["anchored"] is True
+
+
+# --- A restored key is confirmed on a terminal, and only there -----------
+
+
+def _restored_box(case):
+    """A rebuilt box: steve's credential (passphrase PW), and his old key
+    restored from a backup; the case holds an approval signed by the old key."""
+    old = Examiner("steve")
+    _one_approved(case, old)
+    data = keys.new_credential("steve", PW)
+    keys.add_retired(data, old.pub, "restored from a backup")
+    keys.save("steve", data)
+    return old
+
+
+def test_confirming_on_a_terminal_makes_the_restored_key_held(
+    case, config, monkeypatch
+):
+    old = _restored_box(case)
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    credentials.confirm_restored_key("steve", config)
+    entry = next(k for k in keys.load("steve")["keys"] if k["public_key"] == old.pub)
+    assert entry["confirmed_by"] == "steve" and entry["confirmed_at"]
+    assert entry["retired_reason"] == "restored from a backup"  # kept, append-only
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+    assert [f["id"] for f in approved_view(case)["findings"]] == ["F-steve-001"]
+
+
+@pytest.mark.parametrize(
+    "tty, typed",
+    [
+        (None, [PW]),  # no terminal
+        ("SHA256:wrong\n", [PW]),  # the wrong fingerprint
+        ("{fp}\n", ["not the passphrase"]),  # the wrong passphrase
+    ],
+    ids=["no-terminal", "wrong-fingerprint", "wrong-passphrase"],
+)
+def test_without_a_terminal_or_with_a_wrong_answer_nothing_changes(
+    case, config, monkeypatch, tty, typed
+):
+    old = _restored_box(case)
+    before = _sha(keys.keys_path("steve"))
+    _tty(monkeypatch, None if tty is None else tty.format(fp=old.fp))
+    _typed(monkeypatch, *typed)
+    with pytest.raises(credentials.CredentialError):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == before
+    assert _status(verify_case(case), "F-steve-001") == "UNANCHORED"
+
+
+def test_with_no_credential_of_their_own_nothing_changes(
+    case, config, monkeypatch
+):
+    old = Examiner("steve")
+    _one_approved(case, old)
+    credentials.merge_restored_keys("steve", [old.pub])  # a box nobody enrolled on
+    before = _sha(keys.keys_path("steve"))
+    _tty(monkeypatch, old.fp + "\n")
+    _typed(monkeypatch, PW)
+    with pytest.raises(credentials.CredentialError):
+        credentials.confirm_restored_key("steve", config)
+    assert _sha(keys.keys_path("steve")) == before
+
+
+def test_vhir_config_takes_confirm_key():
+    from vhir_cli.main import build_parser
+
+    args = build_parser().parse_args(["config", "--confirm-key"])
+    assert args.confirm_key is True
+
+
+# --- KEY_CHANGED doesn't fire when every key is held here ----------------
+
+
+def test_a_confirmed_restored_key_and_a_new_active_key_is_no_key_change(case):
+    old, new = Examiner("steve"), Examiner("steve")
+    f1, f2 = _finding(1), _finding(2)
+    _save(case, findings=[f1, f2])
+    _approve(case, old, f1)
+    _approve(case, new, f2)
+    reg = _registry(
+        _entry(old, "retired", "restored from a backup", confirmed_by="steve",
+               confirmed_at="2026-12-02T00:00:00Z"),
+        _entry(new),
+    )  # fmt: skip
+    result = verify_case(case, registry=reg)
+    assert not any(c == "KEY_CHANGED" for c, _ in result.failures), result.failures
+    assert result.exit_code == 0
+
+
+def test_a_second_key_that_isn_t_held_still_fails(case):
+    old, new = Examiner("steve"), Examiner("steve")
+    f1, f2 = _finding(1), _finding(2)
+    _save(case, findings=[f1, f2])
+    _approve(case, old, f1)
+    _approve(case, new, f2)
+    result = verify_case(case, registry=_registry(_entry(old)))
+    assert any(c == "KEY_CHANGED" for c, _ in result.failures)
+    assert result.exit_code == 2
+
+
+# --- Controls: pass before and after ---------------------------------------------
+
+
+def test_one_examiner_s_own_approvals_are_valid_and_exit_0(case):
+    steve = Examiner("steve")
+    _one_approved(case, steve)
+    result = verify_case(case, registry=_registry(_entry(steve)))
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+
+
+def test_a_key_retired_by_a_forgotten_passphrase_reset_stays_held(case):
+    old, current = Examiner("steve"), Examiner("steve")
+    _one_approved(case, old)
+    _held_file(
+        "steve",
+        _entry(old, "retired", "forgotten-passphrase reset", superseded_by=current.fp),
+    )
+    result = verify_case(case)
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+    assert [f["id"] for f in approved_view(case)["findings"]] == ["F-steve-001"]
+
+
+def test_a_merged_case_s_other_examiner_held_here_stays_valid(case):
+    from vhir_cli import ledger
+
+    steve, alice = Examiner("steve"), Examiner("alice")
+    f1 = _finding(1)
+    f2 = {"id": "F-alice-001", "title": "A", "observation": "seen", "status": "DRAFT"}
+    _save(case, findings=[f1, f2])
+    _approve(case, alice, f2)
+    # alice's chain reaches this case as a copy, as a merge leaves it
+    chain = ledger.chain_path("C1")
+    copies = case / "ledger" / "chains"
+    copies.mkdir(parents=True)
+    cid = ledger.chain_id(ledger.body_of(json.loads(chain.read_text().splitlines()[0])))
+    (copies / f"{cid}.jsonl").write_text(chain.read_text())
+    chain.unlink()
+    _approve(case, steve, f1)
+    reg = {**_registry(_entry(steve)), **_registry(_entry(alice), name="alice")}
+    result = verify_case(case, registry=reg)
+    assert _status(result, "F-alice-001") == "VALID"
+    assert _status(result, "F-steve-001") == "VALID" and result.exit_code == 0
+
+
+# --- The docs, and get_case_status gone from them -----------------------------------
+
+
+def _doc(name: str) -> str:
+    return (DOCS / name).read_text()
+
+
+def test_security_names_unanchored_and_exit_3():
+    text = _doc("security.md")
+    assert "UNANCHORED" in text
+    assert re.search(r"exits? (with )?(code )?3\b", text), "exit 3 isn't described"
+
+
+def test_security_says_off_box_verify_needs_pins():
+    lines = _doc("security.md").splitlines()
+    assert any("UNANCHORED" in ln and "--expect-key" in ln for ln in lines)
+
+
+def test_the_cli_reference_documents_confirm_key():
+    text = _doc("cli-reference.md")
+    assert "--confirm-key" in text and "terminal" in text
+
+
+def test_the_user_guide_names_the_portal_s_unanchored_badge():
+    assert "UNANCHORED" in _doc("user-guide.md")
+
+
+@pytest.mark.parametrize(
+    "name", ["security.md", "architecture.md", "mcp-reference.md", "user-guide.md"]
+)
+def test_the_guard_is_an_accident_guard_on_the_program_name(name):
+    text = _doc(name)
+    assert "accident guard on the program name" in text
+    assert "security policy" not in text.lower()
+
+
+def test_security_no_longer_names_get_case_status():
+    assert "get_case_status" not in _doc("security.md")
