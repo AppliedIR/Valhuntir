@@ -454,10 +454,6 @@ def _check_venv_python(manifest: dict, source: Path, venv: str) -> None:
                 if examiner := value.split(" #")[0].strip().strip("'\""):
                     parts.append(f"--examiner={examiner}")
                 break
-        if (torch := manifest.get("torch_variant")) in ("cpu", "gpu"):
-            parts.append(f"--{torch}")
-        if any(Path(venv).glob("lib/python*/site-packages/opensearch_mcp-*.dist-info")):
-            parts.append("--opensearch")
         why = (
             f"This environment runs Python {probe[1]}; this release needs Python"
             " 3.11 or later. Nothing was installed."
@@ -487,15 +483,6 @@ def _take_install_lock() -> None:
     os.set_inheritable(fd, True)
     os.environ[_LOCK_PID] = str(os.getpid())
     _lock_fd = fd
-
-
-def _release_install_lock() -> None:
-    global _lock_fd
-    if _lock_fd is not None:
-        os.close(_lock_fd)
-        _lock_fd = None
-    if os.environ.get(_LOCK_PID) == str(os.getpid()):
-        del os.environ[_LOCK_PID]
 
 
 def _check_lock(args, venv_python: str, checker: Path, lock: Path, mode: str) -> None:
@@ -1140,7 +1127,6 @@ def cmd_update(args, identity: dict) -> None:
     try:
         _update(args, identity, after_pull)
     finally:  # a successful exec never gets here: the new process prints it
-        _release_install_lock()
         human_steps.finish(terminal)
 
 
@@ -1192,7 +1178,7 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
         )
     if after_pull is None:  # the process that pulled checked it before the pull
         _check_venv_python(manifest, source, venv)
-    _take_install_lock()  # released in cmd_update; kept across the hand-over
+    _take_install_lock()  # held until the process ends, across the hand-over
 
     # Verify uv is available (installed by setup-sift.sh)
     try:
