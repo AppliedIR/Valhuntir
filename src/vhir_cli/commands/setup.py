@@ -78,6 +78,20 @@ def _print_codex_controls() -> None:
             print(line)
 
 
+def _install_rerun() -> str:
+    """The setup-sift.sh re-run with the install's own choices (update's
+    _setup_rerun, from the manifest)."""
+    import json
+
+    from vhir_cli.commands.update import _setup_rerun
+
+    try:
+        manifest = json.loads((Path.home() / ".vhir" / "manifest.json").read_text())
+    except (OSError, ValueError):
+        manifest = {}
+    return _setup_rerun(manifest if isinstance(manifest, dict) else {})
+
+
 def _run_connectivity_test(sift_tools: bool = True) -> None:
     """Test connectivity to the gateway and all MCP backends.
 
@@ -216,7 +230,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
                     "    Fix: sudo apparmor_parser -rT /etc/apparmor.d/bwrap"
                     " (or reboot)"
                 )
-                print("    If no profile exists: re-run setup-sift.sh")
+                print(f"    If no profile exists, re-run: {_install_rerun()}")
             elif _sysctl("kernel.unprivileged_userns_clone") == "0":
                 print("    bwrap: FAIL — user namespaces disabled by sysctl")
                 if bwrap_err:

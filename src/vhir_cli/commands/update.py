@@ -455,8 +455,8 @@ def _setup_rerun(manifest: dict) -> str:
     tier, config.yaml's examiner, and the paths and port it was made with.
     Every printed setup command is this one: each stop text here that has the
     examiner run setup-sift.sh (install.lock held, the venv's python missing,
-    old or not running, a rebuild left, or no uv) and the old-interpreter
-    banner (main.py)."""
+    old or not running, a rebuild left, or no uv), the old-interpreter
+    banner (main.py) and setup test's AppArmor line (setup.py)."""
     from vhir_cli import sift_tools
 
     parts = []
