@@ -126,8 +126,8 @@ def cmd_prune_ingest_manifests(args, identity: dict) -> None:
     # unregistered artifact that `evidence verify` and `evidence list` can
     # never see again. Missing-on-disk entries leave no such orphan, so they
     # are unregistered as before.
-    # Read again under the lock and drop only those paths: an entry another
-    # writer added or changed while the files moved stays as it wrote it.
+    # Read again under the lock and drop only those paths: every other entry stays as
+    # it is now; an entry at a dropped path goes even if re-registered meanwhile.
     unregistered_paths = set(unregistered)
     with _registry_lock(case_dir):
         try:
