@@ -28,7 +28,7 @@ The AI client can only stage: every finding, timeline event and IOC it records s
 
 ## Examiner identity
 
-The name each record carries, from `VHIR_EXAMINER`, else `VHIR_ANALYST` (its older name), else the examiner's settings, else the operating-system user name. Record IDs include it, such as `F-alice-001`. On the tools that record who did something, the gateway sets the examiner from the request's token, whatever the caller says. Each examiner has their own signing key for decisions.
+The name each record carries. The vhir CLI takes it from `--examiner`, else `VHIR_EXAMINER`, else `VHIR_ANALYST` (its older name), else `examiner` in `~/.vhir/config.yaml`, else the operating-system user name. The MCP backends take it from `VHIR_EXAMINER`, else `VHIR_ANALYST`, else the operating-system user name, and don't read `config.yaml`; the installer puts the name given at install in `VHIR_EXAMINER` for the gateway, which passes it to the backends it starts. Record IDs include it, such as `F-alice-001`. On the tools that record who did something, the gateway sets the examiner from the request's token, whatever the caller says. Each examiner has their own signing key for decisions.
 
 ## Gateway
 
