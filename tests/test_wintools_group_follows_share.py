@@ -96,6 +96,7 @@ def test_a_missing_share_group_says_to_re_join(box, monkeypatch):
     case, _, _ = box({**VHIRS_OWN_SHARE, "force_group": "gone"})
     with pytest.raises(
         RuntimeError,
-        match="'gone', which the share writes as, not found. Re-join with 'vhir setup join-code'",
+        match="'gone', which the share writes as, not found. The examiner re-joins "
+        "with 'vhir setup join-code'",
     ):
         main._set_case_wintools_permissions(case)

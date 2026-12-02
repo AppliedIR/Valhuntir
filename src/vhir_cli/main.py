@@ -1335,17 +1335,19 @@ def _set_case_wintools_permissions(case_dir: Path) -> str | None:
         if own_share:
             raise RuntimeError(
                 f"Group {group!r}, which the share writes as, not found. "
-                "Re-join with 'vhir setup join-code' to set the share up again."
+                "The examiner re-joins with 'vhir setup join-code' to set the share "
+                "up again."
             ) from None
         raise RuntimeError(
-            "Group 'sift' not found. Run 'vhir setup join-code' to set up wintools integration."
+            "Group 'sift' not found. The examiner runs 'vhir setup join-code' to set "
+            "up wintools integration."
         ) from None
 
     remedy = (
         "This box still uses the old [cases] share, whose group 'sift' this "
-        "process doesn't have until the box reboots. Run 'vhir setup join-code' "
-        "and the Windows installer with the new code: vhir's own share needs no "
-        "group, re-login or restart."
+        "process doesn't have until the box reboots. The examiner runs 'vhir setup "
+        "join-code' and the Windows installer with the new code: vhir's own share "
+        "needs no group, re-login or restart."
     )
     if (
         not own_share
