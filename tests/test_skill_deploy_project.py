@@ -69,6 +69,17 @@ def test_a_second_setup_leaves_them_as_they_are(laptop):
     assert laptop.agent.read_text() == AGENT
 
 
+def test_the_project_gets_the_full_claude_md(laptop):
+    """The project's CLAUDE.md is claude-code/full/'s, not shared/'s: it says the
+    RULE ZERO and finding-quality lines forensic-mcp's instructions place after
+    Claude Code's cut. Its text is pinned in sift-mcp."""
+    shared = laptop.home / ".vhir" / "src" / "sift-mcp" / "claude-code" / "shared"
+    (shared / "CLAUDE.md").write_text("SHARED CLAUDE.md\n")
+    cs._deploy_claude_code_assets(laptop.project)
+    assert (laptop.project / "CLAUDE.md").read_text() == "PRODUCT CLAUDE.md\n"
+    assert not (laptop.home / ".claude" / "CLAUDE.md").exists()
+
+
 def _deployed(laptop):
     """The skills and agent as a setup left them (planted, so the uninstall
     rows don't rest on the deploy)."""
