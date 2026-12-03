@@ -131,6 +131,16 @@ SPELLINGS = {
     "octal, leading zeros": ("https://0000000000000000010:4508", "entry"),
     "past 32 bits": ("https://0x100000000:4508", "none"),
     "five parts": ("https://1.2.3.4.5:4508", "none"),
+    "a part before the last over 255": ("https://1.256.3.4:4508", "none"),
+    "last part over 255": ("https://1.2.3.256:4508", "none"),
+    "last part filling two bytes": ("https://10.0.65535:4508", "entry"),
+    "octal with an 8": ("https://08:4508", "none"),
+    "0x alone": ("https://0x:4508", "entry"),
+    "an empty part": ("https://1..2:4508", "none"),
+    "a name, then 0x": ("https://foo.0x:4508", "none"),
+    # the URL Standard's IPv6 parser refuses a leading zero in an IPv4 part;
+    # so do Python's ipaddress and the shells' grammar: no entry, no line
+    "IPv4 in IPv6, leading zero": ("https://[::ffff:10.0.0.01]:4508", "none"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
@@ -146,6 +156,8 @@ LISTED = {
     "https://0x0a000005:4508": "10.0.0.5:4508",
     "https://012.0.0.1:4508": "10.0.0.1:4508",
     "https://0000000000000000010:4508": "0.0.0.8:4508",
+    "https://10.0.65535:4508": "10.0.255.255:4508",
+    "https://0x:4508": "0.0.0.0:4508",
     "https://10.0.0.5.:4508": "10.0.0.5:4508",
     "https://WWW.Sift.Lab:4508": "sift.lab:4508",
     "https://gw.local.:4508": "gw.local:4508",
@@ -165,6 +177,19 @@ READ = {
     ),
     "https://1.2.3.4.5:4508": (
         "LibreChat can't use 1.2.3.4.5 as written (not a valid address)"
+    ),
+    "https://1.256.3.4:4508": (
+        "LibreChat can't use 1.256.3.4 as written (not a valid address)"
+    ),
+    "https://1.2.3.256:4508": (
+        "LibreChat can't use 1.2.3.256 as written (not a valid address)"
+    ),
+    "https://10.0.65535:4508": "LibreChat reads 10.0.65535 as 10.0.255.255",
+    "https://08:4508": "LibreChat can't use 08 as written (not a valid address)",
+    "https://0x:4508": "LibreChat reads 0x as 0.0.0.0",
+    "https://1..2:4508": "LibreChat can't use 1..2 as written (not a valid address)",
+    "https://foo.0x:4508": (
+        "LibreChat can't use foo.0x as written (not a valid address)"
     ),
 }
 
