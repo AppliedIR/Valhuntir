@@ -8,6 +8,8 @@ run, or setup-sift.sh left ~/.vhir/python-rebuild.json. It exits 1 having change
 nothing, and says what finishes the update: the lock text, or the
 setup-sift.sh re-run with the install's own choices (never -y). Otherwise it
 holds install.lock for its whole run, across the hand-over to the pulled code.
+A venv on 3.13 or later is kept, as setup-sift.sh keeps it, with setup's line
+saying this release isn't tested on that Python.
 
 The banner every other vhir command prints names the same setup-sift.sh
 re-run in place of `vhir update` while the interpreter is older than 3.11 or a
@@ -47,6 +49,9 @@ PY311RC = ((3, 11, 0, "candidate", 1), "3.11.0rc1")
 PY311 = ((3, 11, 4, "final", 0), "3.11.4")
 PY312 = ((3, 12, 3, "final", 0), "3.12.3")
 PY313 = ((3, 13, 1, "final", 0), "3.13.1")
+PY314 = ((3, 14, 0, "final", 0), "3.14.0")
+# A kept venv on a Python this release isn't tested on: setup-sift.sh's words
+UNTESTED = "This install uses Python {}, which this release isn't tested on."
 
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
@@ -381,6 +386,24 @@ def test_a_final_3_11_or_later_venv_goes_on_to_the_fetch_and_the_pull(
     assert exited is None, err
     assert _git(calls, "fetch") and _git(calls, "pull"), calls
     assert "setup-sift.sh" not in err, err
+
+
+@pytest.mark.parametrize("py", [PY311, PY312, PY313, PY314], ids=lambda p: p[1])
+def test_a_venv_on_3_13_or_later_is_kept_with_setup_sift_s_untested_line(
+    box, capsys, monkeypatch, py
+):
+    """As setup-sift.sh keeps such a venv, update goes on, and says once, in
+    setup's own words, that this release isn't tested on that Python."""
+    _venv_on(monkeypatch, py)
+    calls, exited = _update(box, manifest=_install(box))
+    out = capsys.readouterr()
+    assert exited is None, out.err
+    assert _git(calls, "fetch") and _git(calls, "pull"), calls
+    line = UNTESTED.format(f"{py[0][0]}.{py[0][1]}")
+    if py[0][:2] >= (3, 13):
+        assert out.err.count(line) == 1 and line not in out.out, out
+    else:
+        assert "isn't tested on" not in out.err + out.out, out
 
 
 # --- ~/.vhir/install.lock -------------------------------------------------------
