@@ -120,23 +120,52 @@ SPELLINGS = {
     "localhost": ("https://localhost:4508", "entry"),
     "reserved name": ("https://db:4508", "entry"),
     "*.local": ("https://gw.local:4508", "entry"),
-    # not dotted IPv4 to LibreChat (config.ts :451): names, as in every writer
+    # a host ending in a number is IPv4 to `new URL`, by the URL Standard's
+    # "IPv4 parser": its entry is that address, and the examiner is told how
+    # LibreChat reads the host when that differs, or that it can't use it
     "number": ("https://10:4508", "entry"),
     "two numbers": ("https://10.5:4508", "entry"),
     "hex number": ("https://0x0a000005:4508", "entry"),
+    "octal part": ("https://012.0.0.1:4508", "entry"),
+    "octal part, public": ("https://010.0.0.5:4508", "none"),
+    "octal, leading zeros": ("https://0000000000000000010:4508", "entry"),
+    "past 32 bits": ("https://0x100000000:4508", "none"),
+    "five parts": ("https://1.2.3.4.5:4508", "none"),
+    "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
+    "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
     # exactly (allowedAddresses.ts :142): one with a trailing dot is listed
-    # without it, and the examiner is told to allow it by hand as written
+    # without it, and the examiner is told to allow it by hand
     "www.": ("https://WWW.Sift.Lab:4508", "entry"),
     "trailing dot": ("https://gw.local.:4508", "entry, by hand"),
-    "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry, by hand"),
-    "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
 }
 # the entry, where it isn't the host as written
 LISTED = {
+    "https://10:4508": "0.0.0.10:4508",
+    "https://10.5:4508": "10.0.0.5:4508",
+    "https://0x0a000005:4508": "10.0.0.5:4508",
+    "https://012.0.0.1:4508": "10.0.0.1:4508",
+    "https://0000000000000000010:4508": "0.0.0.8:4508",
+    "https://10.0.0.5.:4508": "10.0.0.5:4508",
     "https://WWW.Sift.Lab:4508": "sift.lab:4508",
     "https://gw.local.:4508": "gw.local:4508",
-    "https://10.0.0.5.:4508": "10.0.0.5:4508",
+}
+# the line saying how LibreChat reads the host, where it differs or fails
+READ = {
+    "https://10:4508": "LibreChat reads 10 as 0.0.0.10",
+    "https://10.5:4508": "LibreChat reads 10.5 as 10.0.0.5",
+    "https://0x0a000005:4508": "LibreChat reads 0x0a000005 as 10.0.0.5",
+    "https://012.0.0.1:4508": "LibreChat reads 012.0.0.1 as 10.0.0.1",
+    "https://010.0.0.5:4508": "LibreChat reads 010.0.0.5 as 8.0.0.5",
+    "https://0000000000000000010:4508": (
+        "LibreChat reads 0000000000000000010 as 0.0.0.8"
+    ),
+    "https://0x100000000:4508": (
+        "LibreChat can't use 0x100000000 as written (not a valid address)"
+    ),
+    "https://1.2.3.4.5:4508": (
+        "LibreChat can't use 1.2.3.4.5 as written (not a valid address)"
+    ),
 }
 
 
@@ -306,8 +335,9 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     tmp_path,
 ):
     """The address is read from the gateway URL the way the Python writer reads
-    it: [System.Uri] gives the scheme's port when the URL has none, and an
-    IPv6 host comes back bracketed. It is listed only for a hostname or an
+    it: the host from the URL's own text, lowercased, and its port from
+    [System.Uri], the scheme's when the URL has none; an IPv6 host is listed
+    bracketed. It is listed only for a hostname or an
     address in LibreChat's accepted ranges; any other IP literal gets no
     mcpSettings, as the Python writer gives it none."""
     settings = _python_doc(tmp_path, GATEWAY)["mcpSettings"]
@@ -323,7 +353,9 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     assert "mcpSettings" not in table, doc  # only when allowed
     for line in (
         "$gatewayUri = [System.Uri]$gatewayUrl",
-        "$gatewayHost = $gatewayUri.Host.Trim('[', ']')",
+        "$gatewayWritten = $gatewayAddress",
+        "$lcCanonical = & $lcIPv4 $gatewayHost",
+        '[Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical")',
         '$gatewayAddress = if ($gatewayHost.Contains(":")) '
         '{ "[$($gatewayHost)]:$($gatewayUri.Port)" } '
         'else { "$($gatewayHost):$($gatewayUri.Port)" }',
@@ -433,12 +465,20 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
             assert entries == [LISTED[gateway]], entries
     else:
         assert settings is None, doc
+    written = urlparse(gateway).netloc.lower()
     said = [line for line in err.splitlines() if BY_HAND in line]
     assert len(said) == (1 if want.endswith("by hand") else 0), err
-    if said:
-        assert said[0].startswith(BY_HAND) and said[0].endswith(":4508"), said
+    if said:  # the entry's form, and the host as written where they differ
+        shown = written
         if gateway in LISTED:
-            assert said[0] == BY_HAND + urlparse(gateway).netloc.lower(), said
+            shown = f"{LISTED[gateway]} (you wrote {written})"
+        assert said == [BY_HAND + shown], said
+    read = [
+        line
+        for line in err.splitlines()
+        if line.startswith(("LibreChat reads ", "LibreChat can't use "))
+    ]
+    assert read == ([READ[gateway]] if gateway in READ else []), err
     # one more line on every run, whatever the address: allowedDomains, which
     # the writers never touch, is LibreChat's only check when it is set
     domains = [line for line in err.splitlines() if line.startswith(DOMAINS)]
