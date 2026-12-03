@@ -3831,9 +3831,13 @@ def _lc_schema_embedded(value: str) -> bool:
 def _lc_runtime_transition(words: list[int]) -> bool:
     """ip.ts :71-:105, on the 8 words."""
     first, second, third, fourth, fifth, sixth, high, low = words
-    if fifth in (0, 0x200) and sixth == 0x5EFE:  # :81-:86
-        if _lc_private_ipv4(high >> 8, high & 0xFF, low >> 8):
-            return True
+    # :81-:86
+    if (
+        fifth in (0, 0x200)
+        and sixth == 0x5EFE
+        and _lc_private_ipv4(high >> 8, high & 0xFF, low >> 8)
+    ):
+        return True
     if first == 0x2002:  # :88-:90
         return _lc_private_ipv4(second >> 8, second & 0xFF, third >> 8)
     if first == 0x64 and second == 0xFF9B:  # :91-:99

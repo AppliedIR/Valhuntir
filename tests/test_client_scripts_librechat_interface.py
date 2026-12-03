@@ -366,7 +366,7 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         "'^(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$') {",
         "$gatewayAllowed = $lcSchema -and $lcRuntime",
         "$gatewayByHand = $lcRuntime -and -not $lcSchema",
-        "if ($gatewayByHand) { [Console]::Error.WriteLine(\""
+        'if ($gatewayByHand) { [Console]::Error.WriteLine("'
         + BY_HAND
         + '$gatewaySaid") }',
         '[Console]::Error.WriteLine("' + DOMAINS + '$gatewayAddress to it by hand")',
