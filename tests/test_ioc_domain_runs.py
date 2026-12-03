@@ -163,6 +163,27 @@ def test_a_domain_in_a_long_token_of_other_characters_is_still_read():
     assert _domains("QUJD+" * 300 + "=evil.example.net") == ["evil.example.net"]
 
 
+# --- an edge of a piece of a run is never a boundary -------------------------
+# Two shapes: read as two pieces, a run gave a domain where the cut fell
+# between two letters, with no boundary in the whole text there
+
+
+def test_a_domain_running_on_into_letters_in_a_long_run_names_nothing():
+    """Past evil.com come 300 letters: the whole text gives no domain."""
+    text = "." * 245 + "evil.com" + "x" * 300
+    assert _whole(text) == []
+    assert _domains(text) == []
+    assert _domains(f"seen {text} today") == []
+
+
+def test_a_253_character_name_before_a_period_is_given_once():
+    """Once, never also as the name less its first character."""
+    name = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 57]) + ".com"
+    assert len(name) == 253
+    assert _domains(name + ".") == [name] == _whole(name + ".")
+    assert _domains(f"seen {name}. today") == [name]
+
+
 # --- every other run reads as the whole text did -----------------------------
 
 SHAPES = [
