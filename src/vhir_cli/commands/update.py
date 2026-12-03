@@ -481,7 +481,8 @@ def _setup_rerun(manifest: dict) -> str:
 def _check_venv_python(manifest: dict, venv: str) -> None:
     """Stop, changing nothing, unless the venv's python is final and 3.11+
     and no setup-sift.sh rebuild was left unfinished. Each stop names the same
-    setup-sift.sh re-run (_setup_rerun)."""
+    setup-sift.sh re-run (_setup_rerun). A venv on 3.13 or later goes on, with
+    setup-sift.sh's line saying this release isn't tested on that Python."""
     python = str(Path(venv) / "bin" / "python")
     rerun = _setup_rerun(manifest)
     run = f"Re-run: {rerun}"
@@ -497,6 +498,13 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
             " Nothing was changed."
         )
     elif probe[0][3] == "final" and tuple(probe[0][:2]) >= (3, 11):
+        if tuple(probe[0][:2]) >= (3, 13):  # kept, as setup-sift.sh keeps it
+            major, minor = probe[0][:2]
+            print(
+                f"This install uses Python {major}.{minor}, which this release"
+                " isn't tested on.",
+                file=sys.stderr,
+            )
         return
     else:
         why = (
