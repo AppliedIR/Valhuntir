@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 import yaml
@@ -31,20 +32,30 @@ GATEWAY = "https://10.0.0.5:4508"
 PUBLIC = {
     "public IPv4": "https://203.0.113.5:4508",
     "public IPv6": "https://[2001:DB8::5]:4508",
+    "IPv4 above 100.64/10": "https://100.128.0.1:4508",
+    "IPv4 above 198.18/15": "https://198.20.0.1:4508",
+    "IPv4-mapped public": "https://[::ffff:8.8.8.8]:4508",
 }
-# one address inside each network LibreChat takes, the public ones as controls
-GATEWAYS = {
-    **PUBLIC,
+# LibreChat's accepted address ranges (packages/data-provider/src/config.ts):
+# one address inside each, the public ones as controls
+ALLOWED = {
     "private IPv4": GATEWAY,
     "private IPv4 172.16/12": "https://172.20.1.5:4508",
     "private IPv4 192.168/16": "https://192.168.1.20:4508",
     "loopback IPv4": "https://127.0.0.2:4508",
     "link-local IPv4": "https://169.254.10.5:4508",
+    "shared IPv4 100.64/10, low": "https://100.64.0.1:4508",
+    "shared IPv4 100.64/10, high": "https://100.127.255.254:4508",
+    "IPv4 198.18/15": "https://198.18.0.1:4508",
+    "IPv4 192.0.0/24": "https://192.0.0.8:4508",
+    "IPv4-mapped private": "https://[::ffff:10.0.0.5]:4508",
     "ULA IPv6": "https://[FD00::5]:4508",
     "loopback IPv6": "https://[::1]:4508",
+    "unspecified IPv6": "https://[::]:4508",
     "link-local IPv6": "https://[fe80::5]:4508",
     "hostname, no port": "https://sift.lab",
 }
+GATEWAYS = {**PUBLIC, **ALLOWED}
 ZELTSER = "https://website-mcp.zeltser.com/mcp"
 STUBS = "ok(){ :; }\ninfo(){ :; }\n"
 
@@ -131,6 +142,15 @@ def test_the_librechat_file_allows_the_gateway_as_the_python_writer_does(
     assert "mcpSettings" not in _mcp_json_block(script)  # no other client's file
 
 
+@pytest.mark.parametrize("gateway", list(ALLOWED.values()), ids=list(ALLOWED))
+def test_the_python_writer_allows_a_gateway_in_librechat_s_ranges(tmp_path, gateway):
+    u = urlparse(gateway)
+    port = u.port or 443
+    host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+    settings = _python_doc(tmp_path, gateway).get("mcpSettings")
+    assert settings == {"allowedAddresses": [f"{host}:{port}"]}, settings
+
+
 # LibreChat refuses an allowedAddresses entry that is a public IP literal, so a
 # gateway reached by one gets no entry, and with none, no mcpSettings
 @pytest.mark.parametrize("gateway", list(PUBLIC.values()), ids=list(PUBLIC))
@@ -186,8 +206,8 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
 ):
     """The address is read from the gateway URL the way the Python writer reads
     it: [System.Uri] gives the scheme's port when the URL has none, and an
-    IPv6 host comes back bracketed. It is listed only for a hostname or a
-    private, loopback or link-local address; a public IP literal gets no
+    IPv6 host comes back bracketed. It is listed only for a hostname or an
+    address in LibreChat's accepted ranges; any other IP literal gets no
     mcpSettings, as the Python writer gives it none."""
     settings = _python_doc(tmp_path, GATEWAY)["mcpSettings"]
     assert list(settings) == ["allowedAddresses"], settings
@@ -207,10 +227,18 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         'else { "$($gatewayHost):$($gatewayUri.Port)" }',
         "$gatewayAllowed = -not "
         "[System.Net.IPAddress]::TryParse($gatewayHost, [ref]$gatewayIp)",
-        "$gatewayAllowed = $b[0] -eq 10 -or $b[0] -eq 127 -or "
+        "if ($gatewayIp.IsIPv4MappedToIPv6 -and "
+        r"$gatewayUrl -match '\[::ffff:\d{1,3}(\.\d{1,3}){3}\]') "
+        "{ $gatewayIp = $gatewayIp.MapToIPv4() }",
+        "$gatewayAllowed = $b[0] -eq 0 -or $b[0] -eq 10 -or $b[0] -eq 127 -or "
+        "$b[0] -ge 224 -or ($b[0] -eq 169 -and $b[1] -eq 254) -or "
         "($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or "
-        "($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)",
+        "($b[0] -eq 192 -and $b[1] -eq 168) -or "
+        "($b[0] -eq 192 -and $b[1] -eq 0 -and $b[2] -eq 0) -or "
+        "($b[0] -eq 100 -and ($b[1] -band 0xC0) -eq 64) -or "
+        "($b[0] -eq 198 -and ($b[1] -band 0xFE) -eq 18)",
         "$gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or "
+        "$gatewayIp.Equals([System.Net.IPAddress]::IPv6Any) -or "
         "($b[0] -band 0xFE) -eq 0xFC -or "
         "($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)",
     ):
@@ -229,8 +257,8 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
 ):
     """The Windows block's own lines, from the gateway URL to the hashtable it
     writes, run under pwsh: its mcpSettings equals the Python writer's, an entry
-    for a hostname or a private, loopback or link-local address, none for a
-    public IP literal."""
+    for a hostname or an address in LibreChat's accepted ranges, none for any
+    other IP literal."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     start = "$gatewayUri = [System.Uri]$gatewayUrl"
     block = _between(text, start, "$librechatConfig | ConvertTo-Json")
