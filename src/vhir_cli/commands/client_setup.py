@@ -3828,7 +3828,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
 
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
     addresses: list[str] = []  # host:port of each Valhuntir server (not internet)
-    by_hand: list[str] = []  # the same, where LibreChat's checks disagree
+    by_hand: list[str] = []  # the same, said to allow by hand
     domains: list[str] = []  # every one, for the examiner's allowedDomains
     for name, info in servers.items():
         if "url" not in info:  # stdio entries aren't for LibreChat
