@@ -333,7 +333,7 @@ def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
     """This release's update asks before the pull and its hand-over names the
     floor and the version of the check it asked with: pulled code with that
     same floor and check doesn't ask again, so a kept 3.13 venv's line prints
-    once."""
+    once. The pulled code goes on to the end and doesn't hand over again."""
     asked = _venv_on(monkeypatch, PY313)
     calls, _ = _update(box, vhir_moves=True)
     execv = [c for c in calls if c[0] == "execv"]
@@ -344,9 +344,12 @@ def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
     assert "python_checked" not in json.loads(handoff), handoff
     assert len(asked) == 1, asked
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
-    _update(box, after_pull=handoff)
+    calls, exited = _update(box, after_pull=handoff)
+    err = capsys.readouterr().err
+    assert exited is None, err
+    assert not [c for c in calls if c[0] == "execv"], calls
     assert len(asked) == 1, asked
-    assert capsys.readouterr().err.count(UNTESTED.format("3.13")) == 1
+    assert err.count(UNTESTED.format("3.13")) == 1
 
 
 def test_a_hand_over_from_a_later_check_at_the_same_floor_isn_t_asked_again(
