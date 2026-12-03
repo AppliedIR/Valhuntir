@@ -35,6 +35,8 @@ PUBLIC = {
     "IPv4 above 100.64/10": "https://100.128.0.1:4508",
     "IPv4 above 198.18/15": "https://198.20.0.1:4508",
     "IPv4-mapped public": "https://[::ffff:8.8.8.8]:4508",
+    "IPv4 below 224": "https://223.255.255.254:4508",
+    "::ffff:0: and a dotted IPv4, not mapped": "https://[::ffff:0:10.0.0.5]:4508",
 }
 # LibreChat's accepted address ranges (packages/data-provider/src/config.ts):
 # one address inside each, the public ones as controls
@@ -48,6 +50,8 @@ ALLOWED = {
     "shared IPv4 100.64/10, high": "https://100.127.255.254:4508",
     "IPv4 198.18/15": "https://198.18.0.1:4508",
     "IPv4 192.0.0/24": "https://192.0.0.8:4508",
+    "IPv4 0/8": "https://0.0.0.5:4508",
+    "IPv4 224 and above": "https://224.0.0.5:4508",
     "IPv4-mapped private": "https://[::ffff:10.0.0.5]:4508",
     "ULA IPv6": "https://[FD00::5]:4508",
     "loopback IPv6": "https://[::1]:4508",
@@ -61,7 +65,8 @@ STUBS = "ok(){ :; }\ninfo(){ :; }\n"
 
 
 def _python_doc(tmp_path: Path, gateway: str) -> dict:
-    """librechat_mcp.yaml as the Python writer writes it for `gateway`."""
+    """librechat_mcp.yaml as the Python writer writes it for `gateway`; a writer
+    that raises gives {"raised": ...}, which no row takes for a file."""
     path = tmp_path / "python" / "librechat_mcp.yaml"
     path.parent.mkdir(exist_ok=True)
     servers = {
@@ -71,7 +76,10 @@ def _python_doc(tmp_path: Path, gateway: str) -> dict:
         },
         "zeltser-ir-writing": {"type": "streamable-http", "url": ZELTSER},
     }
-    _write_librechat_yaml(path, servers)
+    try:
+        _write_librechat_yaml(path, servers)
+    except Exception as err:
+        return {"raised": repr(err)}
     return yaml.safe_load(path.read_text())
 
 
@@ -135,7 +143,9 @@ def test_the_librechat_file_has_the_python_writer_s_interface(tmp_path, script):
 def test_the_librechat_file_allows_the_gateway_as_the_python_writer_does(
     tmp_path, script, gateway
 ):
-    want = _python_doc(tmp_path, gateway).get("mcpSettings")
+    python = _python_doc(tmp_path, gateway)
+    assert "raised" not in python, python
+    want = python.get("mcpSettings")
     doc, text = _script_doc(tmp_path, script, gateway)
     assert doc.get("mcpSettings") == want, doc
     assert json.loads(text) == doc  # still JSON
@@ -158,7 +168,7 @@ def test_the_python_writer_gives_a_public_ip_gateway_no_allowed_address(
     tmp_path, gateway
 ):
     doc = _python_doc(tmp_path, gateway)
-    assert "mcpSettings" not in doc, doc
+    assert "mcpSettings" not in doc and "raised" not in doc, doc
 
 
 @pytest.mark.parametrize("gateway", list(PUBLIC.values()), ids=list(PUBLIC))
@@ -212,7 +222,8 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     settings = _python_doc(tmp_path, GATEWAY)["mcpSettings"]
     assert list(settings) == ["allowedAddresses"], settings
     for gateway in PUBLIC.values():
-        assert "mcpSettings" not in _python_doc(tmp_path, gateway)
+        python = _python_doc(tmp_path, gateway)
+        assert "mcpSettings" not in python and "raised" not in python, python
     block, doc = _windows()
     var = re.search(r"(\$\w+) \| ConvertTo-Json", block)[1]
     want = f"{var}.mcpSettings = @{{ allowedAddresses = @($gatewayAddress) }}"
@@ -282,5 +293,7 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
     assert r.returncode == 0, r.stdout + r.stderr
     doc = json.loads(r.stdout)
     assert doc["interface"] == {"mcpServers": {"create": False}}, doc
-    want = _python_doc(tmp_path, gateway).get("mcpSettings")
+    python = _python_doc(tmp_path, gateway)
+    assert "raised" not in python, python
+    want = python.get("mcpSettings")
     assert doc.get("mcpSettings") == want, (doc, want)
