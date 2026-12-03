@@ -508,15 +508,15 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
             )
         return
     else:
+        # True on both paths: after an older update's hand-over, that update
+        # may already have installed the pulled code into this venv
         why = (
-            f"This environment runs Python {probe[1]}; this release needs Python"
-            " 3.11 or later. Nothing was installed."
+            f"The update stopped. This environment runs Python {probe[1]}, and"
+            " Valhuntir now needs Python 3.11 or later. Don't restart the gateway"
+            " (or reboot) until setup-sift.sh has run: the gateway would load the"
+            " new code on the old Python."
         )
-        run = (
-            f"To finish, run: {rerun}: it moves"
-            " Valhuntir's environment to a private Python 3.12 and keeps your"
-            " cases and settings. Running vhir update again prints this same step."
-        )
+        run = f"Re-run setup-sift.sh, which sets that up: {rerun}"
     _stop(f"{why} {run}")
 
 
