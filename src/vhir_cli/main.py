@@ -788,9 +788,9 @@ def _warn_if_update_incomplete() -> None:
         # backends on that Python, as needed, with no restart
         run = (
             f"Valhuntir's environment runs Python {platform.python_version()};"
-            " this release needs 3.11 or later. Stop using Valhuntir until"
-            " setup-sift.sh has run: its tools would start the new code on the old"
-            " Python. Don't restart the gateway or reboot meanwhile."
+            " this release needs a released Python 3.11 or later. Stop using"
+            " Valhuntir until setup-sift.sh has run: its tools would start the new"
+            " code on the old Python. Don't restart the gateway or reboot meanwhile."
             f" Run: {_setup_rerun(manifest)}"
         )
     if state is not None:

@@ -515,9 +515,9 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
         # may already have installed the pulled code into this venv
         why = (
             f"The update stopped. This environment runs Python {probe[1]}, and"
-            " Valhuntir now needs Python 3.11 or later. Stop using Valhuntir until"
-            " setup-sift.sh has run: its tools would start the new code on the old"
-            " Python. Don't restart the gateway or reboot meanwhile."
+            " Valhuntir now needs a released Python 3.11 or later. Stop using"
+            " Valhuntir until setup-sift.sh has run: its tools would start the new"
+            " code on the old Python. Don't restart the gateway or reboot meanwhile."
         )
         run = f"Re-run setup-sift.sh, which sets that up: {rerun}"
     _stop(f"{why} {run}")
