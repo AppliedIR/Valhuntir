@@ -524,13 +524,34 @@ case "$CLIENT" in
         ;;  # Valhuntir's Codex profile, below
     librechat)
         CONFIG_FILE="$DEPLOY_DIR/librechat_mcp.yaml"
+        # LibreChat blocks private addresses by default: allow the gateway's
+        # host:port, as vhir setup client does (IPv6 bracketed, no port: the scheme's)
+        GW_SCHEME=$(printf '%s' "${GATEWAY_URL%%://*}" | tr '[:upper:]' '[:lower:]')
+        GW_HOSTPORT="${GATEWAY_URL#*://}"
+        GW_HOSTPORT="${GW_HOSTPORT%%/*}"
+        GW_HOSTPORT="${GW_HOSTPORT##*@}"
+        case "$GW_HOSTPORT" in
+            \[*) GW_HOST="${GW_HOSTPORT%%]*}"; GW_HOST="${GW_HOST#\[}"
+                GW_PORT="${GW_HOSTPORT#*]}"; GW_PORT="${GW_PORT#:}" ;;
+            *:*) GW_HOST="${GW_HOSTPORT%:*}"; GW_PORT="${GW_HOSTPORT##*:}" ;;
+            *) GW_HOST="$GW_HOSTPORT"; GW_PORT="" ;;
+        esac
+        GW_HOST=$(printf '%s' "${GW_HOST:-localhost}" | tr '[:upper:]' '[:lower:]')
+        if [[ -z "$GW_PORT" ]]; then
+            if [[ "$GW_SCHEME" == "https" ]]; then GW_PORT=443; else GW_PORT=80; fi
+        fi
+        case "$GW_HOST" in
+            *:*) GW_ADDRESS="[$GW_HOST]:$GW_PORT" ;;
+            *) GW_ADDRESS="$GW_HOST:$GW_PORT" ;;
+        esac
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers
         LIBRECHAT_JSON="{
   \"mcpServers\": {
 $MCP_ENTRIES
   },
-  \"interface\": {\"mcpServers\": {\"create\": false}}
+  \"interface\": {\"mcpServers\": {\"create\": false}},
+  \"mcpSettings\": {\"allowedAddresses\": [\"$GW_ADDRESS\"]}
 }"
         (umask 077 && echo "$LIBRECHAT_JSON" > "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE (merge into librechat.yaml)"

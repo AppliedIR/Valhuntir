@@ -431,9 +431,18 @@ switch ($clientType) {
     "codex" { }  # Valhuntir's Codex profile, below
     "librechat" {
         $configPath = Join-Path $deployDir "librechat_mcp.yaml"
+        # LibreChat blocks private addresses by default: allow the gateway's
+        # host:port, as vhir setup client does (IPv6 bracketed, no port: the scheme's)
+        $gatewayUri = [System.Uri]$gatewayUrl
+        $gatewayHost = $gatewayUri.Host.Trim('[', ']')
+        $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers
-        $librechatConfig = @{ mcpServers = $mcpServers; interface = @{ mcpServers = @{ create = $false } } }
+        $librechatConfig = @{
+            mcpServers = $mcpServers
+            interface = @{ mcpServers = @{ create = $false } }
+            mcpSettings = @{ allowedAddresses = @($gatewayAddress) }
+        }
         $librechatConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
         Write-Ok "Written: $configPath (merge into librechat.yaml)"
     }
