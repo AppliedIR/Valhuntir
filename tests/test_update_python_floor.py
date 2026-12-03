@@ -257,18 +257,33 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
 OLDER = json.dumps({"older_update": True})  # an update before 0.6.4.1 handed over
 
 
-def _asked_at(floor):
-    """A hand-over from an update that asked the venv's python against another
-    floor, or (None) said it asked without naming the floor."""
-    data = json.loads(HANDOFF)
-    data.update({"python_checked": True} if floor is None else {"python_floor": floor})
-    return json.dumps(data)
+def _asked(**fields):
+    """A hand-over from an update that says it asked the venv's python: at
+    which floor (python_floor) and with which version of the check
+    (python_check)."""
+    return json.dumps({**json.loads(HANDOFF), **fields})
 
 
 @pytest.mark.parametrize(
     "handoff",
-    [HANDOFF, OLDER, _asked_at("3.10"), _asked_at("3.12"), _asked_at(None)],
-    ids=["0.6.4.1+", "older", "lower-floor", "other-floor", "no-floor"],
+    [
+        HANDOFF,
+        OLDER,
+        _asked(python_floor="3.10", python_check=1),
+        _asked(python_floor="3.12", python_check=1),
+        _asked(python_check=1),
+        _asked(python_floor="3.11", python_check=0),
+        _asked(python_floor="3.11"),
+    ],
+    ids=[
+        "0.6.4.1+",
+        "older",
+        "lower-floor",
+        "other-floor",
+        "no-floor",
+        "lower-check",
+        "no-check",
+    ],
 )
 @pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
 def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
@@ -278,8 +293,8 @@ def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
     code, installs it and hands over (--after-pull, the same pid, holding the
     lock). The pulled code asks the venv's python itself and stops with the
     same step before it installs, redeploys or restarts anything. So it does
-    after an update that asked against a floor other than its own, or didn't
-    say which floor it asked against."""
+    after an update that asked against a floor other than its own or with an
+    older version of the check, or didn't say which."""
     asked = _venv_on(monkeypatch, py)
     _opensearch_in_venv(box)
     before = _tree(box.home / "venv")
@@ -309,14 +324,16 @@ def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
     box, capsys, monkeypatch
 ):
     """This release's update asks before the pull and its hand-over names the
-    floor it asked against: pulled code with that same floor doesn't ask again,
-    so a kept 3.13 venv's line prints once."""
+    floor and the version of the check it asked with: pulled code with that
+    same floor and check doesn't ask again, so a kept 3.13 venv's line prints
+    once."""
     asked = _venv_on(monkeypatch, PY313)
     calls, _ = _update(box, vhir_moves=True)
     execv = [c for c in calls if c[0] == "execv"]
     assert len(execv) == 1, calls
     handoff = execv[0][execv[0].index("--after-pull") + 1]
     assert json.loads(handoff)["python_floor"] == "3.11", handoff
+    assert json.loads(handoff)["python_check"] == 1, handoff
     assert "python_checked" not in json.loads(handoff), handoff
     assert len(asked) == 1, asked
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
