@@ -400,7 +400,8 @@ def _stop_part_way(args) -> NoReturn:
 # --- The venv's Python and ~/.vhir/install.lock -------------------------------
 # Only setup-sift.sh changes the venv's Python. update takes install.lock
 # first and holds it for its whole run, then stops before the fetch when the
-# venv needs setup-sift.sh.
+# venv needs setup-sift.sh. The pulled code an older update hands over to
+# stops the same way: that update never asked.
 
 LOCK_HELD = (
     "Another Valhuntir install or update is running (~/.vhir/install.lock)."
@@ -1233,7 +1234,10 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             "Virtual environment corrupted — python not found."
             f" Re-run: {_setup_rerun(manifest)}"
         )
-    if after_pull is None:  # the process that pulled checked it before the pull
+    # After a hand-over too, before it installs, redeploys or restarts anything,
+    # unless this release's own update asked before the pull: an older update
+    # that pulled this code never asked the venv's python
+    if not _python_checked(after_pull):
         _check_venv_python(manifest, venv)
 
     # Verify uv is available (installed by setup-sift.sh)
@@ -1576,6 +1580,7 @@ def _reexec_after_pull(
             "torch_record": torch_record,
             "human_steps": human_steps.steps(),  # also says the start block printed
             "restart_owed": _RESTART_OWED,
+            "python_checked": True,  # _update asked the venv's python before the pull
         }
     )
     argv = [venv_python, str(script), "update", "--after-pull", handoff]
@@ -1620,6 +1625,17 @@ def _read_handoff(
     if isinstance(data, dict) and isinstance(data.get("pre_update_git"), dict):
         return data["pre_update_git"], record, False
     return _current_heads(repos), "", False
+
+
+def _python_checked(after_pull: str | None) -> bool:
+    """True when the process that handed over is this release's update, which
+    asked the venv's python before the pull. An older update's hand-over says
+    nothing of it, and nor does a run with no hand-over."""
+    try:
+        data = json.loads(after_pull) if after_pull else None
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get("python_checked") is True
 
 
 def _current_heads(repos: list[tuple[str, Path]]) -> dict:

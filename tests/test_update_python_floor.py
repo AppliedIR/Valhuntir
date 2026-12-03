@@ -282,6 +282,24 @@ def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
     assert _refusal(py[1], rerun) in err, err
 
 
+def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
+    box, capsys, monkeypatch
+):
+    """This release's update asks before the pull and says so in its hand-over:
+    the pulled code doesn't ask again, so a kept 3.13 venv's line prints once."""
+    asked = _venv_on(monkeypatch, PY313)
+    calls, _ = _update(box, vhir_moves=True)
+    execv = [c for c in calls if c[0] == "execv"]
+    assert len(execv) == 1, calls
+    handoff = execv[0][execv[0].index("--after-pull") + 1]
+    assert json.loads(handoff)["python_checked"] is True, handoff
+    assert len(asked) == 1, asked
+    monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
+    _update(box, after_pull=handoff)
+    assert len(asked) == 1, asked
+    assert capsys.readouterr().err.count(UNTESTED.format("3.13")) == 1
+
+
 def test_the_re_run_carries_a_custom_tier(box, capsys, monkeypatch):
     _venv_on(monkeypatch, PY310)
     edit = _install(box, tier="custom", torch="gpu", examiner="bob", quoted=False)
