@@ -57,8 +57,8 @@ def _f(observation: str) -> dict:
 
 
 def test_a_run_of_up_to_506_characters_reads_as_the_whole_text_did():
-    """Its first and last 253 characters would cover it, so it is read whole:
-    each value is the one the whole text gives."""
+    """At most two DNS names long, it is read whole: each value is the one
+    the whole text gave."""
     assert _domains(f"seen {LONG} today") == [LONG]
     assert _domains(LONG) == [LONG]
     name = "a" * 236 + ".evil.example.com"  # 253 characters, the DNS limit
@@ -107,6 +107,7 @@ def test_a_domain_across_both_edges_is_read_up_to_506_only(n, want):
 # "." or "-", a shorter name at a cut between two letters): none is given
 PAST = [
     ("-" * 300 + "evil.example.com" + "-" * 300, ["evil.example.com"]),
+    ("-" * 420 + "evil.example.com" + "-" * 200, ["evil.example.com"]),  # 420-436 only
     ("a." * 300 + "evil.example.com", ["a." * 300 + "evil.example.com"]),
     ("-" * 241 + "sub.evil.comxyz" + "-" * 300, []),
     ("-" * 300 + "evil.com" + "-" * 245, ["evil.com"]),
@@ -252,11 +253,11 @@ def test_1_mb_of_506_character_dotted_runs_reads_within_10_s():
 
 # --- the case report-mcp's rows read too -------------------------------------
 
-# Five approved findings: a domain in a URL with a long query; a 253-character
+# Six approved findings: a domain in a URL with a long query; a 253-character
 # name (read) and a 254-character dotted run with no TLD (read by neither); a
 # long dotted run beside a recorded domain; four domains glued to the ends of
-# runs of 254+, as GLUED is; and two glued to the ends of runs past 506, which
-# name nothing
+# runs of 254+, as GLUED is; two glued to the ends of runs past 506, and one
+# deep in the middle of one (its characters 420 to 436), which name nothing
 RUNS = json.loads((FIXTURE / "ioc_domain_runs_case.json").read_text())
 
 
@@ -269,8 +270,10 @@ def test_the_shared_case_holds_the_runs_it_names():
     glued = ["-" * 254 + "dash.", "." * 254 + "dot.", "a" * 300 + "..glued."]
     assert all(g in text for g in [*glued, "lead.example.com" + "-" * 254])
     past = [" " + "-" * 600 + "tail.example.com ", " head.example.org" + "-" * 600]
+    past.append(" " + "-" * 420 + "deep.example.com" + "-" * 200 + " ")
     assert all(g in text for g in past)
-    assert not {"tail.example.com", "head.example.org"} & {*RUNS["list"][TEXT_ONLY]}
+    names = {"tail.example.com", "head.example.org", "deep.example.com"}
+    assert not names & {*RUNS["list"][TEXT_ONLY]}
 
 
 def test_the_shared_case_is_grouped_as_listed():
