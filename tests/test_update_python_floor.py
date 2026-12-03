@@ -353,11 +353,16 @@ def test_a_hand_over_from_a_later_check_at_the_same_floor_isn_t_asked_again(
     box, capsys, monkeypatch
 ):
     """A later release's update that asked with a newer version of the check
-    (python_check 2) at this floor: the pulled code trusts it and doesn't ask."""
+    (python_check 2) at this floor: the pulled code trusts it and doesn't ask.
+    The same box with an older check (0) does ask, and prints the 3.13 line,
+    so the absences below mean the check was skipped."""
     asked = _venv_on(monkeypatch, PY313)
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
+    _update(box, after_pull=_asked(python_floor="3.11", python_check=0))
+    assert asked == [str(box.home / "venv" / "bin" / "python")], asked
+    assert UNTESTED.format("3.13") in capsys.readouterr().err
     _update(box, after_pull=_asked(python_floor="3.11", python_check=2))
-    assert asked == [], asked
+    assert len(asked) == 1, asked
     assert UNTESTED.format("3.13") not in capsys.readouterr().err
 
 
