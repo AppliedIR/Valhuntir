@@ -87,7 +87,7 @@ A LAN examiner who enrolled at the SIFT terminal uses `vhir enrol --name <examin
 
 ## 6. Knowledge index
 
-Knowledge search reads two stores under `~/.vhir/src/sift-mcp/packages/forensic-rag/data/` (or `$RAG_INDEX_DIR` when it is set): the shipped forensic sources in `chroma/`, and your own knowledge-folder documents in `user/`. When one of them can't be used, the AI's knowledge-search replies say what is missing and point here. To see the state yourself:
+Knowledge search reads two stores under `~/.vhir/src/sift-mcp/packages/forensic-rag/data/` (or `$RAG_INDEX_DIR` when it is set): the shipped forensic sources in `chroma/`, and your own knowledge-folder documents in `user/`. To see their state:
 
 ```bash
 ~/.vhir/venv/bin/python -m rag_mcp.status
@@ -105,7 +105,7 @@ Your own documents are kept. Then restart the knowledge-search backend, so it op
 vhir service restart forensic-rag-mcp
 ```
 
-If the download says `Nothing was downloaded or changed`, your own documents' store is broken: follow the next step, then download again. If it says `No usable rag-index release was found for this version: nothing was downloaded.`, no published index matches your installed version: your index and your own documents are as they were, so keep using them, and download again after the next update.
+If the download says `Your documents could not be put in their own store`, followed by `Nothing was downloaded or changed`, your own documents' store needs rebuilding: follow the next step, then download again. If it says `No usable rag-index-* release. Nothing was downloaded or changed.`, GitHub lists no published index release the download can use (one that isn't a prerelease and holds the whole index). That says nothing about your machine: your index and your own documents are as they were, so keep using them, and download again later.
 
 **Your own documents are missing from search, or may be.** Rebuild their store from your knowledge folder:
 
@@ -122,5 +122,3 @@ vhir service restart forensic-rag-mcp
 ```
 
 Delete `user.bad` once search shows your documents again.
-
-**Filtered search results are incomplete.** The AI reports this when it searches with a filter while a refresh or download is still writing the index. Let a running refresh or download finish. If the AI still reports it, run the refresh in the previous step: it completes an update that stopped part way.
