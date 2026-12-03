@@ -189,7 +189,8 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     var = re.search(r"(\$\w+) \| ConvertTo-Json", block)[1]
     want = f"{var}.mcpSettings = @{{ allowedAddresses = @($gatewayAddress) }}"
     assert f"if ($gatewayAllowed) {{ {want} }}" in block, block
-    assert "mcpSettings" not in doc, doc  # only when allowed
+    table = doc.split(" if ($gatewayAllowed)")[0]  # the hashtable literal alone
+    assert "mcpSettings" not in table, doc  # only when allowed
     for line in (
         "$gatewayUri = [System.Uri]$gatewayUrl",
         "$gatewayHost = $gatewayUri.Host.Trim('[', ']')",
