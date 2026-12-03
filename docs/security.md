@@ -53,7 +53,7 @@ Uncataloged tools can execute with basic response envelopes. Catalog enrollment 
 - **Hardcoded denylist**: 20+ dangerous binaries blocked (cmd, powershell, pwsh, wscript, cscript, mshta, rundll32, regsvr32, certutil, bitsadmin, msiexec, bash, wsl, sh, msbuild, installutil, regasm, regsvcs, cmstp, control — including .exe variants)
 - **subprocess.run(shell=False)**: No shell, no command chains
 - **Argument sanitization**: Shell metacharacters, response-file syntax (`@filename`) and dangerous flags are blocked; output flags (`-o`, `--output`, `--csv`, `--json`, `/out`) are allowed, since forensic tools need them
-- **Output directory control**: Zimmerman tool wrappers hardcode the output directory; user-supplied flags cannot override it
+- **Output directory**: in a case, a cataloged tool that has an output flag is given that flag with a folder in the case's `extractions/` only when the command names no output flag (`--csv`, `--json`, `-o`, `--output`, `--mdest` or the tool's own, as a separate argument); an output flag the user gives wins
 
 The installer requires typing `security_hole` (or passing `-AcknowledgeSecurityHole`) as an intentional friction point.
 
