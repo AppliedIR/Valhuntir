@@ -479,6 +479,9 @@ def _setup_rerun(manifest: dict) -> str:
     return " ".join([setup, *(shlex.quote(p) for p in parts)])
 
 
+_PYTHON_FLOOR = (3, 11)  # the hand-over names it, so other code asks again
+
+
 def _check_venv_python(manifest: dict, venv: str) -> None:
     """Stop, changing nothing, unless the venv's python is final and 3.11+
     and no setup-sift.sh rebuild was left unfinished. Each stop names the same
@@ -498,7 +501,7 @@ def _check_venv_python(manifest: dict, venv: str) -> None:
             f"Valhuntir's environment Python ({python}) doesn't run."
             " Nothing was changed."
         )
-    elif probe[0][3] == "final" and tuple(probe[0][:2]) >= (3, 11):
+    elif probe[0][3] == "final" and tuple(probe[0][:2]) >= _PYTHON_FLOOR:
         if tuple(probe[0][:2]) >= (3, 13):  # kept, as setup-sift.sh keeps it
             major, minor = probe[0][:2]
             print(
@@ -1235,8 +1238,8 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             f" Re-run: {_setup_rerun(manifest)}"
         )
     # After a hand-over too, before it installs, redeploys or restarts anything,
-    # unless this release's own update asked before the pull: an older update
-    # that pulled this code never asked the venv's python
+    # unless the update that pulled asked against this code's floor: an older
+    # update never asked the venv's python, and another floor isn't this one
     if not _python_checked(after_pull):
         _check_venv_python(manifest, venv)
 
@@ -1580,7 +1583,8 @@ def _reexec_after_pull(
             "torch_record": torch_record,
             "human_steps": human_steps.steps(),  # also says the start block printed
             "restart_owed": _RESTART_OWED,
-            "python_checked": True,  # _update asked the venv's python before the pull
+            # _update asked the venv's python against this floor before the pull
+            "python_floor": _floor_text(),
         }
     )
     argv = [venv_python, str(script), "update", "--after-pull", handoff]
@@ -1627,15 +1631,20 @@ def _read_handoff(
     return _current_heads(repos), "", False
 
 
+def _floor_text() -> str:
+    return ".".join(str(n) for n in _PYTHON_FLOOR)
+
+
 def _python_checked(after_pull: str | None) -> bool:
-    """True when the process that handed over is this release's update, which
-    asked the venv's python before the pull. An older update's hand-over says
-    nothing of it, and nor does a run with no hand-over."""
+    """True when the process that handed over asked the venv's python before
+    the pull against this code's own floor. An update that asked against
+    another floor, an older update's hand-over and a run with no hand-over
+    leave it to this code to ask."""
     try:
         data = json.loads(after_pull) if after_pull else None
     except ValueError:
         return False
-    return isinstance(data, dict) and data.get("python_checked") is True
+    return isinstance(data, dict) and data.get("python_floor") == _floor_text()
 
 
 def _current_heads(repos: list[tuple[str, Path]]) -> dict:
