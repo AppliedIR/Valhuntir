@@ -141,6 +141,9 @@ SPELLINGS = {
     # the URL Standard's IPv6 parser refuses a leading zero in an IPv4 part, so
     # `new URL` refuses the host: no entry, and the line saying so
     "IPv4 in IPv6, leading zero": ("https://[::ffff:10.0.0.01]:4508", "none"),
+    # colons without brackets: every writer takes the host up to the last colon
+    # ("a:b"), which is no IPv6 address: no entry
+    "colons without brackets": ("https://a:b:4508", "none"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
