@@ -238,9 +238,7 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
     script.write_text(
         "$ErrorActionPreference = 'Stop'\n"
         f"$gatewayUrl = '{gateway}'\n"
-        "$mcpServers = @{}\n"
-        + block
-        + "\n$librechatConfig | ConvertTo-Json -Depth 5\n"
+        "$mcpServers = @{}\n" + block + "\n$librechatConfig | ConvertTo-Json -Depth 5\n"
     )
     r = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
