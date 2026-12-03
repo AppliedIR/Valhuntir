@@ -476,6 +476,37 @@ class TestCmdSetupClient:
         assert "zeltser-ir-writing" in doc["mcpServers"]
         assert "Admin Panel" in capsys.readouterr().out
 
+    @pytest.mark.parametrize(
+        "sift, said",
+        [
+            # a bracketed host that isn't an IPv6 address: some Pythons'
+            # urlparse refuse it, and `new URL` does on any
+            (
+                "http://[::ffff:10.0.0.01]:9",
+                "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)",
+            ),
+            ("http://[::1]:99999", None),  # a port urlparse refuses on every Python
+        ],
+    )
+    def test_librechat_setup_writes_its_file_for_any_bracketed_gateway_url(
+        self, tmp_path, monkeypatch, capsys, sift, said
+    ):
+        """`vhir setup client --client=librechat` reads a bracketed gateway host
+        itself: it writes the file, never a traceback."""
+        monkeypatch.chdir(tmp_path)
+        self._isolate_home(monkeypatch, tmp_path)
+        monkeypatch.setattr(  # no lookup of the host
+            "vhir_cli.commands.client_setup._discover_services", lambda *a, **k: None
+        )
+        args = self._make_args(client="librechat", sift=sift)
+        try:
+            cmd_setup_client(args, {"examiner": "testuser"})
+        except ValueError as e:
+            pytest.fail(f"vhir setup client raised {e!r} for {sift}")
+        assert (tmp_path / "librechat_mcp.yaml").is_file()
+        if said:
+            assert said in capsys.readouterr().err.splitlines()
+
     def test_other_is_refused(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
         self._isolate_home(monkeypatch, tmp_path)

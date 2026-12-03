@@ -138,8 +138,8 @@ SPELLINGS = {
     "0x alone": ("https://0x:4508", "entry"),
     "an empty part": ("https://1..2:4508", "none"),
     "a name, then 0x": ("https://foo.0x:4508", "none"),
-    # the URL Standard's IPv6 parser refuses a leading zero in an IPv4 part;
-    # so do Python's ipaddress and the shells' grammar: no entry, no line
+    # the URL Standard's IPv6 parser refuses a leading zero in an IPv4 part, so
+    # `new URL` refuses the host: no entry, and the line saying so
     "IPv4 in IPv6, leading zero": ("https://[::ffff:10.0.0.01]:4508", "none"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
@@ -190,6 +190,9 @@ READ = {
     "https://1..2:4508": "LibreChat can't use 1..2 as written (not a valid address)",
     "https://foo.0x:4508": (
         "LibreChat can't use foo.0x as written (not a valid address)"
+    ),
+    "https://[::ffff:10.0.0.01]:4508": (
+        "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)"
     ),
 }
 
@@ -490,7 +493,7 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
             assert entries == [LISTED[gateway]], entries
     else:
         assert settings is None, doc
-    written = urlparse(gateway).netloc.lower()
+    written = gateway.split("://", 1)[1].lower()  # its text: some Pythons refuse it
     said = [line for line in err.splitlines() if BY_HAND in line]
     assert len(said) == (1 if want.endswith("by hand") else 0), err
     if said:  # the entry's form, and the host as written where they differ
