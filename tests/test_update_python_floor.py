@@ -88,11 +88,13 @@ HANDOFF = json.dumps(
 
 
 def _refusal(version, rerun):
+    """True before the fetch and after an older update's hand-over alike: that
+    update may already have installed the pulled code into this venv."""
     return (
-        f"This environment runs Python {version}; this release needs Python 3.11"
-        f" or later. Nothing was installed. To finish, run: {rerun}: it moves"
-        " Valhuntir's environment to a private Python 3.12 and keeps your cases"
-        " and settings. Running vhir update again prints this same step."
+        f"The update stopped. This environment runs Python {version}, and"
+        " Valhuntir now needs Python 3.11 or later. Don't restart the gateway"
+        " (or reboot) until setup-sift.sh has run: the gateway would load the new"
+        f" code on the old Python. Re-run setup-sift.sh, which sets that up: {rerun}"
     )
 
 
