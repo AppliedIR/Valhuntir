@@ -784,13 +784,14 @@ def _warn_if_update_incomplete() -> None:
 
         from vhir_cli.commands.update import _setup_rerun
 
-        # this is the new code on the old Python: a restart would load the
-        # gateway on it
+        # this is the new code on the old Python: the gateway starts its
+        # backends on that Python, as needed, with no restart
         run = (
             f"Valhuntir's environment runs Python {platform.python_version()};"
-            " this release needs 3.11 or later. Don't restart the gateway (or"
-            " reboot) until setup-sift.sh has run: the gateway would load the new"
-            f" code on the old Python. Run: {_setup_rerun(manifest)}"
+            " this release needs 3.11 or later. Stop using Valhuntir until"
+            " setup-sift.sh has run: its tools would start the new code on the old"
+            " Python. Don't restart the gateway or reboot meanwhile."
+            f" Run: {_setup_rerun(manifest)}"
         )
     if state is not None:
         pending = state.get("status") == "pending"  # the gateway check didn't pass
