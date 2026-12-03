@@ -437,8 +437,8 @@ switch ($clientType) {
         $gatewayHost = $gatewayUri.Host.Trim('[', ']')
         $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
         # LibreChat's accepted address ranges for an allowedAddresses IP literal
-        # (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
-        # danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03);
+        # (isPrivateIPv4Literal, isPrivateIPv6Literal, 2026-12-03):
+        # https://raw.githubusercontent.com/danny-avila/LibreChat/main/packages/data-provider/src/config.ts;
         # a hostname is listed as it is, and ::ffff: with a dotted IPv4 address (as
         # the URL writes it) is checked as that IPv4 address
         $gatewayIp = $null

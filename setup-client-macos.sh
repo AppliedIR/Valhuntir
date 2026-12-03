@@ -545,8 +545,8 @@ case "$CLIENT" in
             *) GW_ADDRESS="$GW_HOST:$GW_PORT" ;;
         esac
         # LibreChat's accepted address ranges for an allowedAddresses IP literal
-        # (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
-        # danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03);
+        # (isPrivateIPv4Literal, isPrivateIPv6Literal, 2026-12-03):
+        # https://raw.githubusercontent.com/danny-avila/LibreChat/main/packages/data-provider/src/config.ts;
         # a hostname is listed as it is, and ::ffff: with a dotted IPv4 address is
         # checked as that IPv4 address
         GW_ALLOWED=yes

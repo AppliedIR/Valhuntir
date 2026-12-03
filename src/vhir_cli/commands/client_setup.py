@@ -3698,8 +3698,8 @@ _LIBRECHAT_POST_INSTALL = """\
 """
 
 # LibreChat's accepted address ranges for an allowedAddresses IP literal
-# (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
-# danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03)
+# (isPrivateIPv4Literal, isPrivateIPv6Literal, 2026-12-03):
+# https://raw.githubusercontent.com/danny-avila/LibreChat/main/packages/data-provider/src/config.ts
 _LIBRECHAT_PRIVATE = (
     "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
     "192.168.0.0/16", "192.0.0.0/24", "100.64.0.0/10", "198.18.0.0/15", "224.0.0.0/3",
@@ -3719,6 +3719,8 @@ def _librechat_allows(host: str) -> bool:
         return True  # a hostname
     if host.startswith("::ffff:") and "." in host:
         ip = ip.ipv4_mapped
+        if ip is None:  # ::ffff:0:a.b.c.d and the like: not a mapped IPv4 address
+            return False
     return any(ip in ipaddress.ip_network(net) for net in _LIBRECHAT_PRIVATE)
 
 
