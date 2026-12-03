@@ -10,10 +10,17 @@ reads as YAML. Each carries the same `interface` and `mcpSettings` values as
 the Python writer, the one source: the shell scripts' own blocks run in a
 scratch folder and the file loads back, and the Windows block's hashtable is
 read from its text. No other client's file gets either.
+
+One table of gateways, each as written, runs through every writer that can
+run here (Python, the Linux and macOS blocks, and the Windows block under
+pwsh) and expects the same thing of each: an allowedAddresses entry, none, or
+none and one line telling the examiner to allow the address by hand.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 import shutil
@@ -36,7 +43,6 @@ PUBLIC = {
     "IPv4 above 198.18/15": "https://198.20.0.1:4508",
     "IPv4-mapped public": "https://[::ffff:8.8.8.8]:4508",
     "IPv4 below 224": "https://223.255.255.254:4508",
-    "::ffff:0: and a dotted IPv4, not mapped": "https://[::ffff:0:10.0.0.5]:4508",
 }
 # LibreChat's accepted address ranges (packages/data-provider/src/config.ts):
 # one address inside each, the public ones as controls
@@ -62,6 +68,76 @@ ALLOWED = {
 GATEWAYS = {**PUBLIC, **ALLOWED}
 ZELTSER = "https://website-mcp.zeltser.com/mcp"
 STUBS = "ok(){ :; }\ninfo(){ :; }\n"
+PWSH = shutil.which("pwsh")
+WRITERS = ["python", *SCRIPTS, "pwsh"]
+BY_HAND = (
+    "LibreChat can't be set to allow this gateway address automatically,"
+    " so allow it by hand: "
+)
+DOMAINS = "If LibreChat's allowedDomains is set, add "  # domain.ts :328-:365
+# Each gateway as written, and what every writer does with it, by LibreChat's
+# schema (packages/data-provider/src/config.ts) and runtime (packages/api/src/
+# auth/ip.ts) at LibreChat-AI/LibreChat@bb99552a: "entry" when both call the
+# address private, "none" when the runtime doesn't, "by hand" (no entry, and the
+# line) when only the runtime does.
+SPELLINGS = {
+    "::1": ("https://[::1]:4508", "entry"),  # config.ts :371, ip.ts :152
+    "loopback written out": ("https://[0:0:0:0:0:0:0:1]:4508", "entry"),
+    "::": ("https://[::]:4508", "entry"),
+    "mapped, dotted": ("https://[::ffff:10.0.0.5]:4508", "entry"),  # :380, :138
+    "mapped, hex": ("https://[::ffff:a00:5]:4508", "entry"),
+    "mapped public": ("https://[::ffff:8.8.8.8]:4508", "none"),
+    "translated": ("https://[::ffff:0:10.0.0.5]:4508", "entry"),
+    "compatible": ("https://[::a00:5]:4508", "entry"),
+    "compatible public": ("https://[::808:808]:4508", "none"),
+    # ::1:2 is 0.1.0.2 to both: 0/8
+    "compatible, first word under 0x100": ("https://[::1:2]:4508", "entry"),
+    "link-local": ("https://[fe80::1]:4508", "entry"),  # :374-:377, ip.ts :57-:67
+    # both read fc00::/7 from the text: fc::1's first word is 0x00fc
+    "fc by its text": ("https://[fc::1]:4508", "entry"),  # :372, ip.ts :154
+    "public IPv6": ("https://[2001:db8::5]:4508", "none"),
+    # 6to4: config.ts :335/:343 words 2-3 of the text; ip.ts :88-:89 words 2-3
+    "6to4 private": ("https://[2002:a00:5::1]:4508", "entry"),
+    "6to4 public": ("https://[2002:808:808::1]:4508", "none"),
+    "6to4, words 2-3 zero": ("https://[2002::808:808]:4508", "by hand"),
+    "6to4, words 3-8 zero": ("https://[2002:a00::]:4508", "by hand"),
+    # NAT64: config.ts :336 by its text; ip.ts :91-:98 by its words
+    "NAT64 private": ("https://[64:ff9b::a00:5]:4508", "entry"),
+    "NAT64 public": ("https://[64:ff9b::808:808]:4508", "none"),
+    "NAT64 local-use /48": ("https://[64:ff9b:1::a00:5]:4508", "by hand"),
+    "NAT64, word 6 set": ("https://[64:ff9b::1:a00:5]:4508", "none"),
+    # Teredo: config.ts :337 by its text; ip.ts :100-:102 by its words
+    "Teredo, no server": ("https://[2001::f5ff:fffa]:4508", "entry"),
+    "Teredo with a server": (
+        "https://[2001:0:4136:e378:8000:63bf:f5ff:fffa]:4508",
+        "by hand",
+    ),
+    "ISATAP": ("https://[2001:db8::5efe:a00:5]:4508", "by hand"),  # ip.ts :81-:86
+    # a name is taken as written and lifts LibreChat's checks of it, by name and
+    # by what it resolves to: config.ts :451-:453, allowedAddresses.ts :77/:103,
+    # domain.ts :75/:119, agent.ts :64
+    "name": ("https://sift.lab:4508", "entry"),
+    "localhost": ("https://localhost:4508", "entry"),
+    "reserved name": ("https://db:4508", "entry"),
+    "*.local": ("https://gw.local:4508", "entry"),
+    # not dotted IPv4 to LibreChat (config.ts :451): names, as in every writer
+    "number": ("https://10:4508", "entry"),
+    "two numbers": ("https://10.5:4508", "entry"),
+    "hex number": ("https://0x0a000005:4508", "entry"),
+    # LibreChat matches a name without "www." (domain.ts :245), and an entry
+    # exactly (allowedAddresses.ts :142): one with a trailing dot is listed
+    # without it, and the examiner is told to allow it by hand as written
+    "www.": ("https://WWW.Sift.Lab:4508", "entry"),
+    "trailing dot": ("https://gw.local.:4508", "entry, by hand"),
+    "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry, by hand"),
+    "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
+}
+# the entry, where it isn't the host as written
+LISTED = {
+    "https://WWW.Sift.Lab:4508": "sift.lab:4508",
+    "https://gw.local.:4508": "gw.local:4508",
+    "https://10.0.0.5.:4508": "10.0.0.5:4508",
+}
 
 
 def _python_doc(tmp_path: Path, gateway: str) -> dict:
@@ -100,9 +176,24 @@ def _mcp_json_block(script: str) -> str:
     return _between((REPO / script).read_text(), 'MCP_JSON="{', '}"\n') + '}"\n'
 
 
+def _python_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
+    """The Python writer's file for `gateway`, and what it printed on stderr."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        doc = _python_doc(tmp_path, gateway)
+    return doc, err.getvalue()
+
+
 def _script_doc(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str]:
     """Run the script's librechat block for `gateway`; the file
     it writes, loaded and as text."""
+    doc, text, _ = _script_run(tmp_path, script, gateway)
+    return doc, text
+
+
+def _script_run(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str, str]:
+    """Run the script's librechat block for `gateway`; the file it writes,
+    loaded and as text, and what the block printed on stderr."""
     entries = (
         f'    "forensic-mcp": {{"type": "streamable-http", '
         f'"url": "{gateway}/mcp/forensic-mcp"}},\n'
@@ -125,7 +216,7 @@ def _script_doc(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str]:
     )
     assert r.returncode == 0, r.stderr
     text = (out / "librechat_mcp.yaml").read_text()
-    return yaml.safe_load(text), text
+    return yaml.safe_load(text), text, r.stderr
 
 
 @pytest.mark.parametrize("script", SCRIPTS)
@@ -236,40 +327,41 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         '$gatewayAddress = if ($gatewayHost.Contains(":")) '
         '{ "[$($gatewayHost)]:$($gatewayUri.Port)" } '
         'else { "$($gatewayHost):$($gatewayUri.Port)" }',
-        "$gatewayAllowed = -not "
-        "[System.Net.IPAddress]::TryParse($gatewayHost, [ref]$gatewayIp)",
-        "if ($gatewayIp.IsIPv4MappedToIPv6 -and "
-        r"$gatewayUrl -match '\[::ffff:\d{1,3}(\.\d{1,3}){3}\]') "
-        "{ $gatewayIp = $gatewayIp.MapToIPv4() }",
-        "$gatewayAllowed = $b[0] -eq 0 -or $b[0] -eq 10 -or $b[0] -eq 127 -or "
-        "$b[0] -ge 224 -or ($b[0] -eq 169 -and $b[1] -eq 254) -or "
-        "($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or "
-        "($b[0] -eq 192 -and $b[1] -eq 168) -or "
-        "($b[0] -eq 192 -and $b[1] -eq 0 -and $b[2] -eq 0) -or "
-        "($b[0] -eq 100 -and ($b[1] -band 0xC0) -eq 64) -or "
-        "($b[0] -eq 198 -and ($b[1] -band 0xFE) -eq 18)",
-        "$gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or "
-        "$gatewayIp.Equals([System.Net.IPAddress]::IPv6Any) -or "
-        "($b[0] -band 0xFE) -eq 0xFC -or "
-        "($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)",
+        "$lcHost = $gatewayHost.ToLowerInvariant()",
+        "if ($lcHost -match "
+        r"'^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {",
+        "elseif ($lcText -match "
+        "'^(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$') {",
+        "$gatewayAllowed = $lcSchema -and $lcRuntime",
+        "$gatewayByHand = $lcRuntime -and -not $lcSchema",
+        "if ($gatewayByHand) { [Console]::Error.WriteLine(\""
+        + BY_HAND
+        + '$gatewaySaid") }',
+        '[Console]::Error.WriteLine("' + DOMAINS + '$gatewayAddress to it by hand")',
     ):
         assert line in block, (line, block)
     text = (REPO / "setup-client-windows.ps1").read_text()
     assert "mcpSettings" not in _between(text, "$mcpConfig = @{", "}")
 
 
-PWSH = shutil.which("pwsh")
+def test_the_windows_librechat_branch_keeps_the_names_the_windows_test_kit_reads():
+    """The branch sets $gatewayUri, $gatewayAddress, $gatewayAllowed and
+    $librechatConfig, and reads $gatewayUrl and $mcpServers, which the script
+    sets before it."""
+    text = (REPO / "setup-client-windows.ps1").read_text()
+    start = text.index('    "librechat" {')
+    branch = _between(text, '    "librechat" {', "\n    }\n")
+    names = ("$gatewayUri", "$gatewayAddress", "$gatewayAllowed", "$librechatConfig")
+    for name in names:
+        assert re.search(rf"^\s*{re.escape(name)} = ", branch, re.M), name
+    for name in ("$gatewayUrl", "$mcpServers"):
+        assert name in branch, name
+        assert re.search(rf"^{re.escape(name)} = ", text[:start], re.M), name
 
 
-@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
-@pytest.mark.parametrize("gateway", list(GATEWAYS.values()), ids=list(GATEWAYS))
-def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_does(
-    tmp_path, gateway
-):
+def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
     """The Windows block's own lines, from the gateway URL to the hashtable it
-    writes, run under pwsh: its mcpSettings equals the Python writer's, an entry
-    for a hostname or an address in LibreChat's accepted ranges, none for any
-    other IP literal."""
+    writes, run under pwsh for `gateway`: the document, and its stderr."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     start = "$gatewayUri = [System.Uri]$gatewayUrl"
     block = _between(text, start, "$librechatConfig | ConvertTo-Json")
@@ -291,9 +383,66 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
         timeout=120,
     )
     assert r.returncode == 0, r.stdout + r.stderr
-    doc = json.loads(r.stdout)
+    return json.loads(r.stdout), r.stderr
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+@pytest.mark.parametrize("gateway", list(GATEWAYS.values()), ids=list(GATEWAYS))
+def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_does(
+    tmp_path, gateway
+):
+    """Run under pwsh, the Windows block's mcpSettings equals the Python
+    writer's: an entry for a hostname or an address in LibreChat's accepted
+    ranges, none for any other IP literal."""
+    doc, _ = _pwsh_run(tmp_path, gateway)
     assert doc["interface"] == {"mcpServers": {"create": False}}, doc
     python = _python_doc(tmp_path, gateway)
     assert "raised" not in python, python
     want = python.get("mcpSettings")
     assert doc.get("mcpSettings") == want, (doc, want)
+
+
+def _run(tmp_path: Path, writer: str, gateway: str) -> tuple[dict, str]:
+    """One writer's LibreChat file for `gateway`, and what it printed on stderr."""
+    if writer == "python":
+        doc, err = _python_run(tmp_path, gateway)
+        assert "raised" not in doc, doc
+        return doc, err
+    if writer == "pwsh":
+        if PWSH is None:
+            pytest.skip("pwsh is not installed")
+        return _pwsh_run(tmp_path, gateway)
+    doc, _, err = _script_run(tmp_path, writer, gateway)
+    return doc, err
+
+
+@pytest.mark.parametrize(
+    ("gateway", "want"), list(SPELLINGS.values()), ids=list(SPELLINGS)
+)
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
+    tmp_path, writer, gateway, want
+):
+    doc, err = _run(tmp_path, writer, gateway)
+    settings = doc.get("mcpSettings")
+    if want.startswith("entry"):
+        assert settings is not None and list(settings) == ["allowedAddresses"], doc
+        entries = settings["allowedAddresses"]
+        assert len(entries) == 1 and entries[0].endswith(":4508"), entries
+        if gateway in LISTED:
+            assert entries == [LISTED[gateway]], entries
+    else:
+        assert settings is None, doc
+    said = [line for line in err.splitlines() if BY_HAND in line]
+    assert len(said) == (1 if want.endswith("by hand") else 0), err
+    if said:
+        assert said[0].startswith(BY_HAND) and said[0].endswith(":4508"), said
+        if gateway in LISTED:
+            assert said[0] == BY_HAND + urlparse(gateway).netloc.lower(), said
+    # one more line on every run, whatever the address: allowedDomains, which
+    # the writers never touch, is LibreChat's only check when it is set
+    domains = [line for line in err.splitlines() if line.startswith(DOMAINS)]
+    assert len(domains) == 1 and domains[0].endswith(":4508 to it by hand"), err
+    if settings is not None:
+        address = settings["allowedAddresses"][0]
+        assert domains[0] == f"{DOMAINS}{address} to it by hand", domains
