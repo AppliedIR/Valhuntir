@@ -274,6 +274,10 @@ def _asked(**fields):
         _asked(python_check=1),
         _asked(python_floor="3.11", python_check=0),
         _asked(python_floor="3.11"),
+        # a check version that isn't a JSON integer: JSON true is an int to Python
+        _asked(python_floor="3.11", python_check=True),
+        _asked(python_floor="3.11", python_check=1.0),
+        _asked(python_floor="3.11", python_check="1"),
     ],
     ids=[
         "0.6.4.1+",
@@ -283,6 +287,9 @@ def _asked(**fields):
         "no-floor",
         "lower-check",
         "no-check",
+        "true-check",
+        "float-check",
+        "string-check",
     ],
 )
 @pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
@@ -340,6 +347,18 @@ def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
     _update(box, after_pull=handoff)
     assert len(asked) == 1, asked
     assert capsys.readouterr().err.count(UNTESTED.format("3.13")) == 1
+
+
+def test_a_hand_over_from_a_later_check_at_the_same_floor_isn_t_asked_again(
+    box, capsys, monkeypatch
+):
+    """A later release's update that asked with a newer version of the check
+    (python_check 2) at this floor: the pulled code trusts it and doesn't ask."""
+    asked = _venv_on(monkeypatch, PY313)
+    monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
+    _update(box, after_pull=_asked(python_floor="3.11", python_check=2))
+    assert asked == [], asked
+    assert UNTESTED.format("3.13") not in capsys.readouterr().err
 
 
 def test_the_re_run_carries_a_custom_tier(box, capsys, monkeypatch):
