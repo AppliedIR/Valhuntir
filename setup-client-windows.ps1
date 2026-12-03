@@ -437,9 +437,10 @@ switch ($clientType) {
         # the host as written, from the URL's own text ([System.Uri] rewrites some IPv4
         # forms itself), lowercased: no user part, no port, IPv6 without its brackets
         $gatewayHost = ((($gatewayUrl -replace '^[^:/]*://', '') -split '[/?#]')[0] -replace '^.*@', '').ToLowerInvariant()
-        $gatewayHost = if ($gatewayHost.StartsWith('[')) { $gatewayHost.Substring(1).Split(']')[0] } else { $gatewayHost -replace ':[0-9]*$', '' }
+        $gatewayBracketed = $gatewayHost.StartsWith('[')
+        $gatewayHost = if ($gatewayBracketed) { $gatewayHost.Substring(1).Split(']')[0] } else { $gatewayHost -replace ':[0-9]*$', '' }
         if (-not $gatewayHost) { $gatewayHost = 'localhost' }
-        $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
+        $gatewayAddress = if ($gatewayBracketed) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
         $gatewayWritten = $gatewayAddress
         # LibreChat's checks of an allowedAddresses entry, followed step for step: its
         # schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
@@ -495,9 +496,39 @@ switch ($clientType) {
         # the address as LibreChat reads it: an IPv4 host as `new URL` parses it; a name
         # with "www." off (domain.ts :245) and a trailing dot off (an exact match,
         # allowedAddresses.ts :142), which is listed without it and said
+        # brackets around anything but an IPv6 address by the URL Standard's IPv6 parser:
+        # `new URL` refuses the gateway URL. Its grammar, as the Linux and macOS writers
+        # check it: hex words of 1-4 digits, "::" at most once, an IPv4 ending only as
+        # four decimal parts of 0-255 with no leading zero; the zone cut off at "%" first
+        $lcIPv6Grammar = {
+            param($s)
+            $side = '^([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?$'
+            if ($s.Contains('.')) {  # a dotted IPv4 ending: the last two words
+                $at = $s.LastIndexOf(':')
+                if ($at -lt 0) { return $false }
+                if (-not ($s.Substring($at + 1) -match '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$')) { return $false }
+                foreach ($k in 1..4) { if ([int]$Matches[$k] -gt 255) { return $false } }
+                $s = $s.Substring(0, $at) + ':0:0'
+            }
+            $at = $s.IndexOf('::')
+            if ($at -ge 0) {  # "::" once: as many zero words as are missing
+                $head = $s.Substring(0, $at); $tail = $s.Substring($at + 2)
+                if (-not ($head -match $side) -or -not ($tail -match $side)) { return $false }
+                $n = 0
+                if ($head) { $n += $head.Split(':').Count }
+                if ($tail) { $n += $tail.Split(':').Count }
+                return $n -le 7
+            }
+            return ($s -match $side) -and $s.Split(':').Count -eq 8
+        }
         $gatewayDotted = $false
         $gatewayParsed = $true
-        if (-not $gatewayHost.Contains(':') -and (& $lcEndsInNumber $gatewayHost)) {
+        if ($gatewayBracketed) {
+            if (-not (& $lcIPv6Grammar $gatewayHost.Split('%')[0])) {
+                $gatewayParsed = $false
+                [Console]::Error.WriteLine("LibreChat can't use $gatewayHost as written (not a valid address)")
+            }
+        } elseif (-not $gatewayHost.Contains(':') -and (& $lcEndsInNumber $gatewayHost)) {
             $lcCanonical = & $lcIPv4 $gatewayHost
             if ($null -eq $lcCanonical) {
                 $gatewayParsed = $false

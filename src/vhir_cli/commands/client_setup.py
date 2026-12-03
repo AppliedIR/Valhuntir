@@ -3883,10 +3883,45 @@ def _librechat_allows(host: str) -> bool | None:
     return _lc_private_ipv6(address)
 
 
-def _write_librechat_yaml(path: Path, servers: dict) -> None:
-    """Write LibreChat mcpServers YAML snippet with model settings."""
+def _gateway_host_port(url: str) -> tuple[str, int, bool]:
+    """A gateway URL's host, lowercased and without brackets; its port (the
+    scheme's when it has none); and whether the host was bracketed. A
+    bracketed host is read from the URL's own text, as the Linux, macOS and
+    Windows writers read it, whatever urlparse makes of it: some Pythons
+    refuse one that isn't an IPv6 address. urlparse reads any other, and when
+    it refuses the URL (a port it can't read), the text is read instead."""
     from urllib.parse import urlparse
 
+    scheme, _, rest = url.partition("://")
+    default = 443 if scheme.lower() == "https" else 80
+    hostport = re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[2]
+
+    def number(port: str) -> int:
+        if port.isascii() and port.isdigit() and int(port):
+            return int(port)
+        return default
+
+    if hostport.startswith("["):
+        host, _, after = hostport[1:].partition("]")
+        return host.lower(), number(after[1:] if after.startswith(":") else ""), True
+    try:
+        u = urlparse(url)
+        return u.hostname or "localhost", u.port or default, False
+    except ValueError:
+        host, colon, port = hostport.rpartition(":")
+        if not colon:
+            host, port = hostport, ""
+        return host.lower() or "localhost", number(port), False
+
+
+def _whatwg_ipv6_valid(host: str) -> bool:
+    """Whether a bracketed host is an IPv6 address by the URL Standard's IPv6
+    parser, the zone cut off at "%" first as _lc_private_ipv6 cuts it."""
+    return _whatwg_ipv6(host.split("%", 1)[0]) is not None
+
+
+def _write_librechat_yaml(path: Path, servers: dict) -> None:
+    """Write LibreChat mcpServers YAML snippet with model settings."""
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
     addresses: list[str] = []  # host:port of each Valhuntir server (not internet)
     said: list[str] = []  # each line for the examiner, on stderr once
@@ -3894,14 +3929,15 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
         if "url" not in info:  # stdio entries aren't for LibreChat
             continue
         if name not in _INTERNET_MCPS:
-            u = urlparse(info["url"])
-            port = u.port or (443 if u.scheme == "https" else 80)
-            host = u.hostname or "localhost"
-            written = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            host, port, bracketed = _gateway_host_port(info["url"])
+            written = f"[{host}]:{port}" if bracketed else f"{host}:{port}"
             notes: list[str] = []
             dotted = False  # a name ending in a dot: listed without it, and said
-            if ":" in host:
+            if bracketed:
                 canonical: str | None = host
+                if not _whatwg_ipv6_valid(host):  # `new URL` refuses the URL
+                    canonical = None
+                    notes.append(LIBRECHAT_INVALID.format(host=host))
             elif _whatwg_ends_in_a_number(host):  # IPv4, as `new URL` reads it
                 canonical = _whatwg_ipv4(host)
                 if canonical is None:
@@ -3918,7 +3954,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             # no canonical form: `new URL` refuses the gateway URL, so no entry
             allowed = _librechat_allows(canonical) if canonical else False
             address = written
-            if canonical and ":" in canonical:
+            if canonical and bracketed:
                 address = f"[{canonical}]:{port}"
             elif canonical:
                 address = f"{canonical}:{port}"

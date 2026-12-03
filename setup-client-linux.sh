@@ -636,8 +636,9 @@ case "$CLIENT" in
         GW_HOSTPORT="${GATEWAY_URL#*://}"
         GW_HOSTPORT="${GW_HOSTPORT%%/*}"
         GW_HOSTPORT="${GW_HOSTPORT##*@}"
+        GW_BRACKETED=no
         case "$GW_HOSTPORT" in
-            \[*) GW_HOST="${GW_HOSTPORT%%]*}"; GW_HOST="${GW_HOST#\[}"
+            \[*) GW_BRACKETED=yes; GW_HOST="${GW_HOSTPORT%%]*}"; GW_HOST="${GW_HOST#\[}"
                 GW_PORT="${GW_HOSTPORT#*]}"; GW_PORT="${GW_PORT#:}" ;;
             *:*) GW_HOST="${GW_HOSTPORT%:*}"; GW_PORT="${GW_HOSTPORT##*:}" ;;
             *) GW_HOST="$GW_HOSTPORT"; GW_PORT="" ;;
@@ -854,14 +855,22 @@ case "$CLIENT" in
         # the address as written, then as LibreChat reads it: an IPv4 host as `new URL`
         # parses it; a name with "www." off (domain.ts :245) and a trailing dot off (an
         # exact match, allowedAddresses.ts :142), which is listed without it and said
-        case "$GW_HOST" in
-            *:*) GW_WRITTEN="[$GW_HOST]:$GW_PORT" ;;
-            *) GW_WRITTEN="$GW_HOST:$GW_PORT" ;;
-        esac
+        if [[ "$GW_BRACKETED" == yes ]]; then
+            GW_WRITTEN="[$GW_HOST]:$GW_PORT"
+        else
+            GW_WRITTEN="$GW_HOST:$GW_PORT"
+        fi
         GW_ADDRESS="$GW_WRITTEN"
         GW_DOTTED=no
         GW_PARSED=yes
-        if [[ "$GW_HOST" != *:* ]] && lc_ends_in_a_number "$GW_HOST"; then
+        if [[ "$GW_BRACKETED" == yes ]]; then
+            # an IPv6 address by the URL Standard's parser (the zone cut off, as
+            # lc_private_ipv6 cuts it), or `new URL` refuses the gateway URL
+            if ! lc_whatwg_ipv6 "${GW_HOST%%\%*}"; then
+                GW_PARSED=no
+                echo "LibreChat can't use $GW_HOST as written (not a valid address)" >&2
+            fi
+        elif [[ "$GW_HOST" != *:* ]] && lc_ends_in_a_number "$GW_HOST"; then
             if lc_whatwg_ipv4 "$GW_HOST"; then
                 if [[ "$GW_IPV4" != "${GW_HOST%.}" ]]; then
                     echo "LibreChat reads $GW_HOST as $GW_IPV4" >&2
