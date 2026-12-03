@@ -27,7 +27,16 @@ from vhir_cli.commands.client_setup import _write_librechat_yaml
 REPO = Path(__file__).parent.parent
 SCRIPTS = ["setup-client-linux.sh", "setup-client-macos.sh"]
 GATEWAY = "https://10.0.0.5:4508"
-GATEWAYS = [GATEWAY, "https://[FD00::5]:4508", "https://sift.lab"]
+PUBLIC = {
+    "public IPv4": "https://203.0.113.5:4508",
+    "public IPv6": "https://[2001:DB8::5]:4508",
+}
+GATEWAYS = {
+    **PUBLIC,
+    "private IPv4": GATEWAY,
+    "ULA IPv6": "https://[FD00::5]:4508",
+    "hostname, no port": "https://sift.lab",
+}
 ZELTSER = "https://website-mcp.zeltser.com/mcp"
 STUBS = "ok(){ :; }\ninfo(){ :; }\n"
 
@@ -102,16 +111,35 @@ def test_the_librechat_file_has_the_python_writer_s_interface(tmp_path, script):
     assert "interface" not in _mcp_json_block(script)  # no other client's file
 
 
-@pytest.mark.parametrize("gateway", GATEWAYS, ids=["IPv4", "IPv6", "no port"])
+@pytest.mark.parametrize("gateway", list(GATEWAYS.values()), ids=list(GATEWAYS))
 @pytest.mark.parametrize("script", SCRIPTS)
 def test_the_librechat_file_allows_the_gateway_as_the_python_writer_does(
     tmp_path, script, gateway
 ):
-    want = _python_doc(tmp_path, gateway)["mcpSettings"]
+    want = _python_doc(tmp_path, gateway).get("mcpSettings")
     doc, text = _script_doc(tmp_path, script, gateway)
     assert doc.get("mcpSettings") == want, doc
     assert json.loads(text) == doc  # still JSON
     assert "mcpSettings" not in _mcp_json_block(script)  # no other client's file
+
+
+# LibreChat refuses an allowedAddresses entry that is a public IP literal, so a
+# gateway reached by one gets no entry, and with none, no mcpSettings
+@pytest.mark.parametrize("gateway", list(PUBLIC.values()), ids=list(PUBLIC))
+def test_the_python_writer_gives_a_public_ip_gateway_no_allowed_address(
+    tmp_path, gateway
+):
+    doc = _python_doc(tmp_path, gateway)
+    assert "mcpSettings" not in doc, doc
+
+
+@pytest.mark.parametrize("gateway", list(PUBLIC.values()), ids=list(PUBLIC))
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_librechat_file_gives_a_public_ip_gateway_no_allowed_address(
+    tmp_path, script, gateway
+):
+    doc, _ = _script_doc(tmp_path, script, gateway)
+    assert "mcpSettings" not in doc, doc
 
 
 def _ps1(value) -> str:
@@ -150,18 +178,32 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
 ):
     """The address is read from the gateway URL the way the Python writer reads
     it: [System.Uri] gives the scheme's port when the URL has none, and an
-    IPv6 host comes back bracketed."""
+    IPv6 host comes back bracketed. It is listed only for a hostname or a
+    private, loopback or link-local address; a public IP literal gets no
+    mcpSettings, as the Python writer gives it none."""
     settings = _python_doc(tmp_path, GATEWAY)["mcpSettings"]
     assert list(settings) == ["allowedAddresses"], settings
-    want = "mcpSettings = @{ allowedAddresses = @($gatewayAddress) }"
+    for gateway in PUBLIC.values():
+        assert "mcpSettings" not in _python_doc(tmp_path, gateway)
     block, doc = _windows()
-    assert want in doc, block
+    var = re.search(r"(\$\w+) \| ConvertTo-Json", block)[1]
+    want = f"{var}.mcpSettings = @{{ allowedAddresses = @($gatewayAddress) }}"
+    assert f"if ($gatewayAllowed) {{ {want} }}" in block, block
+    assert "mcpSettings" not in doc, doc  # only when allowed
     for line in (
         "$gatewayUri = [System.Uri]$gatewayUrl",
         "$gatewayHost = $gatewayUri.Host.Trim('[', ']')",
         '$gatewayAddress = if ($gatewayHost.Contains(":")) '
         '{ "[$($gatewayHost)]:$($gatewayUri.Port)" } '
         'else { "$($gatewayHost):$($gatewayUri.Port)" }',
+        "$gatewayAllowed = -not "
+        "[System.Net.IPAddress]::TryParse($gatewayHost, [ref]$gatewayIp)",
+        "$gatewayAllowed = $b[0] -eq 10 -or $b[0] -eq 127 -or "
+        "($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or "
+        "($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)",
+        "$gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or "
+        "($b[0] -band 0xFE) -eq 0xFC -or "
+        "($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)",
     ):
         assert line in block, (line, block)
     text = (REPO / "setup-client-windows.ps1").read_text()
