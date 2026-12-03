@@ -431,7 +431,10 @@ switch ($clientType) {
     "codex" { }  # Valhuntir's Codex profile, below
     "librechat" {
         $configPath = Join-Path $deployDir "librechat_mcp.yaml"
-        $mcpConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
+        # interface.mcpServers.create false, as vhir setup client writes it:
+        # users can't add their own MCP servers
+        $librechatConfig = @{ mcpServers = $mcpServers; interface = @{ mcpServers = @{ create = $false } } }
+        $librechatConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
         Write-Ok "Written: $configPath (merge into librechat.yaml)"
     }
     default {

@@ -630,7 +630,15 @@ case "$CLIENT" in
     librechat)
         CONFIG_FILE="$DEPLOY_DIR/librechat_mcp.yaml"
         # Shell installer writes JSON reference; examiner merges into librechat.yaml
-        (umask 077 && echo "$MCP_JSON" > "$CONFIG_FILE")
+        # interface.mcpServers.create false, as vhir setup client writes it:
+        # users can't add their own MCP servers
+        LIBRECHAT_JSON="{
+  \"mcpServers\": {
+$MCP_ENTRIES
+  },
+  \"interface\": {\"mcpServers\": {\"create\": false}}
+}"
+        (umask 077 && echo "$LIBRECHAT_JSON" > "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE (merge into librechat.yaml)"
         ;;
     *)
