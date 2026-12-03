@@ -643,7 +643,8 @@ case "$CLIENT" in
             *:*) GW_HOST="${GW_HOSTPORT%:*}"; GW_PORT="${GW_HOSTPORT##*:}" ;;
             *) GW_HOST="$GW_HOSTPORT"; GW_PORT="" ;;
         esac
-        GW_HOST=$(printf '%s' "${GW_HOST:-localhost}" | tr '[:upper:]' '[:lower:]')
+        if [[ -z "$GW_HOST" && "$GW_BRACKETED" == no ]]; then GW_HOST=localhost; fi  # "[]": none
+        GW_HOST=$(printf '%s' "$GW_HOST" | tr '[:upper:]' '[:lower:]')
         if [[ -z "$GW_PORT" ]]; then
             if [[ "$GW_SCHEME" == "https" ]]; then GW_PORT=443; else GW_PORT=80; fi
         fi

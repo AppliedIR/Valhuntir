@@ -439,7 +439,7 @@ switch ($clientType) {
         $gatewayHost = ((($gatewayUrl -replace '^[^:/]*://', '') -split '[/?#]')[0] -replace '^.*@', '').ToLowerInvariant()
         $gatewayBracketed = $gatewayHost.StartsWith('[')
         $gatewayHost = if ($gatewayBracketed) { $gatewayHost.Substring(1).Split(']')[0] } else { $gatewayHost -replace ':[0-9]*$', '' }
-        if (-not $gatewayHost) { $gatewayHost = 'localhost' }
+        if (-not $gatewayHost -and -not $gatewayBracketed) { $gatewayHost = 'localhost' }  # "[]": none
         $gatewayAddress = if ($gatewayBracketed) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
         $gatewayWritten = $gatewayAddress
         # LibreChat's checks of an allowedAddresses entry, followed step for step: its
