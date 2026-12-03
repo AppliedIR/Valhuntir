@@ -562,7 +562,9 @@ def _resolve_internet_mcps(args, auto: bool) -> tuple[bool, bool]:
     print("\n--- Internet MCPs (public, no auth required) ---")
     print("These connect your LLM client directly to public knowledge servers.")
     print()
-    print("  Zeltser IR Writing   Required for the IR reporting feature")
+    print(
+        "  Zeltser IR Writing   Report-writing guidance (reports are built locally without it)"
+    )
 
     include_mslearn = _prompt_yn(
         "  Microsoft Learn      Search Microsoft docs and code samples",
