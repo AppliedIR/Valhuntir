@@ -544,23 +544,32 @@ case "$CLIENT" in
             *:*) GW_ADDRESS="[$GW_HOST]:$GW_PORT" ;;
             *) GW_ADDRESS="$GW_HOST:$GW_PORT" ;;
         esac
-        # LibreChat refuses a public IP literal in allowedAddresses: list the
-        # gateway only by hostname, or as a private, loopback or link-local address
+        # LibreChat's accepted address ranges for an allowedAddresses IP literal
+        # (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
+        # danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03);
+        # a hostname is listed as it is, and ::ffff: with a dotted IPv4 address is
+        # checked as that IPv4 address
         GW_ALLOWED=yes
+        GW_V4HOST="$GW_HOST"
+        [[ "$GW_HOST" == ::ffff:*.* ]] && GW_V4HOST="${GW_HOST#::ffff:}"
         GW_V4='^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
-        if [[ "$GW_HOST" =~ $GW_V4 ]] && (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 \
+        if [[ "$GW_V4HOST" =~ $GW_V4 ]] && (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 \
                 && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 )); then
             GW_A=${BASH_REMATCH[1]}
             GW_B=${BASH_REMATCH[2]}
+            GW_C=${BASH_REMATCH[3]}
             GW_ALLOWED=no
-            if (( GW_A == 10 || GW_A == 127 || (GW_A == 172 && GW_B >= 16 && GW_B <= 31) \
-                    || (GW_A == 192 && GW_B == 168) || (GW_A == 169 && GW_B == 254) )); then
+            if (( GW_A == 0 || GW_A == 10 || GW_A == 127 || GW_A >= 224 \
+                    || (GW_A == 169 && GW_B == 254) || (GW_A == 172 && GW_B >= 16 && GW_B <= 31) \
+                    || (GW_A == 192 && GW_B == 168) || (GW_A == 192 && GW_B == 0 && GW_C == 0) \
+                    || (GW_A == 100 && GW_B >= 64 && GW_B <= 127) \
+                    || (GW_A == 198 && GW_B >= 18 && GW_B <= 19) )); then
                 GW_ALLOWED=yes
             fi
         elif [[ "$GW_HOST" == *:* ]]; then
             GW_ALLOWED=no
             GW_FIRST="${GW_HOST%%:*}"
-            if [[ "$GW_HOST" == "::1" ]]; then
+            if [[ "$GW_HOST" == "::1" || "$GW_HOST" == "::" ]]; then
                 GW_ALLOWED=yes
             elif [[ "$GW_FIRST" =~ ^[0-9a-f]{1,4}$ ]]; then
                 GW_FIRST=$((16#$GW_FIRST))

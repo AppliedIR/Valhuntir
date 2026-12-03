@@ -436,16 +436,20 @@ switch ($clientType) {
         $gatewayUri = [System.Uri]$gatewayUrl
         $gatewayHost = $gatewayUri.Host.Trim('[', ']')
         $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
-        # LibreChat refuses a public IP literal in allowedAddresses: list the
-        # gateway only by hostname, or as a private, loopback or link-local address
+        # LibreChat's accepted address ranges for an allowedAddresses IP literal
+        # (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
+        # danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03);
+        # a hostname is listed as it is, and ::ffff: with a dotted IPv4 address (as
+        # the URL writes it) is checked as that IPv4 address
         $gatewayIp = $null
         $gatewayAllowed = -not [System.Net.IPAddress]::TryParse($gatewayHost, [ref]$gatewayIp)
         if (-not $gatewayAllowed) {
+            if ($gatewayIp.IsIPv4MappedToIPv6 -and $gatewayUrl -match '\[::ffff:\d{1,3}(\.\d{1,3}){3}\]') { $gatewayIp = $gatewayIp.MapToIPv4() }
             $b = $gatewayIp.GetAddressBytes()
             if ($b.Length -eq 4) {
-                $gatewayAllowed = $b[0] -eq 10 -or $b[0] -eq 127 -or ($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)
+                $gatewayAllowed = $b[0] -eq 0 -or $b[0] -eq 10 -or $b[0] -eq 127 -or $b[0] -ge 224 -or ($b[0] -eq 169 -and $b[1] -eq 254) -or ($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 192 -and $b[1] -eq 0 -and $b[2] -eq 0) -or ($b[0] -eq 100 -and ($b[1] -band 0xC0) -eq 64) -or ($b[0] -eq 198 -and ($b[1] -band 0xFE) -eq 18)
             } else {
-                $gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or ($b[0] -band 0xFE) -eq 0xFC -or ($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)
+                $gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or $gatewayIp.Equals([System.Net.IPAddress]::IPv6Any) -or ($b[0] -band 0xFE) -eq 0xFC -or ($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)
             }
         }
         # interface.mcpServers.create false, as vhir setup client writes it:

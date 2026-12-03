@@ -3697,23 +3697,28 @@ _LIBRECHAT_POST_INSTALL = """\
 
 """
 
-# LibreChat refuses an allowedAddresses entry that is a public IP literal; it
-# takes a hostname, or a private, loopback or link-local address.
+# LibreChat's accepted address ranges for an allowedAddresses IP literal
+# (isPrivateIPv4Literal, isPrivateIPv6Literal: https://raw.githubusercontent.com/
+# danny-avila/LibreChat/main/packages/data-provider/src/config.ts, 2026-12-03)
 _LIBRECHAT_PRIVATE = (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
-    "::1/128", "fc00::/7", "fe80::/10",
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.168.0.0/16", "192.0.0.0/24", "100.64.0.0/10", "198.18.0.0/15", "224.0.0.0/3",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10",
 )  # fmt: skip
 
 
 def _librechat_allows(host: str) -> bool:
     """Whether LibreChat takes `host` in allowedAddresses: a hostname, or an IP
-    literal in a private, loopback or link-local range."""
+    literal in its accepted ranges; ::ffff: and a dotted IPv4 address is
+    checked as that IPv4 address."""
     import ipaddress
 
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return True  # a hostname
+    if host.startswith("::ffff:") and "." in host:
+        ip = ip.ipv4_mapped
     return any(ip in ipaddress.ip_network(net) for net in _LIBRECHAT_PRIVATE)
 
 
