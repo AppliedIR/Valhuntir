@@ -9,7 +9,9 @@ nothing, and says what finishes the update: the lock text, or the
 setup-sift.sh re-run with the install's own choices (never -y). Otherwise it
 holds install.lock for its whole run, across the hand-over to the pulled code.
 A venv on 3.13 or later is kept, as setup-sift.sh keeps it, with setup's line
-saying this release isn't tested on that Python.
+saying this release isn't tested on that Python. The pulled code an older
+update hands over to (--after-pull) asks the venv's python itself and stops
+the same way, before it goes on.
 
 The banner every other vhir command prints names the same setup-sift.sh
 re-run in place of `vhir update` while the interpreter is older than 3.11 or a
@@ -236,6 +238,43 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     assert _held_elsewhere(box.home / ".vhir" / "install.lock")
     # setup-sift.sh finds the PyTorch build and opensearch itself; the box's
     # venv isn't at setup-sift.sh's default, so --venv names it
+    rerun = (
+        f"{box.src}/setup-sift.sh --recommended --examiner=alice"
+        f" --venv={box.home / 'venv'}"
+    )
+    assert _refusal(py[1], rerun) in err, err
+
+
+OLDER = json.dumps({"older_update": True})  # an update before 0.6.4.1 handed over
+
+
+@pytest.mark.parametrize("handoff", [HANDOFF, OLDER], ids=["0.6.4.1+", "older"])
+@pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
+def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
+    box, capsys, monkeypatch, py, handoff
+):
+    """An older vhir's update asks nothing of the venv's python: it pulls this
+    code, installs it and hands over (--after-pull, the same pid, holding the
+    lock). The pulled code asks the venv's python itself and stops with the
+    same step before it installs, redeploys or restarts anything."""
+    asked = _venv_on(monkeypatch, py)
+    _opensearch_in_venv(box)
+    before = _tree(box.home / "venv")
+    lock = box.home / ".vhir" / "install.lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
+    try:
+        calls, exited = _update(
+            box, manifest=_install(box), opensearch=True, after_pull=handoff
+        )
+    finally:
+        os.close(fd)
+    err = capsys.readouterr().err
+    assert exited is not None and exited.code == 1, err
+    assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
+    _changed_nothing(box, calls, before)
+    assert not [c for c in calls if c[:2] == ["systemctl", "--user"]], calls
     rerun = (
         f"{box.src}/setup-sift.sh --recommended --examiner=alice"
         f" --venv={box.home / 'venv'}"
