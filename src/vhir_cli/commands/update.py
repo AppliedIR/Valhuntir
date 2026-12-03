@@ -480,6 +480,9 @@ def _setup_rerun(manifest: dict) -> str:
 
 
 _PYTHON_FLOOR = (3, 11)  # the hand-over names it, so other code asks again
+# The version of _check_venv_python, also in the hand-over: raise it when the
+# check changes, so pulled code asks again after an update's older check
+_PYTHON_CHECK = 1
 
 
 def _check_venv_python(manifest: dict, venv: str) -> None:
@@ -1238,8 +1241,8 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             f" Re-run: {_setup_rerun(manifest)}"
         )
     # After a hand-over too, before it installs, redeploys or restarts anything,
-    # unless the update that pulled asked against this code's floor: an older
-    # update never asked the venv's python, and another floor isn't this one
+    # unless the update that pulled asked against this code's floor with this
+    # check or a later one: an older update never asked the venv's python
     if not _python_checked(after_pull):
         _check_venv_python(manifest, venv)
 
@@ -1583,8 +1586,10 @@ def _reexec_after_pull(
             "torch_record": torch_record,
             "human_steps": human_steps.steps(),  # also says the start block printed
             "restart_owed": _RESTART_OWED,
-            # _update asked the venv's python against this floor before the pull
+            # _update asked the venv's python against this floor, with this
+            # version of the check, before the pull
             "python_floor": _floor_text(),
+            "python_check": _PYTHON_CHECK,
         }
     )
     argv = [venv_python, str(script), "update", "--after-pull", handoff]
@@ -1637,14 +1642,19 @@ def _floor_text() -> str:
 
 def _python_checked(after_pull: str | None) -> bool:
     """True when the process that handed over asked the venv's python before
-    the pull against this code's own floor. An update that asked against
-    another floor, an older update's hand-over and a run with no hand-over
-    leave it to this code to ask."""
+    the pull against this code's own floor, with this check's version or a
+    later one. An update that asked against another floor or with an older
+    check, an older update's hand-over and a run with no hand-over leave it to
+    this code to ask."""
     try:
         data = json.loads(after_pull) if after_pull else None
     except ValueError:
         return False
-    return isinstance(data, dict) and data.get("python_floor") == _floor_text()
+    if not isinstance(data, dict) or data.get("python_floor") != _floor_text():
+        return False
+    check = data.get("python_check")
+    # bool is an int to Python: a True there is no version
+    return type(check) is int and check >= _PYTHON_CHECK
 
 
 def _current_heads(repos: list[tuple[str, Path]]) -> dict:
