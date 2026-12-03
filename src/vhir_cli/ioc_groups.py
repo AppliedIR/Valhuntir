@@ -51,47 +51,26 @@ def _sentence_end(value: str) -> str:
 # The characters a domain match is made of: it never spans any other, so it
 # lies within one run of these. The longest name DNS carries is 253 of them
 # (RFC 1035: 255 octets on the wire). A run of at most two such (506) is read
-# whole; a longer run is not one name: it is read in its leading and trailing
-# 253 characters only, each with the character beyond its inner edge, so a
-# domain wholly within either is found as the whole text finds it. One in its
-# middle, not wholly within 253 characters of an end, is not read
+# whole; a longer run is not read at all, and no part of it: a part is cut
+# from a longer name, and the check never decides from part of a name
 _DOMAIN_RUN = re.compile(r"[A-Za-z0-9.-]+")
-_DNS_NAME_MAX = 253
-_READ_WHOLE = 2 * _DNS_NAME_MAX
+_READ_WHOLE = 2 * 253
 
 
 def _domains(pattern: str, text: str) -> list[str]:
     """re.findall(pattern, text) for the Domain pattern, read one run at a
     time (_DOMAIN_RUN) with the character either side of it, which its \\b
     reads, so each run of at most _READ_WHOLE characters gives the matches the
-    whole text does there. A longer run is read in its first and last
-    _DNS_NAME_MAX characters, each with the character outside the run beside
-    it and the character beyond its inner edge, so its \\b there is the whole
-    text's; no match runs past that edge, and a domain wholly within a piece
-    is given as the whole text gives it. Stated limits: a domain not wholly
-    within one of the two pieces is not read; and where a longer name crosses
-    a piece's inner edge, the piece gives the part of it on its side: at a
-    "." or "-" the part it holds (sub.domain.evil.com cut after "sub." gives
-    domain.evil.com), and between two letters or digits a shorter name, at
-    the head one ending at an earlier TLD, at the tail one starting later
-    in the name. Each run is read in at most two pieces of bounded
-    length, so the time is linear in the text's length: the whole text read
-    at once is quadratic on a long dotted run that never reaches a TLD (every
-    start tries every dot after it)."""
+    whole text does there. A longer run gives none: it names nothing. Each
+    run is read once and at most _READ_WHOLE long, so the time is linear in
+    the text's length: the whole text read at once is quadratic on a long
+    dotted run that never reaches a TLD (every start tries every dot after
+    it)."""
     found = []
     for run in _DOMAIN_RUN.finditer(text):
         start, end = run.span()
         if end - start <= _READ_WHOLE:
             found += re.findall(pattern, text[max(start - 1, 0) : end + 1])
-            continue
-        head, tail = start + _DNS_NAME_MAX, end - _DNS_NAME_MAX
-        # Each piece holds one character past its inner edge, and a lookaround
-        # keeps every match off it: the pattern backs off there as it does in
-        # the whole text
-        found += re.findall(
-            rf"(?:{pattern})(?=[\s\S])", text[max(start - 1, 0) : head + 1]
-        )
-        found += re.findall(rf"(?<=[\s\S])(?:{pattern})", text[tail - 1 : end + 1])
     return found
 
 
