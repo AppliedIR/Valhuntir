@@ -3697,31 +3697,129 @@ _LIBRECHAT_POST_INSTALL = """\
 
 """
 
-# LibreChat's accepted address ranges for an allowedAddresses IP literal
-# (isPrivateIPv4Literal, isPrivateIPv6Literal, 2026-12-03):
-# https://raw.githubusercontent.com/danny-avila/LibreChat/main/packages/data-provider/src/config.ts
-_LIBRECHAT_PRIVATE = (
-    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-    "192.168.0.0/16", "192.0.0.0/24", "100.64.0.0/10", "198.18.0.0/15", "224.0.0.0/3",
-    "::/128", "::1/128", "fc00::/7", "fe80::/10",
-)  # fmt: skip
+# LibreChat's checks of an allowedAddresses entry, followed step for step: its
+# schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
+# runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
+# LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba. An entry is
+# written when both call the address private, and none when the runtime does not;
+# when only the runtime does, none is written and the examiner is told to allow it
+# by hand.
+_LC_IPV4 = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", re.ASCII)
+_LC_EMBEDDED = re.compile(r"(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})")
+LIBRECHAT_BY_HAND = (
+    "LibreChat can't be set to allow this gateway address automatically,"
+    " so allow it by hand: {address}"
+)
+# allowedDomains is the examiner's own setting, never written here: when it is
+# set, LibreChat checks a server against it alone (domain.ts :328-:365)
+LIBRECHAT_DOMAINS = "If LibreChat's allowedDomains is set, add {address} to it by hand"
 
 
-def _librechat_allows(host: str) -> bool:
-    """Whether LibreChat takes `host` in allowedAddresses: a hostname, or an IP
-    literal in its accepted ranges; ::ffff: and a dotted IPv4 address is
-    checked as that IPv4 address."""
+def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
+    """config.ts :312-:327 and ip.ts :22-:54, on the first three octets."""
+    return (
+        a in (0, 10, 127)
+        or (a == 169 and b == 254)
+        or (a == 172 and 16 <= b <= 31)
+        or (a == 192 and b == 168)
+        or (a == 192 and b == 0 and c == 0)
+        or (a == 100 and 64 <= b <= 127)
+        or (a == 198 and b in (18, 19))
+        or a >= 224
+    )
+
+
+def _whatwg_ipv6(address: str) -> tuple[str, list[int]] | None:
+    """`new URL("http://[address]/").hostname` without its brackets (config.ts
+    :366, ip.ts :131): lowercase hex words, the first longest run of two or
+    more zero words as "::"; with its 8 words. None when it isn't IPv6."""
     import ipaddress
 
     try:
-        ip = ipaddress.ip_address(host)
+        packed = ipaddress.IPv6Address(address).packed
     except ValueError:
-        return True  # a hostname
-    if host.startswith("::ffff:") and "." in host:
-        ip = ip.ipv4_mapped
-        if ip is None:  # ::ffff:0:a.b.c.d and the like: not a mapped IPv4 address
-            return False
-    return any(ip in ipaddress.ip_network(net) for net in _LIBRECHAT_PRIVATE)
+        return None
+    words = [int.from_bytes(packed[i : i + 2], "big") for i in range(0, 16, 2)]
+    start, length, i = -1, 1, 0
+    while i < 8:
+        j = i
+        while j < 8 and words[j] == 0:
+            j += 1
+        if j - i > length:
+            start, length = i, j - i
+        i = max(j, i + 1)
+    if start < 0:
+        return ":".join(f"{w:x}" for w in words), words
+    head = ":".join(f"{w:x}" for w in words[:start])
+    tail = ":".join(f"{w:x}" for w in words[start + length :])
+    return f"{head}::{tail}", words
+
+
+def _lc_schema_embedded(value: str) -> bool:
+    """config.ts :334-:359, on the text."""
+    is6to4 = value.startswith("2002:")
+    teredo = value.startswith("2001::")
+    if not (is6to4 or value.startswith("64:ff9b::") or teredo):
+        return False
+    segments = [s for s in value.split(":") if s]
+    pair = segments[1:3] if is6to4 else segments[-2:]
+    if len(pair) != 2:
+        return False
+    hi, lo = int(pair[0], 16), int(pair[1], 16)
+    if teredo:
+        hi, lo = ~hi, ~lo
+    return _lc_private_ipv4((hi >> 8) & 0xFF, hi & 0xFF, (lo >> 8) & 0xFF)
+
+
+def _lc_runtime_transition(words: list[int]) -> bool:
+    """ip.ts :71-:105, on the 8 words."""
+    first, second, third, fourth, fifth, sixth, high, low = words
+    if fifth in (0, 0x200) and sixth == 0x5EFE:  # :81-:86
+        if _lc_private_ipv4(high >> 8, high & 0xFF, low >> 8):
+            return True
+    if first == 0x2002:  # :88-:90
+        return _lc_private_ipv4(second >> 8, second & 0xFF, third >> 8)
+    if first == 0x64 and second == 0xFF9B:  # :91-:99
+        if third == 1:
+            return True
+        if third == fourth == fifth == sixth == 0:
+            return _lc_private_ipv4(high >> 8, high & 0xFF, low >> 8)
+    if first == 0x2001 and second == 0:  # :100-:103
+        return _lc_private_ipv4((~high >> 8) & 0xFF, ~high & 0xFF, (~low >> 8) & 0xFF)
+    return False
+
+
+def _lc_private_ipv6(value: str) -> bool | None:
+    """config.ts :361-:385 and ip.ts :126-:161, the zone cut off at "%" first;
+    None when the runtime calls it private and the schema does not."""
+    parsed = _whatwg_ipv6(value.split("%", 1)[0])
+    if parsed is None:
+        return False
+    value, words = parsed
+    if value in ("::1", "::") or value.startswith(("fc", "fd")):  # the text
+        return True
+    first = value.split(":", 1)[0]
+    if re.fullmatch("[0-9a-f]{1,4}", first) and int(first, 16) & 0xFFC0 == 0xFE80:
+        return True
+    embedded = _LC_EMBEDDED.fullmatch(value)  # mapped, translated, compatible
+    if embedded:
+        hi, lo = int(embedded[1], 16), int(embedded[2], 16)
+        return _lc_private_ipv4(hi >> 8, hi & 0xFF, lo >> 8)
+    schema, runtime = _lc_schema_embedded(value), _lc_runtime_transition(words)
+    return None if runtime and not schema else schema and runtime
+
+
+def _librechat_allows(host: str) -> bool | None:
+    """Whether LibreChat takes `host` in allowedAddresses, the address lowercased
+    (config.ts :407, allowedAddresses.ts :67): a hostname, or an IP literal its
+    checks call private; None when only its runtime does."""
+    address = host.lower()
+    octets = _LC_IPV4.fullmatch(address)
+    if octets:
+        return _lc_private_ipv4(*(int(o) for o in octets.groups()[:3]))
+    if ":" not in address:
+        return True  # a hostname: LibreChat checks what it resolves to
+    return _lc_private_ipv6(address)
 
 
 def _write_librechat_yaml(path: Path, servers: dict) -> None:
@@ -3730,6 +3828,8 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
 
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
     addresses: list[str] = []  # host:port of each Valhuntir server (not internet)
+    by_hand: list[str] = []  # the same, where LibreChat's checks disagree
+    domains: list[str] = []  # every one, for the examiner's allowedDomains
     for name, info in servers.items():
         if "url" not in info:  # stdio entries aren't for LibreChat
             continue
@@ -3737,9 +3837,23 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             u = urlparse(info["url"])
             port = u.port or (443 if u.scheme == "https" else 80)
             host = u.hostname or "localhost"
+            written = ""  # a name with a trailing dot: listed without it, and said
+            if ":" not in host:  # a name or IPv4, as LibreChat's runtime matches it
+                if host.endswith("."):  # an exact match (allowedAddresses.ts :142)
+                    written, host = f"{host}:{port}", host[:-1]
+                if host.startswith("www."):  # domain.ts :245
+                    host = host[4:]
             address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-            if address not in addresses and _librechat_allows(host):
+            allowed = _librechat_allows(host)
+            if allowed and address not in addresses:
                 addresses.append(address)
+            if (allowed is None or (allowed and written)) and address not in by_hand:
+                by_hand.append(address)
+                said = written or address
+                print(LIBRECHAT_BY_HAND.format(address=said), file=sys.stderr)
+            if address not in domains:
+                domains.append(address)
+                print(LIBRECHAT_DOMAINS.format(address=address), file=sys.stderr)
         lines.append(f"  {name}:")
         lines.append(f'    type: "{info["type"]}"')
         lines.append(f'    url: "{info["url"]}"')

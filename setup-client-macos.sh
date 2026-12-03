@@ -540,44 +540,204 @@ case "$CLIENT" in
         if [[ -z "$GW_PORT" ]]; then
             if [[ "$GW_SCHEME" == "https" ]]; then GW_PORT=443; else GW_PORT=80; fi
         fi
+        # a name or IPv4, as LibreChat's runtime matches it: "www." off (domain.ts
+        # :245), and a trailing dot off (an exact match, allowedAddresses.ts :142),
+        # which is listed without it and said
+        GW_AS_WRITTEN=""
+        case "$GW_HOST" in
+            *:*) ;;
+            *)
+                if [[ "$GW_HOST" == *. ]]; then
+                    GW_AS_WRITTEN="$GW_HOST:$GW_PORT"
+                    GW_HOST="${GW_HOST%.}"
+                fi
+                GW_HOST="${GW_HOST#www.}" ;;
+        esac
         case "$GW_HOST" in
             *:*) GW_ADDRESS="[$GW_HOST]:$GW_PORT" ;;
             *) GW_ADDRESS="$GW_HOST:$GW_PORT" ;;
         esac
-        # LibreChat's accepted address ranges for an allowedAddresses IP literal
-        # (isPrivateIPv4Literal, isPrivateIPv6Literal, 2026-12-03):
-        # https://raw.githubusercontent.com/danny-avila/LibreChat/main/packages/data-provider/src/config.ts;
-        # a hostname is listed as it is, and ::ffff: with a dotted IPv4 address is
-        # checked as that IPv4 address
-        GW_ALLOWED=yes
-        GW_V4HOST="$GW_HOST"
-        [[ "$GW_HOST" == ::ffff:*.* ]] && GW_V4HOST="${GW_HOST#::ffff:}"
-        GW_V4='^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
-        if [[ "$GW_V4HOST" =~ $GW_V4 ]] && (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 \
-                && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 )); then
-            GW_A=${BASH_REMATCH[1]}
-            GW_B=${BASH_REMATCH[2]}
-            GW_C=${BASH_REMATCH[3]}
+        # LibreChat's checks of an allowedAddresses entry, followed step for step: its
+        # schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
+        # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
+        # LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba. An entry is
+        # written when both call the address private, and none when the runtime does not;
+        # when only the runtime does, none is written and the examiner is told to allow
+        # it by hand.
+        lc_private_ipv4() {  # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
+            (( $1 == 0 || $1 == 10 || $1 == 127 || ($1 == 169 && $2 == 254) \
+                || ($1 == 172 && $2 >= 16 && $2 <= 31) || ($1 == 192 && $2 == 168) \
+                || ($1 == 192 && $2 == 0 && $3 == 0) || ($1 == 100 && $2 >= 64 && $2 <= 127) \
+                || ($1 == 198 && ($2 == 18 || $2 == 19)) || $1 >= 224 ))
+        }
+        # `new URL("http://[$1]/").hostname` without its brackets (config.ts :366, ip.ts
+        # :131), in GW_IPV6: lowercase hex words, the first longest run of two or more
+        # zero words as "::"; its 8 words in GW_WORDS; returns 1 when it isn't IPv6
+        lc_whatwg_ipv6() {
+            local s=$1 v4 head tail n i j start=-1 length=1 word
+            local side='^([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?$'
+            local dotted='^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+            GW_IPV6=""
+            if [[ "$s" == *.* ]]; then  # a dotted IPv4 ending: the last two words
+                v4="${s##*:}"
+                s="${s%:*}"
+                if [[ ! "$v4" =~ $dotted ]] || (( BASH_REMATCH[1] > 255 || BASH_REMATCH[2] > 255 \
+                        || BASH_REMATCH[3] > 255 || BASH_REMATCH[4] > 255 )); then
+                    return 1
+                fi
+                printf -v v4 '%x:%x' $(( BASH_REMATCH[1] * 256 + BASH_REMATCH[2] )) \
+                    $(( BASH_REMATCH[3] * 256 + BASH_REMATCH[4] ))
+                s="$s:$v4"
+            fi
+            if [[ "$s" == *::* ]]; then  # "::" once: as many zero words as are missing
+                head="${s%%::*}"
+                tail="${s#*::}"
+                [[ "$head" =~ $side && "$tail" =~ $side ]] || return 1
+                n=0
+                if [[ -n "$head" ]]; then v4="${head//[^:]/}"; n=$(( ${#v4} + 1 )); fi
+                if [[ -n "$tail" ]]; then v4="${tail//[^:]/}"; n=$(( n + ${#v4} + 1 )); fi
+                (( n <= 7 )) || return 1
+                s="$head"
+                i=$n
+                while (( i < 8 )); do
+                    if [[ -n "$s" ]]; then s="$s:0"; else s=0; fi
+                    i=$(( i + 1 ))
+                done
+                if [[ -n "$tail" ]]; then s="$s:$tail"; fi
+            else
+                v4="${s//[^:]/}"
+                [[ -n "$s" && "$s" =~ $side && ${#v4} -eq 7 ]] || return 1
+            fi
+            i=0
+            while (( i < 8 )); do
+                word="${s%%:*}"
+                s="${s#*:}"
+                GW_WORDS[i]=$(( 16#$word ))
+                i=$(( i + 1 ))
+            done
+            i=0
+            while (( i < 8 )); do
+                j=$i
+                while (( j < 8 && GW_WORDS[j] == 0 )); do j=$(( j + 1 )); done
+                if (( j - i > length )); then start=$i; length=$(( j - i )); fi
+                if (( j > i )); then i=$j; else i=$(( i + 1 )); fi
+            done
+            i=0
+            while (( i < 8 )); do
+                if (( i == start )); then
+                    if (( i == 0 )); then GW_IPV6="::"; else GW_IPV6="$GW_IPV6:"; fi
+                    i=$(( i + length ))
+                    continue
+                fi
+                printf -v word '%x' "${GW_WORDS[i]}"
+                GW_IPV6="$GW_IPV6$word"
+                if (( i < 7 )); then GW_IPV6="$GW_IPV6:"; fi
+                i=$(( i + 1 ))
+            done
+        }
+        lc_schema_embedded() {  # config.ts :334-:359, on the text
+            local value=$1 kind rest segment hi lo n=0
+            local -a segments
+            case "$value" in
+                2002:*) kind=6to4 ;;
+                64:ff9b::*) kind=nat64 ;;
+                2001::*) kind=teredo ;;
+                *) return 1 ;;
+            esac
+            rest="$value:"
+            while [[ -n "$rest" ]]; do
+                segment="${rest%%:*}"
+                rest="${rest#*:}"
+                if [[ -n "$segment" ]]; then segments[n]=$segment; n=$(( n + 1 )); fi
+            done
+            if [[ "$kind" == 6to4 ]]; then
+                (( n >= 3 )) || return 1
+                hi=$(( 16#${segments[1]} ))
+                lo=$(( 16#${segments[2]} ))
+            else
+                (( n >= 2 )) || return 1
+                hi=$(( 16#${segments[n - 2]} ))
+                lo=$(( 16#${segments[n - 1]} ))
+            fi
+            if [[ "$kind" == teredo ]]; then hi=$(( ~hi )); lo=$(( ~lo )); fi
+            lc_private_ipv4 $(( (hi >> 8) & 0xff )) $(( hi & 0xff )) $(( (lo >> 8) & 0xff ))
+        }
+        lc_runtime_transition() {  # ip.ts :71-:105, on the 8 words in GW_WORDS
+            local first=${GW_WORDS[0]} second=${GW_WORDS[1]} third=${GW_WORDS[2]} \
+                fourth=${GW_WORDS[3]} fifth=${GW_WORDS[4]} sixth=${GW_WORDS[5]} \
+                high=${GW_WORDS[6]} low=${GW_WORDS[7]}
+            if (( (fifth == 0 || fifth == 0x200) && sixth == 0x5efe )) \
+                    && lc_private_ipv4 $(( high >> 8 )) $(( high & 0xff )) $(( low >> 8 )); then
+                return 0  # :81-:86
+            fi
+            if (( first == 0x2002 )); then  # :88-:90
+                lc_private_ipv4 $(( second >> 8 )) $(( second & 0xff )) $(( third >> 8 ))
+                return
+            fi
+            if (( first == 0x64 && second == 0xff9b )); then  # :91-:99
+                if (( third == 1 )); then return 0; fi
+                if (( third == 0 && fourth == 0 && fifth == 0 && sixth == 0 )); then
+                    lc_private_ipv4 $(( high >> 8 )) $(( high & 0xff )) $(( low >> 8 ))
+                    return
+                fi
+            fi
+            if (( first == 0x2001 && second == 0 )); then  # :100-:103
+                lc_private_ipv4 $(( (~high >> 8) & 0xff )) $(( ~high & 0xff )) $(( (~low >> 8) & 0xff ))
+                return
+            fi
+            return 1
+        }
+        # config.ts :361-:385 and ip.ts :126-:161, the zone cut off at "%" first: returns
+        # 0 when both call the address private, 2 when only the runtime does, else 1
+        lc_private_ipv6() {
+            local value first hi lo schema=1 runtime=1
+            local embedded='^(::ffff:(0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$'
+            lc_whatwg_ipv6 "${1%%\%*}" || return 1
+            value="$GW_IPV6"
+            if [[ "$value" == "::1" || "$value" == "::" || "$value" == fc* || "$value" == fd* ]]; then
+                return 0  # the text
+            fi
+            first="${value%%:*}"
+            if [[ "$first" =~ ^[0-9a-f]{1,4}$ ]] && (( (16#$first & 0xffc0) == 0xfe80 )); then
+                return 0
+            fi
+            if [[ "$value" =~ $embedded ]]; then  # mapped, translated, compatible
+                hi=$(( 16#${BASH_REMATCH[3]} ))
+                lo=$(( 16#${BASH_REMATCH[4]} ))
+                lc_private_ipv4 $(( hi >> 8 )) $(( hi & 0xff )) $(( lo >> 8 ))
+                return
+            fi
+            if lc_schema_embedded "$value"; then schema=0; fi
+            if lc_runtime_transition; then runtime=0; fi
+            if (( runtime == 0 && schema != 0 )); then return 2; fi
+            return $(( schema || runtime ))
+        }
+        # the address lowercased as config.ts :407 and allowedAddresses.ts :67 do: a
+        # hostname, or an IP literal LibreChat's checks call private
+        GW_ALLOWED=yes  # a hostname: LibreChat checks what it resolves to
+        GW_V4='^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$'
+        if [[ "$GW_HOST" =~ $GW_V4 ]]; then
             GW_ALLOWED=no
-            if (( GW_A == 0 || GW_A == 10 || GW_A == 127 || GW_A >= 224 \
-                    || (GW_A == 169 && GW_B == 254) || (GW_A == 172 && GW_B >= 16 && GW_B <= 31) \
-                    || (GW_A == 192 && GW_B == 168) || (GW_A == 192 && GW_B == 0 && GW_C == 0) \
-                    || (GW_A == 100 && GW_B >= 64 && GW_B <= 127) \
-                    || (GW_A == 198 && GW_B >= 18 && GW_B <= 19) )); then
+            if lc_private_ipv4 $(( 10#${BASH_REMATCH[1]} )) $(( 10#${BASH_REMATCH[2]} )) \
+                    $(( 10#${BASH_REMATCH[3]} )); then
                 GW_ALLOWED=yes
             fi
         elif [[ "$GW_HOST" == *:* ]]; then
-            GW_ALLOWED=no
-            GW_FIRST="${GW_HOST%%:*}"
-            if [[ "$GW_HOST" == "::1" || "$GW_HOST" == "::" ]]; then
-                GW_ALLOWED=yes
-            elif [[ "$GW_FIRST" =~ ^[0-9a-f]{1,4}$ ]]; then
-                GW_FIRST=$((16#$GW_FIRST))
-                if (( (GW_FIRST & 0xfe00) == 0xfc00 || (GW_FIRST & 0xffc0) == 0xfe80 )); then
-                    GW_ALLOWED=yes
-                fi
-            fi
+            GW_RESULT=0
+            lc_private_ipv6 "$GW_HOST" || GW_RESULT=$?
+            case "$GW_RESULT" in
+                0) GW_ALLOWED=yes ;;
+                2) GW_ALLOWED=no
+                    echo "LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $GW_ADDRESS" >&2 ;;
+                *) GW_ALLOWED=no ;;
+            esac
         fi
+        if [[ "$GW_ALLOWED" == yes && -n "$GW_AS_WRITTEN" ]]; then
+            echo "LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $GW_AS_WRITTEN" >&2
+        fi
+        # allowedDomains is the examiner's own setting, never written here: when it is
+        # set, LibreChat checks a server against it alone (domain.ts :328-:365)
+        echo "If LibreChat's allowedDomains is set, add $GW_ADDRESS to it by hand" >&2
         GW_SETTINGS=""
         if [[ "$GW_ALLOWED" == yes ]]; then
             GW_SETTINGS=",
