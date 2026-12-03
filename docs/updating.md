@@ -105,7 +105,7 @@ Your own documents are kept. Then restart the knowledge-search backend, so it op
 vhir service restart forensic-rag-mcp
 ```
 
-If the download says `Your documents could not be put in their own store`, followed by `Nothing was downloaded or changed`, your own documents' store needs rebuilding: follow the next step, then download again. If it says `No usable rag-index-* release. Nothing was downloaded or changed.`, GitHub lists no published index release the download can use (one that isn't a prerelease and holds the whole index). That says nothing about your machine: your index and your own documents are as they were, so keep using them, and download again later.
+If the download says `Your documents could not be put in their own store`, followed by `Nothing was downloaded or changed`, the message names the cause: fix that, then download again. For example, `RAG_MODEL_NAME is …, but the index is embedded with …` means `RAG_MODEL_NAME` names another model: unset it, or set it to the model the message names. If the cause is your documents' store itself, rebuild it as the next step shows. If it says `No usable rag-index-* release. Nothing was downloaded or changed.`, GitHub lists no published index release the download can use (one that isn't a prerelease and holds the whole index). That says nothing about your machine: your index and your own documents are as they were, so keep using them, and download again later.
 
 **Your own documents are missing from search, or may be.** Rebuild their store from your knowledge folder:
 
