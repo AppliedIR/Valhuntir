@@ -63,12 +63,13 @@ LOCK_TEXT = LOCK_HELD.format("")  # the lock text, whatever re-run it names
 # Each names the install's own setup-sift.sh: in the manifest's source dir,
 # else at setup-sift.sh's default.
 DEFAULT_SETUP = "~/.vhir/src/sift-mcp/setup-sift.sh"
-# The banner prints only when the new code runs on the old Python: a restart
-# then would load the gateway on it
+# The banner prints only when the new code is on the old Python: the gateway
+# starts its backends on that Python, as needed, with no restart
 SETUP_LINE = (
     "Valhuntir's environment runs Python {}; this release needs 3.11 or later."
-    " Don't restart the gateway (or reboot) until setup-sift.sh has run: the"
-    " gateway would load the new code on the old Python. Run: {}"
+    " Stop using Valhuntir until setup-sift.sh has run: its tools would start the"
+    " new code on the old Python. Don't restart the gateway or reboot meanwhile."
+    " Run: {}"
 )
 NO_RUN = (
     "Valhuntir's environment Python ({}) doesn't run. Nothing was changed. Re-run: {}"
@@ -96,9 +97,10 @@ def _refusal(version, rerun):
     update may already have installed the pulled code into this venv."""
     return (
         f"The update stopped. This environment runs Python {version}, and"
-        " Valhuntir now needs Python 3.11 or later. Don't restart the gateway"
-        " (or reboot) until setup-sift.sh has run: the gateway would load the new"
-        f" code on the old Python. Re-run setup-sift.sh, which sets that up: {rerun}"
+        " Valhuntir now needs Python 3.11 or later. Stop using Valhuntir until"
+        " setup-sift.sh has run: its tools would start the new code on the old"
+        " Python. Don't restart the gateway or reboot meanwhile. Re-run"
+        f" setup-sift.sh, which sets that up: {rerun}"
     )
 
 
