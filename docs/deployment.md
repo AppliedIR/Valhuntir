@@ -289,7 +289,7 @@ Claude Desktop is no longer supported: the commands it runs aren't audited, so `
 
 Two external MCPs are configured during client setup:
 
-- **Zeltser IR Writing MCP** (`https://website-mcp.zeltser.com/mcp`) — Required for report generation
+- **Zeltser IR Writing MCP** (`https://website-mcp.zeltser.com/mcp`) — Report-writing guidance (reports are built locally without it)
 - **MS Learn MCP** (`https://learn.microsoft.com/api/mcp`) — Optional, Microsoft documentation search
 
 ## Systemd Service

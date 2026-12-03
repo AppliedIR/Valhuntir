@@ -288,7 +288,7 @@ cases/INC-2026-0219/
 
 ### External Dependencies
 
-- **Zeltser IR Writing MCP** — Required for report generation. Configured automatically by `vhir setup client`. URL: https://website-mcp.zeltser.com/mcp (HTTPS, no auth)
+- **Zeltser IR Writing MCP** — Report-writing guidance (reports are built locally without it). Configured automatically by `vhir setup client`. URL: https://website-mcp.zeltser.com/mcp (HTTPS, no auth)
 
 ## Quick Start
 

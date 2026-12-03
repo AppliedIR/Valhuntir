@@ -11,7 +11,7 @@ All Valhuntir components are assumed to run on a private forensic network:
 - Not exposed to incoming connections from the Internet
 - Not exposed to untrusted systems
 - Protected by firewalls on a trusted network segment
-- Outgoing Internet connections are required for report generation (Zeltser IR Writing MCP) and optionally for threat intelligence (OpenCTI) and documentation (MS Learn MCP)
+- Outgoing Internet connections are used for report-writing guidance (Zeltser IR Writing MCP; reports are built locally without it) and optionally for threat intelligence (OpenCTI, MISP) and documentation (MS Learn MCP).
 
 wintools-mcp must only be installed on dedicated forensic workstations. Never install on personal laptops, production systems, or machines containing data outside the scope of the investigation.
 
