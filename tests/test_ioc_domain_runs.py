@@ -5,17 +5,15 @@ that never reaches a TLD ("a." * n + "invalid"): every start tries every dot
 after it, so `vhir review --iocs` and `vhir report` over a finding holding a
 1 MB one would not finish. Read one run of [A-Za-z0-9.-] at a time: a run of
 at most two DNS names (506 characters) is read whole, so it gives the domains
-the whole text gave there; a longer run is read in its leading and trailing
-253 characters only, each with the character beyond its inner edge, so a
-domain glued to either end or wholly within either is still found as the
-whole text finds it, a longer name across an inner edge gives the part of it
-on that piece's side, and the time is linear in the text. Every run gives
-the domains the whole text gave there in each shape here: in a URL, after a
-backslash, defanged, before a sentence's period, in any letter case the
-pattern reads. report-mcp reads a domain the same way, and its rows read the
-same case (fixtures/ioc_domain_runs_case.json), so every view lists the same
-IOCs. All values are synthetic (example.* domains, and evil.com in the
-shapes the rows name).
+the whole text gave there; a longer run is not read, and no part of it,
+since a part can be cut from a longer name and the check never decides from
+part of a name: it names nothing. The time is linear in the text. Every run
+up to 506 gives the domains the whole text gave there in each shape here: in
+a URL, after a backslash, defanged, before a sentence's period, in any
+letter case the pattern reads. report-mcp reads a domain the same way, and
+its rows read the same case (fixtures/ioc_domain_runs_case.json), so every
+view lists the same IOCs. All values are synthetic (example.* domains, and
+evil.com in the shapes the rows name).
 """
 
 from __future__ import annotations
@@ -96,79 +94,60 @@ def test_a_domain_across_an_edge_of_a_run_up_to_506_reads_as_the_whole_text(text
 
 @pytest.mark.parametrize(("n", "want"), [(505, [ACROSS]), (506, [ACROSS]), (507, [])])
 def test_a_domain_across_both_edges_is_read_up_to_506_only(n, want):
-    """At 507 the two pieces no longer meet: a domain in neither wholly is not
-    read, and neither is the part of it a piece holds."""
+    """At 507 the run is not read, and no part of it."""
     text = "-" * 240 + ACROSS + "-" * (n - 240 - len(ACROSS))
     assert len(text) == n
     assert _domains(text) == want
 
 
-# --- a longer run is read at its two ends only -------------------------------
-
-
-def test_a_run_over_506_characters_is_read_in_its_leading_and_trailing_253():
-    assert _domains("-" * 300 + "evil.example.com" + "-" * 300) == []  # middle
-    run = "a." * 300 + "evil.example.com"  # 616: its trailing 253, from the dot
-    assert run[-253] == "."
-    assert _domains(run) == [run[-252:]]
-
-
-def test_a_match_an_inner_edge_cuts_from_a_longer_word_is_not_given():
-    """A letter or digit beyond the edge: the whole text has no \\b there."""
-    assert _domains("-" * 241 + "sub.evil.comxyz" + "-" * 300) == []  # head
-    # A domain starting where the trailing 253 start, or ending where the
-    # leading 253 end, with a dash beyond the edge, is read
-    assert _domains("-" * 300 + "evil.com" + "-" * 245) == ["evil.com"]
-    assert _domains("-" * 245 + "evil.com" + "-" * 300) == ["evil.com"]
-
-
-def test_a_cut_across_a_longer_name_over_506_gives_the_part_in_the_piece():
-    """The stated limit: a longer name across an inner edge gives the part of
-    it on the piece's side. At a "." or "-" the piece has a \\b the whole text
-    may lack, so it gives what it holds; between two letters it gives a
-    shorter name the text holds (the tail cut inside "domain" gives evil.com),
-    where the whole text gives the longer name, in neither piece wholly."""
-    assert _domains("-" * 300 + ACROSS + "-" * 237) == ["domain.evil.com"]
-    assert _domains("-" * 241 + DOTTED + "-" * 300) == ["sub.evil.com"]
-    assert _domains("-" * 300 + ACROSS + "-" * 240) == ["evil.com"]  # tail
-    # The head cut between two a's gives the name up to an earlier TLD
-    head = "-" * 60 + "evil.com." + "a" * 190 + ".net" + "-" * 300
-    assert _whole(head) == [head[60:263]]
-    assert _domains(head) == ["evil.com"]
-
-
-# A domain wholly within a piece past 506, where the piece's first match runs
-# on to its inner edge: one shape (the head's match runs to ".cc" at the cut,
-# the whole text backs off to evil.com) and its tail twin (the tail's match
-# starts at the cut inside the a's, the whole text starts at the dash)
-WITHIN = [
+# --- a longer run is not read, and no part of it ----------------------------
+# Each shape the rows name past 506, where a piece of the run once gave a
+# domain the whole text gives (a match at either end, wholly within 253 of
+# one), or a part of a longer name cut at a piece's inner edge (the part at a
+# "." or "-", a shorter name at a cut between two letters): none is given
+PAST = [
+    ("-" * 300 + "evil.example.com" + "-" * 300, ["evil.example.com"]),
+    ("a." * 300 + "evil.example.com", ["a." * 300 + "evil.example.com"]),
+    ("-" * 241 + "sub.evil.comxyz" + "-" * 300, []),
+    ("-" * 300 + "evil.com" + "-" * 245, ["evil.com"]),
+    ("-" * 245 + "evil.com" + "-" * 300, ["evil.com"]),
+    ("-" * 300 + ACROSS + "-" * 237, [ACROSS]),
+    ("-" * 241 + DOTTED + "-" * 300, [DOTTED]),
+    ("-" * 300 + ACROSS + "-" * 240, [ACROSS]),
+    (
+        "-" * 60 + "evil.com." + "a" * 190 + ".net" + "-" * 300,
+        ["evil.com." + "a" * 190 + ".net"],
+    ),
     ("evil.com." + "a" * 241 + ".cc" + "x" * 300, ["evil.com"]),
     ("_" + "a" * 300 + "-evil.com" + "-" * 200, ["-evil.com"]),
+    ("-" * 600 + "evil.com", ["evil.com"]),
+    ("." * 600 + "evil.com", ["evil.com"]),
+    ("a" * 600 + "..evil.com", ["evil.com"]),
+    ("evil.com" + "-" * 600, ["evil.com"]),
 ]
 
 
-@pytest.mark.parametrize(("text", "want"), WITHIN)
-def test_a_domain_wholly_within_a_piece_is_read_as_the_whole_text(text, want):
+@pytest.mark.parametrize(("text", "whole"), PAST)
+def test_a_run_over_506_characters_gives_no_domain_nor_part_of_one(text, whole):
+    """`whole` is what the whole text gives: the run gives none of it."""
     assert len(re.search(r"[A-Za-z0-9.-]{507,}", text)[0]) > 506
-    assert _domains(text) == want == _whole(text)
+    assert _whole(text) == whole
+    assert _domains(text) == []
+    assert _domains(f"seen {text} today") == []
 
 
-# The shapes the rows name, and the mirror: a domain glued to a run of 254+, read
-# whole up to 506 and in its ends past it
+# The shapes the rows name, and the mirror: a domain glued to a run of 254 to
+# 506, read whole
 GLUED = [
     "-" * 254 + "evil.com",
     "." * 254 + "evil.com",
     "a" * 300 + "..evil.com",
     "evil.com" + "-" * 254,
-    "-" * 600 + "evil.com",
-    "." * 600 + "evil.com",
-    "a" * 600 + "..evil.com",
-    "evil.com" + "-" * 600,
 ]
 
 
 @pytest.mark.parametrize("text", GLUED)
-def test_a_domain_glued_to_either_end_of_a_long_run_is_read(text):
+def test_a_domain_glued_to_either_end_of_a_run_up_to_506_is_read(text):
     assert _domains(text) == ["evil.com"]
     assert _domains(f"seen {text} today") == ["evil.com"]
 
@@ -273,10 +252,11 @@ def test_1_mb_of_506_character_dotted_runs_reads_within_10_s():
 
 # --- the case report-mcp's rows read too -------------------------------------
 
-# Four approved findings: a domain in a URL with a long query; a 253-character
+# Five approved findings: a domain in a URL with a long query; a 253-character
 # name (read) and a 254-character dotted run with no TLD (read by neither); a
 # long dotted run beside a recorded domain; four domains glued to the ends of
-# runs of 254+, as GLUED is
+# runs of 254+, as GLUED is; and two glued to the ends of runs past 506, which
+# name nothing
 RUNS = json.loads((FIXTURE / "ioc_domain_runs_case.json").read_text())
 
 
@@ -288,6 +268,9 @@ def test_the_shared_case_holds_the_runs_it_names():
     assert RUNS["list"][TEXT_ONLY][0] == names[0]
     glued = ["-" * 254 + "dash.", "." * 254 + "dot.", "a" * 300 + "..glued."]
     assert all(g in text for g in [*glued, "lead.example.com" + "-" * 254])
+    past = [" " + "-" * 600 + "tail.example.com ", " head.example.org" + "-" * 600]
+    assert all(g in text for g in past)
+    assert not {"tail.example.com", "head.example.org"} & {*RUNS["list"][TEXT_ONLY]}
 
 
 def test_the_shared_case_is_grouped_as_listed():
