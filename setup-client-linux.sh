@@ -650,14 +650,43 @@ case "$CLIENT" in
             *:*) GW_ADDRESS="[$GW_HOST]:$GW_PORT" ;;
             *) GW_ADDRESS="$GW_HOST:$GW_PORT" ;;
         esac
+        # LibreChat refuses a public IP literal in allowedAddresses: list the
+        # gateway only by hostname, or as a private, loopback or link-local address
+        GW_ALLOWED=yes
+        GW_V4='^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+        if [[ "$GW_HOST" =~ $GW_V4 ]] && (( BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 \
+                && BASH_REMATCH[3] <= 255 && BASH_REMATCH[4] <= 255 )); then
+            GW_A=${BASH_REMATCH[1]}
+            GW_B=${BASH_REMATCH[2]}
+            GW_ALLOWED=no
+            if (( GW_A == 10 || GW_A == 127 || (GW_A == 172 && GW_B >= 16 && GW_B <= 31) \
+                    || (GW_A == 192 && GW_B == 168) || (GW_A == 169 && GW_B == 254) )); then
+                GW_ALLOWED=yes
+            fi
+        elif [[ "$GW_HOST" == *:* ]]; then
+            GW_ALLOWED=no
+            GW_FIRST="${GW_HOST%%:*}"
+            if [[ "$GW_HOST" == "::1" ]]; then
+                GW_ALLOWED=yes
+            elif [[ "$GW_FIRST" =~ ^[0-9a-f]{1,4}$ ]]; then
+                GW_FIRST=$((16#$GW_FIRST))
+                if (( (GW_FIRST & 0xfe00) == 0xfc00 || (GW_FIRST & 0xffc0) == 0xfe80 )); then
+                    GW_ALLOWED=yes
+                fi
+            fi
+        fi
+        GW_SETTINGS=""
+        if [[ "$GW_ALLOWED" == yes ]]; then
+            GW_SETTINGS=",
+  \"mcpSettings\": {\"allowedAddresses\": [\"$GW_ADDRESS\"]}"
+        fi
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers
         LIBRECHAT_JSON="{
   \"mcpServers\": {
 $MCP_ENTRIES
   },
-  \"interface\": {\"mcpServers\": {\"create\": false}},
-  \"mcpSettings\": {\"allowedAddresses\": [\"$GW_ADDRESS\"]}
+  \"interface\": {\"mcpServers\": {\"create\": false}}$GW_SETTINGS
 }"
         (umask 077 && echo "$LIBRECHAT_JSON" > "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE (merge into librechat.yaml)"

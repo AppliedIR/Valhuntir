@@ -436,13 +436,25 @@ switch ($clientType) {
         $gatewayUri = [System.Uri]$gatewayUrl
         $gatewayHost = $gatewayUri.Host.Trim('[', ']')
         $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
+        # LibreChat refuses a public IP literal in allowedAddresses: list the
+        # gateway only by hostname, or as a private, loopback or link-local address
+        $gatewayIp = $null
+        $gatewayAllowed = -not [System.Net.IPAddress]::TryParse($gatewayHost, [ref]$gatewayIp)
+        if (-not $gatewayAllowed) {
+            $b = $gatewayIp.GetAddressBytes()
+            if ($b.Length -eq 4) {
+                $gatewayAllowed = $b[0] -eq 10 -or $b[0] -eq 127 -or ($b[0] -eq 172 -and ($b[1] -band 0xF0) -eq 16) -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 169 -and $b[1] -eq 254)
+            } else {
+                $gatewayAllowed = $gatewayIp.Equals([System.Net.IPAddress]::IPv6Loopback) -or ($b[0] -band 0xFE) -eq 0xFC -or ($b[0] -eq 0xFE -and ($b[1] -band 0xC0) -eq 0x80)
+            }
+        }
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers
         $librechatConfig = @{
             mcpServers = $mcpServers
             interface = @{ mcpServers = @{ create = $false } }
-            mcpSettings = @{ allowedAddresses = @($gatewayAddress) }
         }
+        if ($gatewayAllowed) { $librechatConfig.mcpSettings = @{ allowedAddresses = @($gatewayAddress) } }
         $librechatConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
         Write-Ok "Written: $configPath (merge into librechat.yaml)"
     }

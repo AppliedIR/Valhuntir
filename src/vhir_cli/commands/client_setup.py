@@ -3697,6 +3697,25 @@ _LIBRECHAT_POST_INSTALL = """\
 
 """
 
+# LibreChat refuses an allowedAddresses entry that is a public IP literal; it
+# takes a hostname, or a private, loopback or link-local address.
+_LIBRECHAT_PRIVATE = (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+    "::1/128", "fc00::/7", "fe80::/10",
+)  # fmt: skip
+
+
+def _librechat_allows(host: str) -> bool:
+    """Whether LibreChat takes `host` in allowedAddresses: a hostname, or an IP
+    literal in a private, loopback or link-local range."""
+    import ipaddress
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return True  # a hostname
+    return any(ip in ipaddress.ip_network(net) for net in _LIBRECHAT_PRIVATE)
+
 
 def _write_librechat_yaml(path: Path, servers: dict) -> None:
     """Write LibreChat mcpServers YAML snippet with model settings."""
@@ -3712,7 +3731,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             port = u.port or (443 if u.scheme == "https" else 80)
             host = u.hostname or "localhost"
             address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-            if address not in addresses:
+            if address not in addresses and _librechat_allows(host):
                 addresses.append(address)
         lines.append(f"  {name}:")
         lines.append(f'    type: "{info["type"]}"')
