@@ -355,15 +355,22 @@ def test_a_hand_over_from_a_later_check_at_the_same_floor_isn_t_asked_again(
     """A later release's update that asked with a newer version of the check
     (python_check 2) at this floor: the pulled code trusts it and doesn't ask.
     The same box with an older check (0) does ask, and prints the 3.13 line,
-    so the absences below mean the check was skipped."""
+    so the absences below mean the check was skipped. Both go on to the end
+    with the same commands: the check runs none (its probe is a stand-in)."""
     asked = _venv_on(monkeypatch, PY313)
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
-    _update(box, after_pull=_asked(python_floor="3.11", python_check=0))
+    older, later = (_asked(python_floor="3.11", python_check=n) for n in (0, 2))
+    first, exited = _update(box, after_pull=older)
+    err = capsys.readouterr().err
+    assert exited is None, err
     assert asked == [str(box.home / "venv" / "bin" / "python")], asked
-    assert UNTESTED.format("3.13") in capsys.readouterr().err
-    _update(box, after_pull=_asked(python_floor="3.11", python_check=2))
+    assert UNTESTED.format("3.13") in err
+    calls, exited = _update(box, after_pull=later)
+    err = capsys.readouterr().err
+    assert exited is None, err
+    assert calls == first, calls
     assert len(asked) == 1, asked
-    assert UNTESTED.format("3.13") not in capsys.readouterr().err
+    assert UNTESTED.format("3.13") not in err
 
 
 def test_the_re_run_carries_a_custom_tier(box, capsys, monkeypatch):
