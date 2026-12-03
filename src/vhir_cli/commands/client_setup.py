@@ -3713,6 +3713,10 @@ LIBRECHAT_BY_HAND = (
 # allowedDomains is the examiner's own setting, never written here: when it is
 # set, LibreChat checks a server against it alone (domain.ts :328-:365)
 LIBRECHAT_DOMAINS = "If LibreChat's allowedDomains is set, add {address} to it by hand"
+# a gateway host the URL Standard's "IPv4 parser" reads as another address, or
+# refuses, as `new URL` does when LibreChat connects
+LIBRECHAT_READS = "LibreChat reads {written} as {canonical}"
+LIBRECHAT_INVALID = "LibreChat can't use {host} as written (not a valid address)"
 
 
 def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
@@ -3727,6 +3731,59 @@ def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
         or (a == 198 and b in (18, 19))
         or a >= 224
     )
+
+
+def _whatwg_ipv4_number(part: str) -> int | None:
+    """The URL Standard's "IPv4 number parser": "0x" or "0X" first is hex, "0"
+    first octal, else decimal; None for failure."""
+    if not part:
+        return None
+    radix = 10
+    if part[:2] in ("0x", "0X"):
+        part, radix = part[2:], 16
+    elif len(part) > 1 and part[0] == "0":
+        part, radix = part[1:], 8
+    if not part:
+        return 0
+    if any(c not in "0123456789abcdef"[:radix] for c in part.lower()):
+        return None
+    return int(part, radix)
+
+
+def _whatwg_ends_in_a_number(host: str) -> bool:
+    """The URL Standard's "ends in a number checker": a host it says yes to is
+    parsed as IPv4, any other as a domain."""
+    parts = host.split(".")
+    if parts[-1] == "":
+        if len(parts) == 1:
+            return False
+        parts.pop()
+    last = parts[-1]
+    if last and all(c in "0123456789" for c in last):
+        return True
+    return _whatwg_ipv4_number(last) is not None
+
+
+def _whatwg_ipv4(host: str) -> str | None:
+    """The URL Standard's "IPv4 parser", serialized as `new URL(...).hostname`
+    gives it: dotted decimal; None for failure (the URL doesn't parse)."""
+    parts = host.split(".")
+    if parts[-1] == "" and len(parts) > 1:
+        parts.pop()
+    if len(parts) > 4:
+        return None
+    numbers: list[int] = []
+    for part in parts:
+        number = _whatwg_ipv4_number(part)
+        if number is None:
+            return None
+        numbers.append(number)
+    if any(n > 255 for n in numbers[:-1]) or numbers[-1] >= 256 ** (5 - len(numbers)):
+        return None
+    ipv4 = numbers[-1]
+    for i, n in enumerate(numbers[:-1]):
+        ipv4 += n * 256 ** (3 - i)
+    return ".".join(str(ipv4 >> shift & 0xFF) for shift in (24, 16, 8, 0))
 
 
 def _whatwg_ipv6(address: str) -> tuple[str, list[int]] | None:
@@ -3828,8 +3885,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
 
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
     addresses: list[str] = []  # host:port of each Valhuntir server (not internet)
-    by_hand: list[str] = []  # the same, said to allow by hand
-    domains: list[str] = []  # every one, for the examiner's allowedDomains
+    said: list[str] = []  # each line for the examiner, on stderr once
     for name, info in servers.items():
         if "url" not in info:  # stdio entries aren't for LibreChat
             continue
@@ -3837,23 +3893,43 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             u = urlparse(info["url"])
             port = u.port or (443 if u.scheme == "https" else 80)
             host = u.hostname or "localhost"
-            written = ""  # a name with a trailing dot: listed without it, and said
-            if ":" not in host:  # a name or IPv4, as LibreChat's runtime matches it
-                if host.endswith("."):  # an exact match (allowedAddresses.ts :142)
-                    written, host = f"{host}:{port}", host[:-1]
-                if host.startswith("www."):  # domain.ts :245
-                    host = host[4:]
-            address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
-            allowed = _librechat_allows(host)
+            written = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            notes: list[str] = []
+            dotted = False  # a name ending in a dot: listed without it, and said
+            if ":" in host:
+                canonical: str | None = host
+            elif _whatwg_ends_in_a_number(host):  # IPv4, as `new URL` reads it
+                canonical = _whatwg_ipv4(host)
+                if canonical is None:
+                    notes.append(LIBRECHAT_INVALID.format(host=host))
+                elif canonical != (host[:-1] if host.endswith(".") else host):
+                    read = LIBRECHAT_READS.format(written=host, canonical=canonical)
+                    notes.append(read)
+            else:  # a name, as LibreChat's runtime matches it
+                canonical = host
+                if canonical.endswith("."):  # an exact match (allowedAddresses.ts :142)
+                    dotted, canonical = True, canonical[:-1]
+                if canonical.startswith("www."):  # domain.ts :245
+                    canonical = canonical[4:]
+            # no canonical form: `new URL` refuses the gateway URL, so no entry
+            allowed = _librechat_allows(canonical) if canonical else False
+            address = written
+            if canonical and ":" in canonical:
+                address = f"[{canonical}]:{port}"
+            elif canonical:
+                address = f"{canonical}:{port}"
             if allowed and address not in addresses:
                 addresses.append(address)
-            if (allowed is None or (allowed and written)) and address not in by_hand:
-                by_hand.append(address)
-                said = written or address
-                print(LIBRECHAT_BY_HAND.format(address=said), file=sys.stderr)
-            if address not in domains:
-                domains.append(address)
-                print(LIBRECHAT_DOMAINS.format(address=address), file=sys.stderr)
+            if allowed is None or (allowed and dotted):
+                shown = address
+                if address != written:
+                    shown = f"{address} (you wrote {written})"
+                notes.append(LIBRECHAT_BY_HAND.format(address=shown))
+            notes.append(LIBRECHAT_DOMAINS.format(address=address))
+            for note in notes:
+                if note not in said:
+                    said.append(note)
+                    print(note, file=sys.stderr)
         lines.append(f"  {name}:")
         lines.append(f'    type: "{info["type"]}"')
         lines.append(f'    url: "{info["url"]}"')

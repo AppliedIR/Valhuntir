@@ -434,16 +434,13 @@ switch ($clientType) {
         # LibreChat blocks private addresses by default: allow the gateway's
         # host:port, as vhir setup client does (IPv6 bracketed, no port: the scheme's)
         $gatewayUri = [System.Uri]$gatewayUrl
-        $gatewayHost = $gatewayUri.Host.Trim('[', ']')
-        # a name or IPv4, as LibreChat's runtime matches it: "www." off (domain.ts
-        # :245), and a trailing dot off (an exact match, allowedAddresses.ts :142),
-        # which is listed without it and said
-        $gatewayAsWritten = ''
-        if (-not $gatewayHost.Contains(':')) {
-            if ($gatewayHost.EndsWith('.')) { $gatewayAsWritten = "$($gatewayHost):$($gatewayUri.Port)"; $gatewayHost = $gatewayHost.Substring(0, $gatewayHost.Length - 1) }
-            if ($gatewayHost.StartsWith('www.', 'OrdinalIgnoreCase')) { $gatewayHost = $gatewayHost.Substring(4) }
-        }
+        # the host as written, from the URL's own text ([System.Uri] rewrites some IPv4
+        # forms itself), lowercased: no user part, no port, IPv6 without its brackets
+        $gatewayHost = ((($gatewayUrl -replace '^[^:/]*://', '') -split '[/?#]')[0] -replace '^.*@', '').ToLowerInvariant()
+        $gatewayHost = if ($gatewayHost.StartsWith('[')) { $gatewayHost.Substring(1).Split(']')[0] } else { $gatewayHost -replace ':[0-9]*$', '' }
+        if (-not $gatewayHost) { $gatewayHost = 'localhost' }
         $gatewayAddress = if ($gatewayHost.Contains(":")) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
+        $gatewayWritten = $gatewayAddress
         # LibreChat's checks of an allowedAddresses entry, followed step for step: its
         # schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
         # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
@@ -453,11 +450,76 @@ switch ($clientType) {
         # it by hand.
         # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
         $lcPrivateIPv4 = { param($o1, $o2, $o3) $o1 -eq 0 -or $o1 -eq 10 -or $o1 -eq 127 -or ($o1 -eq 169 -and $o2 -eq 254) -or ($o1 -eq 172 -and $o2 -ge 16 -and $o2 -le 31) -or ($o1 -eq 192 -and $o2 -eq 168) -or ($o1 -eq 192 -and $o2 -eq 0 -and $o3 -eq 0) -or ($o1 -eq 100 -and $o2 -ge 64 -and $o2 -le 127) -or ($o1 -eq 198 -and ($o2 -eq 18 -or $o2 -eq 19)) -or $o1 -ge 224 }
+        # the URL Standard's "IPv4 number parser": "0x" or "0X" first is hex, "0" first
+        # octal, else decimal; $null for failure. Past 15 significant digits it is over
+        # 2^32, which the IPv4 parser refuses anyway.
+        $lcNumber = {
+            param($part)
+            if (-not $part) { return $null }
+            $radix = 10; $digits = '^[0-9]+$'
+            if ($part -cmatch '^0[xX]') { $part = $part.Substring(2); $radix = 16; $digits = '^[0-9a-fA-F]+$' }
+            elseif ($part.Length -gt 1 -and $part[0] -eq '0') { $part = $part.Substring(1); $radix = 8; $digits = '^[0-7]+$' }
+            if (-not $part) { return [long]0 }
+            if ($part -notmatch $digits) { return $null }
+            $part = $part.TrimStart('0')
+            if (-not $part) { return [long]0 }
+            if ($part.Length -gt 15) { return ([long]1 -shl 40) }
+            return [Convert]::ToInt64($part, $radix)
+        }
+        # the URL Standard's "ends in a number checker"
+        $lcEndsInNumber = {
+            param($name)
+            if ($name.EndsWith('.')) { $name = $name.Substring(0, $name.Length - 1) }
+            $last = $name.Split('.')[-1]
+            ($last -match '^[0-9]+$') -or ($null -ne (& $lcNumber $last))
+        }
+        # the URL Standard's "IPv4 parser", as `new URL` serializes it: dotted decimal;
+        # $null for failure (the URL doesn't parse)
+        $lcIPv4 = {
+            param($name)
+            if ($name.EndsWith('.')) { $name = $name.Substring(0, $name.Length - 1) }
+            $parts = $name.Split('.')
+            if ($parts.Count -gt 4) { return $null }
+            $numbers = @()
+            foreach ($part in $parts) {
+                $number = & $lcNumber $part
+                if ($null -eq $number) { return $null }
+                $numbers += [long]$number
+            }
+            for ($i = 0; $i -lt $numbers.Count - 1; $i++) { if ($numbers[$i] -gt 255) { return $null } }
+            if ($numbers[-1] -ge ([long]1 -shl (8 * (5 - $numbers.Count)))) { return $null }
+            $ipv4 = $numbers[-1]
+            for ($i = 0; $i -lt $numbers.Count - 1; $i++) { $ipv4 += ($numbers[$i] -shl (8 * (3 - $i))) }
+            '{0}.{1}.{2}.{3}' -f (($ipv4 -shr 24) -band 255), (($ipv4 -shr 16) -band 255), (($ipv4 -shr 8) -band 255), ($ipv4 -band 255)
+        }
+        # the address as LibreChat reads it: an IPv4 host as `new URL` parses it; a name
+        # with "www." off (domain.ts :245) and a trailing dot off (an exact match,
+        # allowedAddresses.ts :142), which is listed without it and said
+        $gatewayDotted = $false
+        $gatewayParsed = $true
+        if (-not $gatewayHost.Contains(':') -and (& $lcEndsInNumber $gatewayHost)) {
+            $lcCanonical = & $lcIPv4 $gatewayHost
+            if ($null -eq $lcCanonical) {
+                $gatewayParsed = $false
+                [Console]::Error.WriteLine("LibreChat can't use $gatewayHost as written (not a valid address)")
+            } else {
+                $lcBare = if ($gatewayHost.EndsWith('.')) { $gatewayHost.Substring(0, $gatewayHost.Length - 1) } else { $gatewayHost }
+                if ($lcCanonical -cne $lcBare) { [Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical") }
+                $gatewayHost = $lcCanonical
+                $gatewayAddress = "$($gatewayHost):$($gatewayUri.Port)"
+            }
+        } elseif (-not $gatewayHost.Contains(':')) {
+            if ($gatewayHost.EndsWith('.')) { $gatewayDotted = $true; $gatewayHost = $gatewayHost.Substring(0, $gatewayHost.Length - 1) }
+            if ($gatewayHost.StartsWith('www.', 'Ordinal')) { $gatewayHost = $gatewayHost.Substring(4) }
+            $gatewayAddress = "$($gatewayHost):$($gatewayUri.Port)"
+        }
         $gatewayIp = $null
         $gatewayByHand = $false
         $gatewayAllowed = $true  # a hostname: LibreChat checks what it resolves to
         $lcHost = $gatewayHost.ToLowerInvariant()  # as config.ts :407 and allowedAddresses.ts :67 do
-        if ($lcHost -match '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {
+        if (-not $gatewayParsed) {
+            $gatewayAllowed = $false  # `new URL` refuses the gateway URL
+        } elseif ($lcHost -match '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {
             $gatewayAllowed = & $lcPrivateIPv4 ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])
         } elseif ($lcHost.Contains(':')) {
             $gatewayAllowed = $false
@@ -506,8 +568,8 @@ switch ($clientType) {
                 }
             }
         }
-        $gatewaySaid = $gatewayAddress
-        if ($gatewayAllowed -and $gatewayAsWritten) { $gatewayByHand = $true; $gatewaySaid = $gatewayAsWritten }
+        if ($gatewayAllowed -and $gatewayDotted) { $gatewayByHand = $true }
+        $gatewaySaid = if ($gatewayAddress -ceq $gatewayWritten) { $gatewayAddress } else { "$gatewayAddress (you wrote $gatewayWritten)" }
         if ($gatewayByHand) { [Console]::Error.WriteLine("LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $gatewaySaid") }
         # allowedDomains is the examiner's own setting, never written here: when it is
         # set, LibreChat checks a server against it alone (domain.ts :328-:365)
