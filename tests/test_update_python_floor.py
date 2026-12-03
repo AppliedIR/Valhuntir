@@ -256,7 +256,19 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
 OLDER = json.dumps({"older_update": True})  # an update before 0.6.4.1 handed over
 
 
-@pytest.mark.parametrize("handoff", [HANDOFF, OLDER], ids=["0.6.4.1+", "older"])
+def _asked_at(floor):
+    """A hand-over from an update that asked the venv's python against another
+    floor, or (None) said it asked without naming the floor."""
+    data = json.loads(HANDOFF)
+    data.update({"python_checked": True} if floor is None else {"python_floor": floor})
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize(
+    "handoff",
+    [HANDOFF, OLDER, _asked_at("3.10"), _asked_at("3.12"), _asked_at(None)],
+    ids=["0.6.4.1+", "older", "lower-floor", "other-floor", "no-floor"],
+)
 @pytest.mark.parametrize("py", [PY310, PY311RC], ids=["3.10.12", "3.11.0rc1"])
 def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
     box, capsys, monkeypatch, py, handoff
@@ -264,7 +276,9 @@ def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
     """An older vhir's update asks nothing of the venv's python: it pulls this
     code, installs it and hands over (--after-pull, the same pid, holding the
     lock). The pulled code asks the venv's python itself and stops with the
-    same step before it installs, redeploys or restarts anything."""
+    same step before it installs, redeploys or restarts anything. So it does
+    after an update that asked against a floor other than its own, or didn't
+    say which floor it asked against."""
     asked = _venv_on(monkeypatch, py)
     _opensearch_in_venv(box)
     before = _tree(box.home / "venv")
@@ -293,14 +307,16 @@ def test_the_pulled_code_asks_the_venv_itself_before_it_goes_on(
 def test_this_release_s_hand_over_says_it_asked_and_isn_t_asked_again(
     box, capsys, monkeypatch
 ):
-    """This release's update asks before the pull and says so in its hand-over:
-    the pulled code doesn't ask again, so a kept 3.13 venv's line prints once."""
+    """This release's update asks before the pull and its hand-over names the
+    floor it asked against: pulled code with that same floor doesn't ask again,
+    so a kept 3.13 venv's line prints once."""
     asked = _venv_on(monkeypatch, PY313)
     calls, _ = _update(box, vhir_moves=True)
     execv = [c for c in calls if c[0] == "execv"]
     assert len(execv) == 1, calls
     handoff = execv[0][execv[0].index("--after-pull") + 1]
-    assert json.loads(handoff)["python_checked"] is True, handoff
+    assert json.loads(handoff)["python_floor"] == "3.11", handoff
+    assert "python_checked" not in json.loads(handoff), handoff
     assert len(asked) == 1, asked
     monkeypatch.setenv("VHIR_INSTALL_LOCK_PID", str(os.getpid()))
     _update(box, after_pull=handoff)
