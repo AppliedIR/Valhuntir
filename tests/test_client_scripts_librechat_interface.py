@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -31,10 +32,17 @@ PUBLIC = {
     "public IPv4": "https://203.0.113.5:4508",
     "public IPv6": "https://[2001:DB8::5]:4508",
 }
+# one address inside each network LibreChat takes, the public ones as controls
 GATEWAYS = {
     **PUBLIC,
     "private IPv4": GATEWAY,
+    "private IPv4 172.16/12": "https://172.20.1.5:4508",
+    "private IPv4 192.168/16": "https://192.168.1.20:4508",
+    "loopback IPv4": "https://127.0.0.2:4508",
+    "link-local IPv4": "https://169.254.10.5:4508",
     "ULA IPv6": "https://[FD00::5]:4508",
+    "loopback IPv6": "https://[::1]:4508",
+    "link-local IPv6": "https://[fe80::5]:4508",
     "hostname, no port": "https://sift.lab",
 }
 ZELTSER = "https://website-mcp.zeltser.com/mcp"
@@ -209,3 +217,44 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         assert line in block, (line, block)
     text = (REPO / "setup-client-windows.ps1").read_text()
     assert "mcpSettings" not in _between(text, "$mcpConfig = @{", "}")
+
+
+PWSH = shutil.which("pwsh")
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is not installed")
+@pytest.mark.parametrize("gateway", list(GATEWAYS.values()), ids=list(GATEWAYS))
+def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_does(
+    tmp_path, gateway
+):
+    """The Windows block's own lines, from the gateway URL to the hashtable it
+    writes, run under pwsh: its mcpSettings equals the Python writer's, an entry
+    for a hostname or a private, loopback or link-local address, none for a
+    public IP literal."""
+    text = (REPO / "setup-client-windows.ps1").read_text()
+    start = "$gatewayUri = [System.Uri]$gatewayUrl"
+    block = _between(text, start, "$librechatConfig | ConvertTo-Json")
+    script = tmp_path / "librechat.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$gatewayUrl = '{gateway}'\n"
+        "$mcpServers = @{}\n"
+        + block
+        + "\n$librechatConfig | ConvertTo-Json -Depth 5\n"
+    )
+    r = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        env={
+            "HOME": str(tmp_path / "home"),
+            "PATH": "/usr/bin:/bin",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads(r.stdout)
+    assert doc["interface"] == {"mcpServers": {"create": False}}, doc
+    want = _python_doc(tmp_path, gateway).get("mcpSettings")
+    assert doc.get("mcpSettings") == want, (doc, want)
