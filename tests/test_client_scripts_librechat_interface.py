@@ -144,6 +144,8 @@ SPELLINGS = {
     # colons without brackets: every writer takes the host up to the last colon
     # ("a:b"), which is no IPv6 address: no entry
     "colons without brackets": ("https://a:b:4508", "none"),
+    # brackets with nothing in them: no IPv6 address, and never localhost
+    "empty brackets": ("https://[]:4508", "none"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
@@ -197,6 +199,7 @@ READ = {
     "https://[::ffff:10.0.0.01]:4508": (
         "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)"
     ),
+    "https://[]:4508": "LibreChat can't use  as written (not a valid address)",
 }
 
 
