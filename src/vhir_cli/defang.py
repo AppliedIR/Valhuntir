@@ -193,23 +193,23 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
             continue
         name = not (_SCHEME.match(v) or _IPV4.fullmatch(v))  # a URL, read or not
         whole = re.compile(r"(?<![\w.-])" + re.escape(v) + r"(?![\w-]|\.[\w-])", re.I)
-        parts, fparts, done, start = [], [], 0, 0
+        spans: list[list[int]] = []  # [start, end] of each span to defang
         while at >= 0:
             # the whole text, so the lookarounds see past the IOC
             m = whole.match(text, at)
-            new = one(m, name) if m else None
-            if m and new != m.group(0):
-                if at < done:  # it starts inside the one before: one span
-                    del parts[-1], fparts[-1]
-                    at, new = start, _defanged(text[start : m.end()])
+            if m and one(m, name) != m.group(0):
+                if spans and at < spans[-1][1]:  # inside the one before: one span
+                    spans[-1][1] = max(spans[-1][1], m.end())
                 else:
-                    parts.append(text[done:at])
-                    fparts.append(folded[done:at])
-                parts.append(new)
-                fparts.append(_folded(new))
-                start, done = at, m.end()
+                    spans.append([at, m.end()])
             at = folded.find(key, (m.start() if m else at) + 1)
-        if parts:
+        if spans:  # each span defanged once, after the scan: linear in the text
+            parts, fparts, done = [], [], 0
+            for start, end in spans:
+                new = _defanged(text[start:end])
+                parts += [text[done:start], new]
+                fparts += [folded[done:start], _folded(new)]
+                done = end
             text = "".join(parts) + text[done:]
             folded = "".join(fparts) + folded[done:]
     return text
