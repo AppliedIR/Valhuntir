@@ -1,24 +1,28 @@
 """Each installer uses a gateway URL as written or refuses it, and never prints
 it garbled.
 
-An address with a control character (in the shell installers, a byte that isn't
-part of a UTF-8 character too) is refused before any client file is written,
-and shown escaped. A join reply whose address the shell installers can't read
-(a "\\" or a '"' in it) isn't used: the address joined through is. config.yaml
-gives the URL back exactly. A URL's text is printed as it is: a "\\" in it is
-never read as an escape. The shell and Windows installers' own lines run here,
-with curl or Invoke-WebRequest a stand-in that answers the join; the Python
-installer runs with a stand-in for its gateway probe.
+An address with a control character, or with what isn't a character (a byte
+that isn't part of a UTF-8 character, a lone surrogate, U+FFFE or U+FFFF), is
+refused before any client file is written, and shown escaped. Every installer
+takes the same join replies: one whose address holds a "\\", a '"' or such a
+character isn't used, and the address joined through is. config.yaml gives the
+URL back exactly. A URL's text is printed as it is: a "\\" in it is never read
+as an escape. The shell and Windows installers' own lines run here, with curl or
+Invoke-WebRequest a stand-in that answers the join; the Python installer runs
+with stand-ins for its gateway probe and for the join's POST.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import shutil
 import socket
 import subprocess
+import sys
 import types
 from pathlib import Path
 
@@ -46,27 +50,53 @@ REFUSED = {
     ),
     "a C1 control in the path": (f"{SIFT}/a\x9bb", f"{SIFT}/a\\x9bb"),
 }
-# a lone byte 0x9b, as Python holds an argument's (or the environment's) byte
-# that isn't part of a UTF-8 character: the shell installers get the byte
+# bytes that aren't UTF-8, each as Python holds an argument's (or the
+# environment's) byte that isn't part of a UTF-8 character (U+DC80-U+DCFF): the
+# shell installers get the bytes themselves. Windows gets no such text.
 LONE = {
     "a lone C1 byte in the path": (f"{SIFT}/a\U0000dc9bb", f"{SIFT}/a\\x9bb"),
     "a lone C1 byte in the userinfo": (
         "https://u\U0000dc9bb@sift.lab:4508",
         "https://u\\x9bb@sift.lab:4508",
     ),
+    # "/" in two bytes, an overlong form
+    "an overlong form": (f"{SIFT}/a\U0000dcc0\U0000dcafb", f"{SIFT}/a\\xc0\\xafb"),
+    # U+D800 encoded, which no UTF-8 text holds
+    "an encoded surrogate": (
+        f"{SIFT}/a\U0000dced\U0000dca0\U0000dc80b",
+        f"{SIFT}/a\\xed\\xa0\\x80b",
+    ),
+    "past U+10FFFF": (
+        f"{SIFT}/a\U0000dcf4\U0000dc90\U0000dc80\U0000dc80b",
+        f"{SIFT}/a\\xf4\\x90\\x80\\x80b",
+    ),
+    "an F5 byte": (f"{SIFT}/a\U0000dcf5b", f"{SIFT}/a\\xf5b"),
 }
+# U+FFFE, which isn't a character and which YAML parsers refuse: the shell
+# installers show its bytes, the others the code point
+NONCHARACTER = f"{SIFT}/a\U0000fffeb"
+NONCHARACTER_SHOWN = {
+    "python": f"{SIFT}/a\\xfffeb",
+    "pwsh": f"{SIFT}/a\\xfffeb",
+    **dict.fromkeys(SCRIPTS, f"{SIFT}/a\\xef\\xbf\\xbeb"),
+}
+FOUR_BYTES = f"{SIFT}/a\N{GRINNING FACE}b"  # one character, in four bytes
 # join replies no installer takes the address of, as the reply's JSON text: the
-# shell installers' sed can't decode an escape, and the Windows one, which does,
-# refuses what it decodes to: a "\", a '"', a control character, or a lone
-# surrogate (text that isn't a character). Each falls back to the address joined.
+# shell installers' sed decodes no escape but "\/", and the Windows and Python
+# installers, which decode them all, refuse what they decode to: a "\", a '"', a
+# control character, or what isn't a character. Each falls back to the address
+# joined through.
 BS = "\\"
 UNREADABLE = {
     "a backslash": f'"https://other.invalid:4508/a{BS}{BS}b"',
     "a quote": f'"https://u:p{BS}"q@other.invalid:4508"',
     "an escaped tab": f'"https://other.invalid:4508/a{BS}u0009b"',
     "a lone surrogate": f'"https://other.invalid:4508/a{BS}ud800b"',
+    "an escaped noncharacter": f'"https://other.invalid:4508/a{BS}uffffb"',
+    "a noncharacter": '"https://other.invalid:4508/a\U0000ffffb"',
 }
-JOINERS = [*SCRIPTS, "pwsh"]
+WRITERS = [*SCRIPTS, "pwsh", "python"]
+WARN = {"python": "WARNING: "}  # each other writer's is "[WARN] "
 # a '"' in the userinfo and a "\" in the path: config.yaml gives each back
 GATEWAYS = {
     "a quote in the userinfo": 'https://u:p"q@sift.lab:4508',
@@ -246,8 +276,48 @@ def test_the_shell_installers_take_characters_past_ascii_whole(tmp_path, script)
     assert "can't" not in run.said and UTF8 in run.said, run
 
 
-def _join(tmp_path: Path, writer: str, body: str):
+def _printed(run) -> tuple[str, str]:
+    """What `run()` printed on stdout and stderr, held as text: unlike pytest's
+    capture, which encodes it, this holds a lone surrogate too."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        run()
+    return out.getvalue(), err.getvalue()
+
+
+def _python_join(tmp_path: Path, monkeypatch, body: str):
+    """`vhir join --sift SIFT`, its POST a stand-in that answers with `body`
+    (decoded as requests decodes it), in an empty home: as _sh_join gives
+    them, the gateway URL the one config.yaml holds."""
+    from vhir_cli.commands import join
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(join.Path, "home", staticmethod(lambda: home))
+    monkeypatch.setattr(join, "_find_ca_cert", lambda: None)
+    answer = types.SimpleNamespace(status_code=200, json=lambda: json.loads(body))
+    never = type("Never", (Exception,), {})
+    requests = types.SimpleNamespace(
+        post=lambda *a, **k: answer,
+        exceptions=types.SimpleNamespace(SSLError=never, ConnectionError=never),
+    )
+    monkeypatch.setitem(sys.modules, "requests", requests)
+    args = argparse.Namespace(
+        sift=SIFT, code="ABCD-1234", wintools=False, ca_cert=None, skip_setup=True
+    )
+    out, err = _printed(lambda: join.cmd_join(args, {}))
+    config = home / ".vhir" / "config.yaml"
+    url = _yaml(config.read_text()).get("gateway_url", "") if config.exists() else ""
+    return types.SimpleNamespace(
+        said=out + err, code=0, url=url, called=True, home=home
+    )
+
+
+def _join(tmp_path: Path, writer: str, body: str, monkeypatch):
     """The writer's join, answered with `body`."""
+    if writer == "python":
+        return _python_join(tmp_path, monkeypatch, body)
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
@@ -264,29 +334,82 @@ def answering():
 
 
 @pytest.mark.parametrize("address", list(UNREADABLE.values()), ids=list(UNREADABLE))
-@pytest.mark.parametrize("writer", JOINERS)
+@pytest.mark.parametrize("writer", WRITERS)
 def test_every_installer_falls_back_from_a_join_reply_it_can_t_take(
-    tmp_path, writer, address
+    tmp_path, monkeypatch, writer, address
 ):
     """The same reply body for each: the real reply goes through the shell
-    scripts' own sed and the Windows script's ConvertFrom-Json, and each falls
-    back to the address joined through, with the one line saying so and no
-    character of the reply's printed raw."""
-    run = _join(tmp_path, writer, _body(address))
+    scripts' own sed, the Windows script's ConvertFrom-Json and `vhir join`'s
+    json, and each falls back to the address joined through, with the one line
+    saying so and no character of the reply's printed raw."""
+    run = _join(tmp_path, writer, _body(address), monkeypatch)
     said = [ln for ln in run.said.splitlines() if UNREAD in ln]
     assert len(said) == 1, run.said
-    assert said[0].startswith(f"[WARN] {UNREAD}") and said[0].endswith(JOINED), said
-    assert not re.search(r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff]", said[0])
+    head = WARN.get(writer, "[WARN] ") + UNREAD
+    assert said[0].startswith(head) and said[0].endswith(JOINED), said
+    raw = r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff\U0000fffe\U0000ffff]"
+    assert not re.search(raw, said[0]), said
     assert run.code == 0 and run.url == SIFT, run
 
 
-@pytest.mark.parametrize("writer", JOINERS)
-def test_every_installer_uses_a_join_reply_s_clean_address_that_answers(
-    tmp_path, writer, answering
+# join replies every installer takes the address of: the gateway's address that
+# answers, written plainly, with each "/" escaped as "\/" (which JSON allows),
+# and with a character past ASCII in it, written raw
+USED = {
+    "plain": lambda gateway: (json.dumps(gateway), gateway),
+    "escaped slashes": lambda gateway: (
+        json.dumps(gateway).replace("/", "\\/"),
+        gateway,
+    ),
+    "a raw e-acute": lambda gateway: (
+        json.dumps(f"{gateway}/caf\xe9", ensure_ascii=False),
+        f"{gateway}/caf\xe9",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", list(USED))
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_uses_a_join_reply_s_address_that_answers(
+    tmp_path, monkeypatch, writer, kind, answering
 ):
-    run = _join(tmp_path, writer, _body(json.dumps(answering)))
-    assert run.code == 0 and run.url == answering, run
+    address, url = USED[kind](answering)
+    run = _join(tmp_path, writer, _body(address), monkeypatch)
     assert UNREAD not in run.said, run.said
+    assert run.code == 0 and run.url == url, run
+
+
+def _setup(tmp_path: Path, writer: str, gateway: str, laptop):
+    """The writer's setup for `gateway`, up to its join (the Python installer's
+    probe), the join's reply giving `gateway` back: what it printed, and
+    whether it went on to the gateway."""
+    if writer == "python":
+        out, err = _remote(gateway)
+        return out + err, bool(laptop.asked)
+    if writer == "pwsh":
+        if PWSH is None:
+            pytest.skip("pwsh is not installed")
+        run = _ps1_join(tmp_path, gateway, reply=gateway)
+    else:
+        run = _sh_join(tmp_path, writer, gateway, reply=gateway)
+    return run.said, run.called
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_refuses_a_noncharacter_before_anything(
+    tmp_path, laptop, writer
+):
+    said, went_on = _setup(tmp_path, writer, NONCHARACTER, laptop)
+    assert not went_on, said
+    refusal = REFUSAL.format(NONCHARACTER_SHOWN[writer])
+    assert any(line.endswith(refusal) for line in said.splitlines()), said
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_takes_a_four_byte_character(tmp_path, laptop, writer):
+    said, went_on = _setup(tmp_path, writer, FOUR_BYTES, laptop)
+    assert went_on and "can't be used" not in said, said
+    assert FOUR_BYTES in said, said
 
 
 @pytest.mark.parametrize("script", SCRIPTS)
@@ -391,7 +514,9 @@ def laptop(tmp_path, monkeypatch):
     return types.SimpleNamespace(home=home, asked=asked)
 
 
-def _remote(sift: str) -> None:
+def _remote(sift: str) -> tuple[str, str]:
+    """`vhir setup client --remote` for `sift`, which stops (refused, or at the
+    probe no gateway answers): what it printed on stdout and stderr."""
     args = argparse.Namespace(
         client="claude-code",
         sift=sift,
@@ -408,8 +533,11 @@ def _remote(sift: str) -> None:
         uninstall=False,
         ask_user_files=False,
     )
-    with pytest.raises(SystemExit):
-        cs.cmd_setup_client(args, {"examiner": "steve"})
+    def run():
+        with pytest.raises(SystemExit):
+            cs.cmd_setup_client(args, {"examiner": "steve"})
+
+    return _printed(run)
 
 
 @pytest.mark.parametrize(
@@ -418,17 +546,15 @@ def _remote(sift: str) -> None:
     ids=list({**REFUSED, **LONE}),
 )
 def test_the_python_installer_refuses_a_control_character_before_anything(
-    laptop, capsys, gateway, shown
+    laptop, gateway, shown
 ):
-    _remote(gateway)
-    said = capsys.readouterr()
-    assert f"ERROR: {REFUSAL.format(shown)}" in said.err.splitlines(), said
+    out, err = _remote(gateway)
+    assert f"ERROR: {REFUSAL.format(shown)}" in err.splitlines(), (out, err)
     assert laptop.asked == [] and list(laptop.home.iterdir()) == [], laptop
-    assert gateway not in said.out + said.err, said
+    assert gateway not in out + err, (out, err)
 
 
-def test_the_python_installer_prints_a_url_s_text_as_written(laptop, capsys):
-    _remote(PRINTABLE)
-    said = capsys.readouterr()
-    assert f"Connecting to {PRINTABLE} ..." in said.out, said
-    assert "\x1b" not in said.out + said.err, said
+def test_the_python_installer_prints_a_url_s_text_as_written(laptop):
+    out, err = _remote(PRINTABLE)
+    assert f"Connecting to {PRINTABLE} ..." in out, (out, err)
+    assert "\x1b" not in out + err, (out, err)

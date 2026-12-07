@@ -40,10 +40,16 @@ function Write-Ok    { param([string]$Msg) Write-Host "[OK] $Msg" -ForegroundCol
 function Write-Warn  { param([string]$Msg) Write-Host "[WARN] $Msg" -ForegroundColor Yellow }
 function Write-Err   { param([string]$Msg) Write-Host "[ERROR] $Msg" -ForegroundColor Red }
 # $Text for the console: each control character (C0, DEL, C1) escaped as \t, \n,
-# \r or \xNN, and a lone surrogate (text that isn't a character) as \xNNNN
+# \r or \xNN, and what isn't a character (a lone surrogate, U+FFFE, U+FFFF) as
+# \xNNNN. Text it changes can't be held in a client's file. (The file stays ASCII:
+# those code units are built with [char].)
 function Show-Text {
     param([string]$Text)
-    [regex]::Replace($Text, '[\x00-\x1f\x7f-\x9f\p{Cs}]', {
+    $high = [string][char]0xD800 + '-' + [char]0xDBFF
+    $low = [string][char]0xDC00 + '-' + [char]0xDFFF
+    $refused = '[\x00-\x1f\x7f-\x9f' + [char]0xFFFE + [char]0xFFFF + ']' +
+        "|[$high](?![$low])|(?<![$high])[$low]"
+    [regex]::Replace($Text, $refused, {
         param($m)
         $c = [int][char]$m.Value
         if ($c -eq 9) { '\t' } elseif ($c -eq 10) { '\n' } elseif ($c -eq 13) { '\r' } else { '\x{0:x2}' -f $c }
@@ -267,9 +273,9 @@ if (-not $Code) {
 }
 
 $Sift = $Sift.TrimEnd('/')
-# No client's file can hold a gateway address with a control character: it is
-# refused before any is written
-if ($Sift -cmatch '[\x00-\x1f\x7f-\x9f]') {
+# No client's file can hold a gateway address with a control character (or what
+# isn't a character): it is refused before any is written
+if ($Sift -cne (Show-Text $Sift)) {
     Write-Err "The gateway address $(Show-Text $Sift) can't be used: it contains a control character."
     exit 1
 }
@@ -329,9 +335,9 @@ if (-not $json.gateway_token) {
 $gatewayToken = $json.gateway_token
 $gatewayUrl = if ($json.gateway_url) { $json.gateway_url } else { $Sift }
 # as the Linux and macOS installers, which can't decode a JSON escape: an address
-# the reply gives (decoded) with a "\" or '"', a control character or a lone
-# surrogate isn't used, and the joined one is
-if ($gatewayUrl -cne $Sift -and $gatewayUrl -cmatch '[\\"\x00-\x1f\x7f-\x9f\p{Cs}]') {
+# the reply gives (decoded) with a "\" or '"', a control character or what isn't
+# a character isn't used, and the joined one is
+if ($gatewayUrl -cne $Sift -and ($gatewayUrl -cmatch '[\\"]' -or $gatewayUrl -cne (Show-Text $gatewayUrl))) {
     Write-Warn "The gateway's join reply gives its address as $(Show-Text $gatewayUrl), which this installer can't read. Using $Sift, the address you joined through."
     $gatewayUrl = $Sift
 }

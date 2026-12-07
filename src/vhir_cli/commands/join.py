@@ -108,7 +108,7 @@ def cmd_join(args, identity: dict) -> None:
         print(f"Join failed: {error_msg}", file=sys.stderr)
         sys.exit(1)
 
-    _joined(resp.json(), args)
+    _joined(resp.json(), args, sift_url)
 
 
 def _join_body(code, wintools_url, wintools_token, args) -> dict:
@@ -124,13 +124,30 @@ def _join_body(code, wintools_url, wintools_token, args) -> dict:
     return body
 
 
-def _joined(data: dict, args) -> None:
+def _joined(data: dict, args, sift_url: str) -> None:
     """Save the token and say what the join did: the name joined as, and the
-    command that enrols that name for approvals."""
-    if data.get("gateway_token"):
-        _write_config(data["gateway_url"], data["gateway_token"])
+    command that enrols that name for approvals. The gateway's address is the
+    one the reply gives, unless it holds a "\\", a '"', a control character or
+    what isn't a character (a lone surrogate, U+FFFE, U+FFFF), which no
+    installer takes: then, as in the shell and Windows installers, it is the
+    address joined through."""
+    from vhir_cli.commands.client_setup import _LC_CONTROL, _lc_shown
 
-    print(f"Joined gateway at {data['gateway_url']}")
+    gateway_url = data.get("gateway_url") or sift_url
+    if gateway_url != sift_url and (
+        "\\" in gateway_url or '"' in gateway_url or _LC_CONTROL.search(gateway_url)
+    ):
+        print(
+            "WARNING: The gateway's join reply gives its address as "
+            f"{_lc_shown(gateway_url)}, which this installer can't read. "
+            f"Using {_lc_shown(sift_url)}, the address you joined through.",
+            file=sys.stderr,
+        )
+        gateway_url = sift_url
+    if data.get("gateway_token"):
+        _write_config(gateway_url, data["gateway_token"])
+
+    print(f"Joined gateway at {_lc_shown(gateway_url)}")
     print(f"Backends available: {', '.join(data.get('backends', []))}")
     name = data.get("examiner")
     if data.get("gateway_token") and name:
@@ -268,7 +285,7 @@ def _join_urllib(sift_url, join_body, verify, args):
         print(f"Connection failed: {e}", file=sys.stderr)
         sys.exit(1)
 
-    _joined(data, args)
+    _joined(data, args, sift_url)
 
 
 def _revoke_join_codes(gateway_url: str, token: str) -> None:

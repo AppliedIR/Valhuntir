@@ -3743,7 +3743,10 @@ LIBRECHAT_CONTROL = "it contains a control character"
 # C0, DEL and C1: none can be held in the file, nor shown raw on a terminal. Nor
 # can a surrogate, which is how Python reads an argument's byte that isn't part
 # of a UTF-8 character (U+DC80-U+DCFF); the shell installers refuse that byte.
-_LC_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff]")
+# Nor U+FFFE or U+FFFF, which aren't characters: no YAML parser takes them.
+_LC_CONTROL = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff\U0000fffe\U0000ffff]"
+)
 _LC_NAMED = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
 
 

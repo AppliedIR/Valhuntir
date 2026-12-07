@@ -80,8 +80,9 @@ ok()     { printf "${GREEN}[OK]${NC} %s\n" "$*"; }
 # shellcheck disable=SC2059
 warn()   { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 
-# VHIR_SHOWN is $1 for the terminal: each control character (C0, DEL, C1) and each
-# byte that isn't part of a UTF-8 character escaped as \t, \n, \r or \xNN.
+# VHIR_SHOWN is $1 for the terminal: each control character (C0, DEL, C1), each
+# byte that isn't part of a UTF-8 character, and U+FFFE and U+FFFF escaped as \t,
+# \n, \r or \xNN (a byte each).
 # VHIR_CONTROL is yes when $1 held one, else no.
 vhir_shown() {
     local k n c lo hi o ch
@@ -110,6 +111,10 @@ vhir_shown() {
         done
         if (( n == 1 && v[k] == 194 && v[k + 1] < 160 )); then  # C1, as UTF-8
             printf -v ch '\\x%02x' "${v[k + 1]}"
+            VHIR_CONTROL=yes
+        elif (( n == 2 && v[k] == 239 && v[k + 1] == 191 && v[k + 2] >= 190 )); then
+            # U+FFFE and U+FFFF, which aren't characters: no YAML parser takes them
+            printf -v ch '\\x%02x\\x%02x\\x%02x' "${v[k]}" "${v[k + 1]}" "${v[k + 2]}"
             VHIR_CONTROL=yes
         elif (( n == 0 && (v[k] < 32 || v[k] >= 127) )); then
             case ${v[k]} in
@@ -568,8 +573,12 @@ BACKENDS=$(echo "$BACKENDS_RAW" | tr ',' '\n' | sed 's/[[:space:]]*"//g')
 if [[ -z "$GATEWAY_URL" ]] || [[ "$GATEWAY_URL" == "$JOIN_RESPONSE" ]]; then
     GATEWAY_URL="$SIFT_URL"
 fi
-# The sed above can't decode a JSON escape: an address the reply gives with a "\"
-# or '"' (or a control character) isn't read, and the joined one is used
+# The sed above doesn't decode JSON: "\/" is read as "/", as a JSON parser reads
+# it. Any other escape (\\, \", \uXXXX) isn't decoded, so an address the reply
+# gives with one, or with a control character, isn't read and the joined one is
+# used. sift-gateway writes its address as scheme://host:port, with none.
+ESCAPED_SLASH='\/' SLASH='/'
+GATEWAY_URL=${GATEWAY_URL//"$ESCAPED_SLASH"/"$SLASH"}
 vhir_shown "$GATEWAY_URL"
 if [[ "$GATEWAY_URL" != "$SIFT_URL" ]] && [[ "$GATEWAY_URL" == *"\\"* \
     || "$GATEWAY_URL" == *'"'* || "$VHIR_CONTROL" == yes ]]; then

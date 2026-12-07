@@ -144,13 +144,13 @@ def test_the_codex_profile_holds_the_gateway_url_exactly(script, gateway):
 def test_the_windows_codex_profile_holds_the_gateway_url_exactly(tmp_path, gateway):
     text = (REPO / "setup-client-windows.ps1").read_text()
     check = ""
-    if "\nif ($Sift -cmatch " in text:  # the check of the gateway, with its helpers
+    if "\nif ($Sift -c" in text:  # the check of the gateway, with its helpers
         check = (
             re.search(r"^function Write-Err .*$", text, re.M)[0]
             + "\n"
             + _function(text, "function Show-Text {")
             + "$Sift = $gatewayUrl\n"
-            + _between(text, "if ($Sift -cmatch ", "\n}\n")
+            + _between(text, "\nif ($Sift -c", "\n}\n")
         )
     script = tmp_path / "codex.ps1"
     script.write_text(
