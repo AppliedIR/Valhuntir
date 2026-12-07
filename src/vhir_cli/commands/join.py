@@ -1281,7 +1281,8 @@ def _stop_without_code(step: str, error: Exception, hint: str = "") -> None:
 def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
     """Samba setup, firewall, and display — called after join code generation.
     A code bound to an examiner name joins only that examiner (never a
-    wintools host), so it prints the `vhir join` line and sets up nothing."""
+    wintools host), so it prints the `vhir join` line and sets up nothing; an
+    IPv6 address sets up nothing either (Windows clients join at IPv4)."""
     join_code = data["code"]
     sift_host = _reply_host(data)  # the address the gateway listens on
     if sift_host is None:  # none in the reply, as from an older gateway
@@ -1307,6 +1308,20 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
         print(f"\nOn {name}'s machine, run:")
         print(
             f"  vhir join --sift {gw.scheme or 'https'}://{url_host}:{port} --code {join_code}"
+        )
+        return
+
+    # The Windows steps (the pin, the Samba share, the firewall) are for a Windows
+    # client, which joins at an IPv4 address: an IPv6 address runs none of them,
+    # and a share an earlier run set up stays as it was
+    if ipv6:
+        print(f"\nJoin code: {join_code} (expires in {data['expires_hours']} hours)")
+        print(
+            "\nWindows clients join a gateway reachable at an IPv4 address, "
+            "so the Windows share setup was not run."
+        )
+        print(
+            "On each examiner machine: run 'vhir setup client', then /mcp in Claude Code"
         )
         return
 
@@ -1347,12 +1362,6 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
             "\nOn each examiner machine: run 'vhir setup client', then /mcp in Claude Code"
         )
         print("No Windows machine: run 'vhir setup join-code' again when you add one.")
-        return
-    if ipv6:
-        print("\nWindows clients join a gateway reachable at an IPv4 address.")
-        print(
-            "On each examiner machine: run 'vhir setup client', then /mcp in Claude Code"
-        )
         return
     print(
         "\nOn Windows, in PowerShell as Administrator, download the current "
