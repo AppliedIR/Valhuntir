@@ -4,36 +4,54 @@ The join-code reply's "host" is the address the gateway listens on: a bare IPv4
 or IPv6 address. When the reply carries one, the output names it: -GatewayHost
 an IPv4 address as given, and the `vhir join --sift` line any address, IPv6 in
 brackets (RFC 3986). Windows clients join a gateway at an IPv4 address, so an
-IPv6 address gets that line in place of the Windows one. A reply without a
-usable "host" (an older gateway) gives the address from before: the static IP,
-network.yaml, then the detected address. Hosts are documentation addresses.
+IPv6 address gets that line in place of the Windows one, and the Windows steps
+(the certificate pin, the Samba share, the firewall) run for an IPv4 address
+only. A reply without a usable "host" (an older gateway) gives the address from
+before: the static IP, network.yaml, then the detected address. Hosts are
+documentation addresses.
 """
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
+import yaml
 
 import vhir_cli.gateway as gateway_mod
 from vhir_cli.commands import join
 
 TODAY = "192.0.2.99"  # the detected address, used when the reply has no host
-IPV4_ONLY = "Windows clients join a gateway reachable at an IPv4 address."
+IPV4_ONLY = (
+    "Windows clients join a gateway reachable at an IPv4 address, "
+    "so the Windows share setup was not run."
+)
 
 
 @pytest.fixture
 def setup(monkeypatch, capsys):
+    calls: list[tuple] = []  # the Windows steps that ran, in order
+
+    def samba(code):
+        calls.append(("samba", code))
+        return "192.0.2.50"
+
+    def pin():
+        calls.append(("pin",))
+
     monkeypatch.setattr(join, "_get_sift_ip", lambda: None)
     monkeypatch.setattr(join, "_detect_ip", lambda: TODAY)
-    monkeypatch.setattr(join, "_setup_samba_share", lambda code: "192.0.2.50")
-    monkeypatch.setattr(join, "_setup_firewall", lambda ip: None)
+    monkeypatch.setattr(join, "_setup_samba_share", samba)
+    monkeypatch.setattr(join, "_setup_firewall", lambda ip: calls.append(("ufw", ip)))
     monkeypatch.setattr(join, "_get_local_gateway_url", lambda: "https://[::1]:4508")
-    monkeypatch.setattr(gateway_mod, "get_local_gateway_cert_sha256", lambda: None)
+    monkeypatch.setattr(gateway_mod, "get_local_gateway_cert_sha256", pin)
 
     def run(**reply):
         data = {"code": "ABCD-EFGH", "expires_hours": 2, **reply}
         join._post_join_code_setup(data, None)
         return capsys.readouterr().out
 
+    run.calls = calls
     return run
 
 
@@ -71,6 +89,64 @@ def test_an_ipv6_address_from_before_gets_the_ipv4_line(setup, monkeypatch):
     monkeypatch.setattr(join, "_get_sift_ip", lambda: "2001:db8::20")
     out = setup()
     assert f"\n{IPV4_ONLY}\n" in out and "-GatewayHost" not in out
+
+
+@pytest.mark.parametrize("host", ["2001:db8::10", "::1"])
+def test_an_ipv6_gateway_runs_no_windows_step(setup, host):
+    setup(host=host)
+    assert setup.calls == []
+
+
+def test_an_ipv6_address_from_before_runs_no_windows_step(setup, monkeypatch):
+    monkeypatch.setattr(join, "_get_sift_ip", lambda: "2001:db8::20")
+    setup()
+    assert setup.calls == []
+
+
+def test_an_ipv4_gateway_runs_the_windows_steps(setup):
+    setup(host="192.0.2.10")
+    assert setup.calls == [("pin",), ("samba", "ABCD-EFGH"), ("ufw", "192.0.2.50")]
+
+
+def test_an_ipv6_gateway_leaves_an_existing_share_as_it_was(
+    tmp_path, monkeypatch, capsys
+):
+    """The real steps, with every command recorded and none run: an IPv6 address
+    runs no command (no sudo write to smb.conf, sudoers or the firewall) and
+    changes no file of the share an earlier IPv4 run set up."""
+    home = tmp_path / "home"
+    (home / ".vhir" / "share-inactive").mkdir(parents=True)
+    (home / ".vhir" / "samba.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "share_name": "vhir-cases",
+                "wintools_ip": "192.0.2.50",
+                "active_share_target": str(home / ".vhir" / "share-inactive"),
+            }
+        )
+    )
+    monkeypatch.setenv("HOME", str(home))
+    before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+
+    commands: list = []
+
+    def record(args, *a, **kw):
+        commands.append(args)
+        return subprocess.CompletedProcess(args, 1, "", "refused in the test")
+
+    for name in ("run", "Popen", "call", "check_call", "check_output"):
+        monkeypatch.setattr(subprocess, name, record)
+    monkeypatch.setattr(join, "_get_sift_ip", lambda: None)
+    monkeypatch.setattr(join, "_detect_ip", lambda: TODAY)
+    monkeypatch.setattr(join, "_get_local_gateway_url", lambda: "https://[::1]:4508")
+
+    join._post_join_code_setup(
+        {"code": "ABCD-EFGH", "expires_hours": 2, "host": "2001:db8::10"}, None
+    )
+
+    assert commands == []
+    assert {p: p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+    assert f"\n{IPV4_ONLY}\n" in capsys.readouterr().out
 
 
 # A code bound to a name: the reply's "host", and the `vhir join --sift` line
