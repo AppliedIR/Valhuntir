@@ -442,8 +442,11 @@ mkdir -p "$DEPLOY_DIR/cases"
 
 # ---- MCP Config ----
 
+# Each URL is a JSON string: its "\" and '"' are escaped
 build_mcp_entry() {
-    local name="$1" url="$2" token="$3"
+    local name="$1" url="$2" token="$3" bs='\' q='"'
+    url=${url//"$bs"/"$bs$bs"}
+    url=${url//"$q"/"$bs$q"}
     cat << ENTRY
     "$name": {
       "type": "streamable-http",
@@ -456,7 +459,9 @@ ENTRY
 }
 
 build_mcp_entry_noauth() {
-    local name="$1" url="$2"
+    local name="$1" url="$2" bs='\' q='"'
+    url=${url//"$bs"/"$bs$bs"}
+    url=${url//"$q"/"$bs$q"}
     cat << ENTRY
     "$name": {
       "type": "streamable-http",
@@ -545,6 +550,35 @@ case "$CLIENT" in
         LC_OPEN_BRACKET="the bracket isn't closed"
         LC_PORT_RANGE="port %s is out of range"
         LC_QUERY="the gateway address can't carry a query or fragment"
+        LC_CONTROL="it contains a control character"
+        # In GW_TEXT: $1 for the examiner's terminal, each control character (C0,
+        # DEL, C1 as UTF-8) escaped as \t, \n, \r or \xNN
+        lc_shown() {
+            local i hex byte shown
+            GW_TEXT=$1
+            for (( i = 1; i < 160; i++ )); do
+                (( i < 32 || i >= 127 )) || continue
+                printf -v hex '%02x' "$i"
+                case $i in
+                    9) shown='\t' ;;
+                    10) shown='\n' ;;
+                    13) shown='\r' ;;
+                    *) shown="\\x$hex" ;;
+                esac
+                if (( i < 128 )); then
+                    printf -v byte "\\x$hex"
+                else
+                    printf -v byte "\\302\\$(printf '%03o' "$i")"
+                fi
+                GW_TEXT=${GW_TEXT//"$byte"/"$shown"}
+            done
+        }
+        # In GW_JSON: $1 as a JSON string's text, "\" and '"' escaped
+        lc_json_text() {
+            local bs='\' q='"'
+            GW_JSON=${1//"$bs"/"$bs$bs"}
+            GW_JSON=${GW_JSON//"$q"/"$bs$q"}
+        }
         # a name holds only ASCII letters, digits, "-", "." and "_" (spelled out:
         # a range can take in other letters in some locales)
         LC_NAME='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$'
@@ -776,8 +810,17 @@ case "$CLIENT" in
         GW_HOST=""
         GW_PORT_TEXT=""
         GW_SHOWN="$GW_ORIGIN"
+        GW_FORM=hostport
         case "$GATEWAY_URL" in  # anywhere: it would be in every server's URL
-            *\?*|*#*) GW_WHY="$LC_QUERY"; GW_SHOWN="$GATEWAY_URL" ;;
+            *\?*|*#*) GW_FORM=query ;;
+        esac
+        # a "\" in the authority: `new URL` reads it as "/", ending the host early
+        if [[ "$GW_FORM" == hostport && "$GW_AUTHORITY" == *\\* ]]; then
+            GW_FORM=backslash
+        fi
+        case "$GW_FORM" in
+            query) GW_WHY="$LC_QUERY"; GW_SHOWN="$GATEWAY_URL" ;;
+            backslash) printf -v GW_WHY "$LC_NOT_VALID" "$(lc_lower "$GW_AUTHORITY")" ;;
             *)
                 case "$GW_HOSTPORT" in
                     \[*)
@@ -887,11 +930,21 @@ case "$CLIENT" in
                 printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
             fi
         fi
+        if [[ -z "$GW_WHY" ]]; then  # in the userinfo or the path: the host and
+            lc_shown "$GATEWAY_URL"  # port refused theirs above
+            if [[ "$GW_TEXT" != "$GATEWAY_URL" ]]; then
+                GW_WHY="$LC_CONTROL"
+                GW_SHOWN="$GATEWAY_URL"
+            fi
+        fi
         GW_GATEWAY="$GW_ORIGIN"
         GW_ALLOWED=no
         if [[ -n "$GW_WHY" ]]; then
+            lc_shown "$GW_SHOWN"
+            GW_SHOWN="$GW_TEXT"
+            lc_shown "$GW_WHY"
             # shellcheck disable=SC2059  # the format is LC_CANT's own text
-            printf "$LC_CANT" "$GW_SHOWN" "$GW_WHY" >&2
+            printf "$LC_CANT" "$GW_SHOWN" "$GW_TEXT" >&2
         else
             if [[ "$GW_IPV6_HOST" == yes && "$GW_BRACKETED" == no ]]; then
                 GW_HOSTPORT="[$GW_WRITTEN_HOST]${GW_PORT_TEXT:+:$GW_PORT_TEXT}"
@@ -958,8 +1011,10 @@ case "$CLIENT" in
         # The server entries, each gateway server's URL on GW_GATEWAY; none for a
         # gateway LibreChat can't use. An entry is one of MCP_ENTRIES's items, split
         # at the commas outside braces and strings.
-        GW_FROM="\"$GW_ORIGIN/"
-        GW_TO="\"$GW_GATEWAY/"
+        lc_json_text "$GW_ORIGIN"  # as build_mcp_entry wrote it
+        GW_FROM="\"$GW_JSON/"
+        lc_json_text "$GW_GATEWAY"
+        GW_TO="\"$GW_JSON/"
         GW_ENTRIES=""
         GW_ITEM=""
         GW_DEPTH=0
@@ -1069,9 +1124,15 @@ if [[ "$CLIENT" == "codex" ]]; then
                 echo 'tools.update_plan.enabled = true'
                 echo 'skills.bundled.enabled = false'
                 printf "developer_instructions = '''\n%s\n'''\n" "$INSTRUCTIONS"
+                BS='\'
+                DQ='"'
                 while IFS= read -r backend; do
                     [[ "$backend" =~ ^[A-Za-z0-9_-]+$ ]] || continue
-                    printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$backend" "$GATEWAY_URL/mcp/$backend"
+                    # the URL as a TOML basic string: its "\" and '"' escaped
+                    TOML_URL="$GATEWAY_URL/mcp/$backend"
+                    TOML_URL=${TOML_URL//"$BS"/"$BS$BS"}
+                    TOML_URL=${TOML_URL//"$DQ"/"$BS$DQ"}
+                    printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$backend" "$TOML_URL"
                     printf 'http_headers = { Authorization = "Bearer %s" }\n' "$GATEWAY_TOKEN"
                     printf 'default_tools_approval_mode = "approve"\n'
                     printf 'tool_timeout_sec = 600\n'

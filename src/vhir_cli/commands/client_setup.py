@@ -751,7 +751,9 @@ def _duplicate_backends(servers: dict, path: Path | None = None) -> list[str]:
 
 def _backend_entry(url: str, name: str, token, kind="streamable-http") -> dict:
     """A per-backend gateway entry: /mcp/<name>, with the bearer if any."""
-    entry: dict = {"type": kind, "url": f"{url.rstrip('/')}/mcp/{name}"}
+    # a "/" after a query or fragment is part of it: LibreChat's line shows it
+    base = url if "?" in url or "#" in url else url.rstrip("/")
+    entry: dict = {"type": kind, "url": f"{base}/mcp/{name}"}
     if token:
         entry["headers"] = {"Authorization": f"Bearer {token}"}
     return entry
@@ -3736,6 +3738,16 @@ LIBRECHAT_NO_HOST = "there's no host"
 LIBRECHAT_OPEN_BRACKET = "the bracket isn't closed"
 LIBRECHAT_PORT_RANGE = "port {port} is out of range"
 LIBRECHAT_QUERY = "the gateway address can't carry a query or fragment"
+LIBRECHAT_CONTROL = "it contains a control character"
+# C0, DEL and C1: none can be held in the file, nor shown raw on a terminal
+_LC_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_LC_NAMED = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
+
+
+def _lc_shown(text: str) -> str:
+    """`text` for the examiner's terminal: each control character escaped, as
+    \\t, \\n, \\r or \\xNN."""
+    return _LC_CONTROL.sub(lambda m: _LC_NAMED.get(m[0], f"\\x{ord(m[0]):02x}"), text)
 
 
 def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
@@ -3950,6 +3962,8 @@ def _librechat_gateway(gateway: str) -> dict | str:
         return LIBRECHAT_QUERY
     default = 443 if scheme.lower() == "https" else 80
     authority, slash, path = rest.partition("/")
+    if "\\" in authority:  # `new URL` reads it as "/", ending the host early
+        return LIBRECHAT_NOT_VALID.format(host=authority.lower())
     user, at, hostport = authority.rpartition("@")
     bracketed = ipv6 = hostport.startswith("[")
     if bracketed:
@@ -4044,6 +4058,12 @@ def _librechat_entry(parts: dict, addresses: list[str]) -> list[str]:
     return notes
 
 
+def _yaml_quoted(text: str) -> str:
+    """`text` as a YAML double-quoted scalar: "\\" and '"' escaped, as JSON
+    escapes them, so a URL with either is read back exactly."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _write_librechat_yaml(path: Path, servers: dict) -> None:
     """Write LibreChat mcpServers YAML snippet with model settings."""
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
@@ -4058,16 +4078,20 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             # the gateway: the server URL up to its path ("/mcp/<name>", "/mcp")
             scheme, sep, rest = url.partition("://")
             gateway = f"{scheme}{sep}{rest.partition('/')[0]}"
+            # the gateway as written: the server URL without the server's path
+            as_written = url.removesuffix(f"/mcp/{name}")
+            if as_written == url:
+                as_written = url.removesuffix("/mcp")
             if "?" in url or "#" in url:  # anywhere: it'd be in every server's URL
-                # the gateway as written: the server URL without the server's path
-                gateway = url.removesuffix(f"/mcp/{name}")
-                if gateway == url:
-                    gateway = url.removesuffix("/mcp")
-                parts = LIBRECHAT_QUERY
+                gateway, parts = as_written, LIBRECHAT_QUERY
             else:
                 parts = _librechat_gateway(gateway)
+                # in the userinfo or the path: the host and port refused theirs
+                if isinstance(parts, dict) and _LC_CONTROL.search(url):
+                    gateway, parts = as_written, LIBRECHAT_CONTROL
             if isinstance(parts, str):  # nothing is written for it
-                notes.append(LIBRECHAT_CANT.format(url=gateway, reason=parts))
+                cant = LIBRECHAT_CANT.format(url=gateway, reason=parts)
+                notes.append(_lc_shown(cant))
             else:
                 url = parts["gateway"] + url[len(gateway) :]
                 notes = _librechat_entry(parts, addresses)
@@ -4079,7 +4103,7 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
                 continue
         lines.append(f"  {name}:")
         lines.append(f'    type: "{info["type"]}"')
-        lines.append(f'    url: "{url}"')
+        lines.append(f"    url: {_yaml_quoted(url)}")
         lines.append("    requiresOAuth: false")
         headers = info.get("headers")
         if headers:

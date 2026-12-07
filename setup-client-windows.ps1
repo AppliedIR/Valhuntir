@@ -452,6 +452,17 @@ switch ($clientType) {
         $lcOpenBracket = "the bracket isn't closed"
         $lcPortRange = "port {0} is out of range"
         $lcQuery = "the gateway address can't carry a query or fragment"
+        $lcControl = "it contains a control character"
+        # $text for the examiner's terminal: each control character (C0, DEL, C1)
+        # escaped as \t, \n, \r or \xNN
+        $lcShown = {
+            param($text)
+            [regex]::Replace($text, '[\x00-\x1f\x7f-\x9f]', {
+                param($m)
+                $c = [int][char]$m.Value
+                if ($c -eq 9) { '\t' } elseif ($c -eq 10) { '\n' } elseif ($c -eq 13) { '\r' } else { '\x{0:x2}' -f $c }
+            })
+        }
         # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
         $lcPrivateIPv4 = { param($o1, $o2, $o3) $o1 -eq 0 -or $o1 -eq 10 -or $o1 -eq 127 -or ($o1 -eq 169 -and $o2 -eq 254) -or ($o1 -eq 172 -and $o2 -ge 16 -and $o2 -le 31) -or ($o1 -eq 192 -and $o2 -eq 168) -or ($o1 -eq 192 -and $o2 -eq 0 -and $o3 -eq 0) -or ($o1 -eq 100 -and $o2 -ge 64 -and $o2 -le 127) -or ($o1 -eq 198 -and ($o2 -eq 18 -or $o2 -eq 19)) -or $o1 -ge 224 }
         # the URL Standard's "IPv4 number parser": "0x" or "0X" first is hex, "0" first
@@ -612,6 +623,8 @@ switch ($clientType) {
         if ($gatewayUrl.Contains('?') -or $gatewayUrl.Contains('#')) {  # anywhere: it would be in every server's URL
             $gatewayWhy = $lcQuery
             $gatewayShown = $gatewayUrl
+        } elseif ($gatewayAuthority.Contains('\')) {  # `new URL` reads it as "/", ending the host early
+            $gatewayWhy = $lcNotValid -f $gatewayAuthority.ToLowerInvariant()
         } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
             $gatewayBracketed = $true
             $gatewayIPv6 = $true
@@ -707,10 +720,15 @@ switch ($clientType) {
                 $gatewayWhy = $lcNotValid -f $gatewayHost
             }
         }
+        # in the userinfo or the path: the host and port refused theirs above
+        if (-not $gatewayWhy -and $gatewayUrl -cmatch '[\x00-\x1f\x7f-\x9f]') {
+            $gatewayWhy = $lcControl
+            $gatewayShown = $gatewayUrl
+        }
         $gatewayGateway = $gatewayOrigin
         $gatewayAllowed = $false
         if ($gatewayWhy) {
-            [Console]::Error.WriteLine(($lcCant -f $gatewayShown, $gatewayWhy))
+            [Console]::Error.WriteLine((& $lcShown ($lcCant -f $gatewayShown, $gatewayWhy)))
         } else {
             if ($gatewayIPv6 -and -not $gatewayBracketed) {
                 $gatewayHostPort = if ($gatewayPortText) { "[$($gatewayWrittenHost)]:$gatewayPortText" } else { "[$($gatewayWrittenHost)]" }
@@ -839,8 +857,10 @@ if ($clientType -eq "codex") {
             "developer_instructions = $quotes$nl" + ($parts -join "$nl$nl") + "$nl$quotes$nl"
         foreach ($b in $backends) {
             if ($b -notmatch '^[A-Za-z0-9_-]+$') { continue }
+            # the URL as a TOML basic string: its "\" and '"' escaped
+            $tomlUrl = "$gatewayUrl/mcp/$b" -replace '\\', '\\' -replace '"', '\"'
             $text += "$nl[mcp_servers.$b]$nl" +
-                "url = `"$gatewayUrl/mcp/$b`"$nl" +
+                "url = `"$tomlUrl`"$nl" +
                 "http_headers = { Authorization = `"Bearer $gatewayToken`" }$nl" +
                 'default_tools_approval_mode = "approve"' + $nl +
                 "tool_timeout_sec = 600$nl"

@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 import pytest
 import yaml
 
-from vhir_cli.commands.client_setup import _write_librechat_yaml
+from vhir_cli.commands.client_setup import _backend_entry, _write_librechat_yaml
 
 REPO = Path(__file__).parent.parent
 SCRIPTS = ["setup-client-linux.sh", "setup-client-macos.sh"]
@@ -82,8 +82,10 @@ FLOOR = (
     "LibreChat doesn't accept {} in mcpSettings.allowedAddresses, so it isn't"
     " added: use a hostname that resolves to it."
 )
-# a gateway URL nothing can be written from: the URL as given, and why
+# a gateway URL nothing can be written from: the URL as given, and why; each
+# control character in them shown escaped
 CANT = "LibreChat can't use {} as written: {}."
+CONTROL = "it contains a control character"
 # Each gateway as written, and what every writer does with it. LibreChat's
 # runtime (packages/api/src/auth/ip.ts at LibreChat-AI/LibreChat@bb99552a)
 # decides whether the address is private, and the schema of LibreChat v0.8.6,
@@ -187,6 +189,18 @@ SPELLINGS = {
     # a "]" in a host, and "%zz" is no percent escape
     "a ] in a name": ("https://a]b:4508", "dropped"),
     "a bad percent escape": ("https://a%zz:4508", "dropped"),
+    "an IDN name": ("https://bücher.example:4508", "dropped"),
+    "a percent-escaped name": ("https://sift%2Elab:4508", "dropped"),
+    # `new URL` reads a "\" in the authority as "/", ending the host early
+    "a backslash in the userinfo": ("https://u\\p@sift.lab:4508", "dropped"),
+    "a backslash in the host": ("https://sift\\lab:4508", "dropped"),
+    # a control character in the userinfo or the path can't be held in the file
+    "a control character in the path": ("https://sift.lab:4508/a\x01b", "dropped"),
+    "an escape in the userinfo": ("https://u\x1b@sift.lab:4508", "dropped"),
+    "a C1 control in the path": ("https://sift.lab:4508/a\x9bb", "dropped"),
+    # a '"' or a "\" elsewhere is escaped, and the file gives the URL back exactly
+    "a quote in the userinfo": ('https://u:p"q@sift.lab:4508', "entry"),
+    "a backslash in the path": ("https://sift.lab:4508/a\\b", "entry"),
     "query": ("https://gw.local:4508?x", "dropped"),
     "fragment": ("https://gw.local:4508#x", "dropped"),
     # a "?" or "#" anywhere in the gateway URL, after a path too
@@ -270,6 +284,13 @@ READ = {
         "https://sift.lab:4508/p#f",
         "the gateway address can't carry a query or fragment",
     ),
+    "https://sift.lab:4508/a\x01b": CANT.format(
+        "https://sift.lab:4508/a\\x01b", CONTROL
+    ),
+    "https://u\x1b@sift.lab:4508": CANT.format("https://u\\x1b@sift.lab:4508", CONTROL),
+    "https://sift.lab:4508/a\x9bb": CANT.format(
+        "https://sift.lab:4508/a\\x9bb", CONTROL
+    ),
 }
 # a host `new URL` refuses, as written
 NOT_VALID = {
@@ -292,10 +313,28 @@ NOT_VALID = {
     "https://www.]:4508": "www.]",
     "https://a]b:4508": "a]b",
     "https://a%zz:4508": "a%zz",
+    "https://bücher.example:4508": "bücher.example",
+    "https://sift%2Elab:4508": "sift%2elab",
+    # the authority, as `new URL` doesn't read it
+    "https://u\\p@sift.lab:4508": "u\\p@sift.lab:4508",
+    "https://sift\\lab:4508": "sift\\lab:4508",
 }
+
+
+def _shown(text: str) -> str:
+    """`text` as the writers show it: each control character escaped, as \\t,
+    \\n, \\r or \\xNN."""
+    named = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
+    return re.sub(
+        r"[\x00-\x1f\x7f-\x9f]",
+        lambda m: named.get(m[0], f"\\x{ord(m[0]):02x}"),
+        text,
+    )
+
+
 READ.update(
     {
-        url: CANT.format(url, f"{host} isn't a valid address")
+        url: CANT.format(_shown(url), f"{_shown(host)} isn't a valid address")
         for url, host in NOT_VALID.items()
     }
 )
@@ -319,7 +358,16 @@ def _python_doc(tmp_path: Path, gateway: str, internet: bool = True) -> dict:
         _write_librechat_yaml(path, servers)
     except Exception as err:
         return {"raised": repr(err)}
-    return yaml.safe_load(path.read_text())
+    return _load(path.read_text())
+
+
+def _load(text: str) -> dict:
+    """The file as a YAML parser reads it; one it can't read gives
+    {"unparsed": ...}, which no row takes for a file."""
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as err:
+        return {"unparsed": repr(err)}
 
 
 def _between(text: str, start: str, end: str) -> str:
@@ -362,17 +410,20 @@ def _script_run(
     """Run the script's librechat block for `gateway`, with an internet MCP
     listed unless `internet` is False; the file it writes, loaded and as text,
     and what the block printed on stderr."""
-    servers = [
-        f'    "forensic-mcp": {{"type": "streamable-http", '
-        f'"url": "{gateway}/mcp/forensic-mcp"}}'
-    ]
+    # the entries as the script builds them, with its own build_mcp_entry_noauth
+    text = (REPO / script).read_text()
+    entries = (
+        _between(text, "build_mcp_entry_noauth() {", "\n}\n")
+        + "\n}\n"
+        + 'MCP_ENTRIES="$(build_mcp_entry_noauth forensic-mcp'
+        + ' "$GATEWAY_URL/mcp/forensic-mcp")"\n'
+    )
     if internet:
-        servers.append(
-            f'    "zeltser-ir-writing": {{"type": "streamable-http", '
-            f'"url": "{ZELTSER}"}}'
+        entries += (
+            'MCP_ENTRIES="$MCP_ENTRIES,\n'
+            '$(build_mcp_entry_noauth zeltser-ir-writing "$ZELTSER")"\n'
         )
-    entries = ",\n".join(servers)
-    run = STUBS + _mcp_json_block(script) + _librechat_block(script)
+    run = STUBS + entries + _mcp_json_block(script) + _librechat_block(script)
     out = tmp_path / "script"
     out.mkdir()
     r = subprocess.run(
@@ -380,7 +431,7 @@ def _script_run(
         env={
             "PATH": "/usr/bin:/bin",
             "DEPLOY_DIR": str(out),
-            "MCP_ENTRIES": entries,
+            "ZELTSER": ZELTSER,
             "GATEWAY_URL": gateway,
         },
         capture_output=True,
@@ -389,7 +440,7 @@ def _script_run(
     )
     assert r.returncode == 0, r.stderr
     text = (out / "librechat_mcp.yaml").read_text()
-    return yaml.safe_load(text), text, r.stderr
+    return _load(text), text, r.stderr
 
 
 @pytest.mark.parametrize("script", SCRIPTS)
@@ -511,7 +562,8 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         "if ($lcSchema -and $lcRuntime) { return 'both' }",
         "if ($lcRuntime) { return 'runtime' }",
         "[Console]::Error.WriteLine(($lcFloor -f $gatewayAddress))",
-        "[Console]::Error.WriteLine(($lcCant -f $gatewayShown, $gatewayWhy))",
+        "[Console]::Error.WriteLine((& $lcShown"
+        " ($lcCant -f $gatewayShown, $gatewayWhy)))",
         "$gatewayByHand = $gatewayAllowed -and $gatewayDotted",
         'if ($gatewayByHand) { [Console]::Error.WriteLine("'
         + BY_HAND
@@ -635,6 +687,16 @@ def test_every_server_dropped_and_no_internet_mcp_leaves_an_empty_server_map(
     assert doc["mcpServers"] == {}, doc
 
 
+def test_a_query_gateway_ending_in_a_slash_is_shown_as_written(tmp_path, capsys):
+    """The server URL vhir builds keeps a "/" after a query: it is part of it,
+    and the line shows the gateway exactly as written."""
+    gateway = "https://sift.lab:4508/p?x/"
+    servers = {"forensic-mcp": _backend_entry(gateway, "forensic-mcp", None)}
+    _write_librechat_yaml(tmp_path / "librechat_mcp.yaml", servers)
+    want = CANT.format(gateway, "the gateway address can't carry a query or fragment")
+    assert want in capsys.readouterr().err.splitlines()
+
+
 @pytest.mark.parametrize(
     ("gateway", "want"), list(SPELLINGS.values()), ids=list(SPELLINGS)
 )
@@ -644,7 +706,7 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
 ):
     doc, err = _run(tmp_path, writer, gateway)
     settings = doc.get("mcpSettings")
-    server = doc["mcpServers"].get("forensic-mcp")
+    server = (doc.get("mcpServers") or {}).get("forensic-mcp")
     if want == "dropped":  # a URL LibreChat can't use is never written
         assert server is None, doc
     else:
