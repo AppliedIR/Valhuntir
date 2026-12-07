@@ -36,6 +36,9 @@ def cmd_join(args, identity: dict) -> None:
         auto_https = True
     # Add default port if not present
     parts = sift_url.split("//", 1)
+    if len(parts) == 2 and parts[1].endswith(":"):  # an empty port (RFC 3986): none
+        sift_url = sift_url.removesuffix(":")
+        parts = sift_url.split("//", 1)
     if len(parts) == 2 and not _names_a_port(parts[1]):
         sift_url = f"{sift_url}:4508"
     from vhir_cli.commands.client_setup import _refuse_control_gateway
