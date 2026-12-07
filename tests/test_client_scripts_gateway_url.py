@@ -354,16 +354,21 @@ def _python_join(
     return _vhir_join(tmp_path, monkeypatch, sift, posted)
 
 
-def _python_join_urllib(tmp_path: Path, monkeypatch, failure: Exception):
+def _python_join_urllib(
+    tmp_path: Path, monkeypatch, failure: Exception | None = None, body: str = ""
+):
     """`vhir join` with no requests module, so through urllib, its urlopen a
-    stand-in that raises `failure`: as _vhir_join gives them."""
+    stand-in that raises `failure`, or answers with `body`: as _vhir_join gives
+    them."""
     import urllib.request
 
     posted = []
 
     def urlopen(*a, **k):
         posted.append(a)
-        raise failure
+        if failure is not None:
+            raise failure
+        return io.BytesIO(body.encode())
 
     monkeypatch.setitem(sys.modules, "requests", None)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -1127,3 +1132,147 @@ def test_the_python_installer_shows_the_gateway_s_text_escaped(laptop, monkeypat
     lines = said.splitlines()
     shown = ["  Gateway status: ok\\x1b[2J", "    forensic\\x1b-mcp"]
     assert all(s in lines for s in shown), said
+
+
+# a value a profile's diff can show: an escape, and a C1 CSI (U+009B), each
+# ahead of "2J"
+DIFFED = 'token = "b\x1b[2J\x9b2J"'
+DIFFED_SHOWN = 'token = "b\\x1b[2J\\x9b2J"'
+
+
+def _raw(said: str) -> bool:
+    """Whether `said` holds an escape or a C1 CSI as it is."""
+    return "\x1b" in said or "\x9b" in said
+
+
+def test_the_python_installer_shows_a_profile_s_diff_escaped(tmp_path, monkeypatch):
+    profile = tmp_path / "config.toml"
+    profile.write_text('token = "a"\n')
+    monkeypatch.setattr(cs, "_APPLIED", None)
+    monkeypatch.setattr("sys.stdin", types.SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(cs.human_steps, "add", lambda *a, **k: None)
+    kept = []
+    out, err = _printed(
+        lambda: kept.append(cs._write_user_file(profile, DIFFED + "\n", "a test"))
+    )
+    assert not _raw(out + err), (out, err)
+    assert f"    +{DIFFED_SHOWN}" in out.splitlines(), out
+    assert kept == ["kept"] and profile.read_text() == 'token = "a"\n', kept
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_shell_installers_show_a_profile_s_diff_escaped(tmp_path, script):
+    text = (REPO / script).read_text()
+    profile = tmp_path / "config.toml"
+    profile.write_text('token = "a"\n')
+    (tmp_path / "config.toml.vhir-new").write_text(DIFFED + "\n")
+    run = _function(text, "vhir_shown") + _segment(
+        text,
+        'if [[ -f "$PROFILE" ]] && ! cmp -s "$PROFILE.vhir-new" "$PROFILE"; then\n',
+        "\n        fi\n",
+    )
+    r = subprocess.run(
+        ["/bin/bash", "-c", "set -euo pipefail\n" + run],
+        env={"PATH": "/usr/bin:/bin", "PROFILE": str(profile)},
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=60,
+    )
+    said = r.stdout + r.stderr
+    assert r.returncode == 0 and not _raw(said), said
+    assert f"    +{DIFFED_SHOWN}" in said.splitlines(), said
+
+
+@needs_pwsh
+def test_the_windows_installer_shows_a_profile_s_diff_escaped(tmp_path):
+    text = (REPO / "setup-client-windows.ps1").read_text()
+    profile = tmp_path / "config.toml"
+    profile.write_text('token = "a"\n')
+    script = tmp_path / "diff.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        + _function(text, "Show-Text", word="function ")
+        + "$profilePath = $env:PROFILE_PATH\n$text = $env:NEW_TEXT\n"
+        + _segment(
+            text,
+            '$before = [IO.File]::ReadAllText($profilePath) -split "`n"\n',
+            "\n                }\n",
+        ),
+        encoding="utf-8",
+    )
+    r = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            **_pwsh_own(tmp_path),
+            "PROFILE_PATH": str(profile),
+            "NEW_TEXT": DIFFED + "\n",
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=120,
+    )
+    said = r.stdout + r.stderr
+    assert r.returncode == 0 and not _raw(said), said
+    assert f"    +{DIFFED_SHOWN}" in said.splitlines(), said
+
+
+def test_the_python_installer_names_backends_not_started_escaped(laptop, monkeypatch):
+    services = [
+        {"name": "forensic-mcp", "started": True},
+        {"name": "evil\x1b[2J", "started": False},
+        {"name": "c1\x9b2J", "started": False},
+    ]
+    monkeypatch.setattr(cs, "_read_local_token", lambda: None)
+    monkeypatch.setattr(cs, "_discover_services", lambda *a, **k: services)
+
+    def generate(*a, **k):
+        raise _Written
+
+    monkeypatch.setattr(cs, "_generate_config", generate)
+    args = argparse.Namespace(
+        client="claude-code",
+        sift=SIFT,
+        yes=True,
+        remote=False,
+        uninstall=False,
+        add_remnux=None,
+        windows=None,
+        windows_token=None,
+        remnux=None,
+        remnux_token=None,
+        examiner="steve",
+        no_mslearn=False,
+    )
+
+    def run():
+        with pytest.raises(_Written):
+            cs._setup_client(args, {"examiner": "steve"})
+
+    out, err = _printed(run)
+    assert not _raw(out + err), (out, err)
+    assert "excluded from config: evil\\x1b[2J, c1\\x9b2J" in err, err
+
+
+# a 200 join reply with no JSON in it: empty, or only whitespace
+NO_JSON = {"empty": "", "whitespace": " \n"}
+
+
+@pytest.mark.parametrize("body", list(NO_JSON.values()), ids=list(NO_JSON))
+@pytest.mark.parametrize("path", ["requests", "urllib"])
+def test_vhir_join_stops_at_a_join_reply_with_no_json(
+    tmp_path, monkeypatch, path, body
+):
+    if path == "requests":
+        run = _python_join(tmp_path, monkeypatch, body)
+    else:
+        run = _python_join_urllib(tmp_path, monkeypatch, body=body)
+    lines = run.said.splitlines()
+    assert "Unexpected response from gateway" in lines, run.said
+    assert "  Response: (empty)" in lines, run.said
+    assert run.code == 1 and run.url == "", run
+    assert list(run.home.iterdir()) == [], run
