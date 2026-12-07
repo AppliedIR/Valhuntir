@@ -133,7 +133,7 @@ Report generation with data-driven profiles and Zeltser IR Writing integration. 
 
 ## sift-mcp
 
-Forensic tool execution on Linux/SIFT. A denylist, an accident guard on the program name, blocks a few system-destructive binaries (mkfs and mkfs.ext2/ext3/ext4/xfs/btrfs/ntfs/fat/vfat/msdos/exfat/bfs/cramfs/f2fs/jffs2/minix/ubifs, mke2fs, mkntfs, mkdosfs, shutdown, reboot, poweroff, halt, init, telinit, kill, killall, pkill, env, printenv, nc, ncat, netcat, nc.openbsd; not dd or fdisk), as the command or behind sudo, timeout, nice, nohup, stdbuf or time, past their options; it doesn't limit what an allowed program does once it starts. Code run through a shell (`sh -c`, `bash -c`) or an interpreter (`python3 -c`) is not inspected: the VM is the security boundary. `perl -e` or `perl -E` as its own argument is refused; bundled forms such as `-le` and `-ne` run uninspected. `telinit` is a link to `systemctl`, and `systemctl poweroff` or `systemctl reboot` is allowed: systemctl can't be denied by name without blocking its normal use. All other binaries can execute. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
+Forensic tool execution on Linux/SIFT. A denylist on the program name refuses a few system-destructive binaries (mkfs and mkfs.ext2/ext3/ext4/xfs/btrfs/ntfs/fat/vfat/msdos/exfat/bfs/cramfs/f2fs/jffs2/minix/ubifs, mke2fs, mkntfs, mkdosfs, shutdown, reboot, poweroff, halt, init, telinit, kill, killall, pkill, env, printenv, nc, ncat, netcat, nc.openbsd), as the command or behind sudo, timeout, nice, nohup, stdbuf or time, past their options. `perl -e` or `perl -E` as its own argument is refused. Tools in the forensic catalog get enriched responses; uncataloged tools get basic envelopes.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|
@@ -186,7 +186,7 @@ Accuracy content (caveats, field_meanings) is always delivered — these prevent
 ### Execution Security
 
 - `subprocess.run(shell=False)` — no shell, no arbitrary command chains
-- Flag checks — selected flags that make a tool run a command or edit in place (`-e`, `find -exec`, `sed -i`) are refused as a separate argument; in a bundled form only a tool's own refused letters are caught, and only for the tools whose short options the check knows (tar, sed and unzip: `sed -i.bak` is refused, while `perl -le` runs). awk's own `system()`, `getline` and pipes are refused too. These are selected restrictions, not a shell filter: `shell=False` adds no shell, so shell syntax in an ordinary tool's argument is data, but a shell the command runs itself (`bash -c`) parses its arguments
+- Flag checks — selected flags that make a tool run a command or edit in place (`-e`, `find -exec`, `sed -i`) are refused as a separate argument. For tar, sed and unzip, combined short options are split into their letters, so `sed -i.bak` is refused too. awk's own `system()`, `getline` and pipes are refused too. Commands run with `shell=False`, so shell syntax in a tool's argument is data.
 - Path validation — `/proc`, `/sys`, `/dev` blocked for input
 - `rm` protection — case directories protected from deletion
 - Flag restrictions — `find` blocks `-exec`/`-delete`, `sed` blocks `-i`, `tar` blocks extraction/creation, `awk` blocks `system()`/pipes

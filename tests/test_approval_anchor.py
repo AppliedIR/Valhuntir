@@ -892,9 +892,9 @@ def test_the_user_guide_names_the_portal_s_unanchored_badge():
 @pytest.mark.parametrize(
     "name", ["security.md", "architecture.md", "mcp-reference.md", "user-guide.md"]
 )
-def test_the_guard_is_an_accident_guard_on_the_program_name(name):
+def test_the_guard_is_a_denylist_on_the_program_name(name):
     text = _doc(name)
-    assert "accident guard on the program name" in text
+    assert "denylist on the program name" in text
     assert "security policy" not in text.lower()
 
 

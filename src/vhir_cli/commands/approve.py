@@ -1,8 +1,8 @@
 """Approve staged findings and timeline events.
 
 Every decision is signed with the examiner's key: the password is asked for
-last, on /dev/tty, after every item and cascade has been shown. That stops a
-command that only pipes input; a program that controls a terminal can type it.
+last, on /dev/tty, after every item and cascade has been shown, so a command
+that only pipes input can't give it.
 
 Interactive review options per item:
   [a]pprove  — approve as-is

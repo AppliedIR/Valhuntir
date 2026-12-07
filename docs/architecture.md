@@ -322,7 +322,7 @@ Findings recorded via `record_finding()` are classified by provenance tier based
 --8<-- "diagrams/d-b-tool-call.mmd"
 ```
 
-sift-mcp uses a denylist, an accident guard on the program name (refuse a few programs by name, as the command or behind sudo, timeout, nice, nohup, stdbuf or time; allow everything else). wintools-mcp uses a catalog allowlist (only cataloged tools can run). Both use `shell=False` with no shell interpretation.
+sift-mcp uses a denylist on the program name (a few programs are refused by name, as the command or behind sudo, timeout, nice, nohup, stdbuf or time). wintools-mcp uses a catalog allowlist (only cataloged tools can run). Both use `shell=False` with no shell interpretation.
 
 ## Adversarial Evidence Defense
 

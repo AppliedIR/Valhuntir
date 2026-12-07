@@ -70,4 +70,3 @@
 - An examiner who hasn't enrolled a signing key can't sign until they do so at the terminal.
 - Signing needs a secure context: HTTPS, or an SSH tunnel to localhost.
 - A valid signature shows as "valid (not anchored)": compare the key fingerprint with a copy kept off the machine.
-- The project's escaping audit lists nine older places in the page where HTML-escaped text sits inside a quoted attribute, where a `"` in the value can end the attribute.
