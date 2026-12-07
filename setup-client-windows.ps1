@@ -598,7 +598,7 @@ switch ($clientType) {
         $gatewayScheme = if ($lcSep -ge 0) { $gatewayUrl.Substring(0, $lcSep) } else { $gatewayUrl }
         $gatewayAuthority = if ($lcSep -ge 0) { $gatewayUrl.Substring($lcSep + 3) } else { $gatewayUrl }
         $gatewayAuthority = $gatewayAuthority.Split('/')[0]
-        $gatewayOrigin = "$gatewayScheme://$gatewayAuthority"
+        $gatewayOrigin = "${gatewayScheme}://$gatewayAuthority"
         $gatewayHostPort = $gatewayAuthority.Substring($gatewayAuthority.LastIndexOf('@') + 1)
         $gatewayUser = $gatewayAuthority.Substring(0, $gatewayAuthority.LastIndexOf('@') + 1)
         $gatewayWhy = $null
@@ -676,7 +676,7 @@ switch ($clientType) {
             if ($gatewayIPv6 -and -not $gatewayBracketed) {
                 $gatewayHostPort = if ($gatewayPortText) { "[$($gatewayWrittenHost)]:$gatewayPortText" } else { "[$($gatewayWrittenHost)]" }
             }
-            $gatewayGateway = "$gatewayScheme://$gatewayUser$gatewayHostPort"
+            $gatewayGateway = "${gatewayScheme}://$gatewayUser$gatewayHostPort"
             $gatewayWritten = $gatewayHostPort.ToLowerInvariant()
             # the address as LibreChat reads it: an IPv4 host as `new URL` parses it; a
             # name with "www." off (domain.ts :245) and a trailing dot off (an exact
