@@ -1337,3 +1337,221 @@ def test_vhir_join_stops_at_a_join_reply_with_no_json(
     assert "  Response: (empty)" in lines, run.said
     assert run.code == 1 and run.url == "", run
     assert list(run.home.iterdir()) == [], run
+
+
+# names the gateway can list that aren't a backend's: an escape in one, a C1 CSI
+# (U+009B) in the other; and how each is shown
+UNNAMED = ["evil\x1b[2J", "c1\x9b2J"]
+UNNAMED_SHOWN = ["evil\\x1b[2J", "c1\\x9b2J"]
+# every backend sift-gateway ships today: setup-sift.sh's, the threat-intel
+# backend's earlier name (opencti-mcp), and a joined Windows box's
+SHIPPED = [
+    "forensic-mcp",
+    "sift-mcp",
+    "case-mcp",
+    "report-mcp",
+    "windows-triage-mcp",
+    "forensic-rag-mcp",
+    "threatintel-mcp",
+    "opencti-mcp",
+    "opensearch-mcp",
+    "wintools-mcp",
+]
+
+
+def _skipped_once(said: str) -> None:
+    """Each name that isn't a backend's is said once, escaped, as skipped, and
+    nothing is shown raw."""
+    assert not _raw(said), said
+    lines = said.splitlines()
+    for shown in UNNAMED_SHOWN:
+        said_of = [ln for ln in lines if shown in ln]
+        assert len(said_of) == 1, said
+        assert f"Skipped the gateway's backend {shown}: " in said_of[0], said
+
+
+def _sh_servers(tmp_path: Path, script: str, backends: str) -> tuple[str, object]:
+    """The shell installer's lines from its backends' parse to its MCP JSON, the
+    join reply's "backends" the JSON text `backends`, as it is: what they
+    printed, and the JSON (None if it isn't JSON)."""
+    text = (REPO / script).read_text()
+    helpers = "".join(m[0] + "\n" for m in re.finditer(r"^warn\(\)\s.*$", text, re.M))
+    after ='if [[ -z "$GATEWAY_URL" ]]; then\n'
+    parse = _segment(text, "BACKENDS_RAW=$(echo", after)[: -len(after)]
+    out = tmp_path / "mcp.json"
+    run = (
+        "RED= GREEN= YELLOW= BLUE= BOLD= NC=\n"
+        + helpers
+        + _function(text, "vhir_shown")
+        + _function(text, "build_mcp_entry")
+        + _function(text, "build_mcp_entry_noauth")
+        + parse
+        + _segment(text, 'MCP_ENTRIES=""\n', '\n  }\n}"\n')
+        + 'printf "%s" "$MCP_JSON" > "$OUT"\n'
+    )
+    reply = f'{{"gateway_token": "{TOKEN}", "backends": {backends}}}'
+    r = subprocess.run(
+        ["/bin/bash", "-c", "set -euo pipefail\n" + run],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "JOIN_RESPONSE": reply,
+            "GATEWAY_URL": SIFT,
+            "GATEWAY_TOKEN": TOKEN,
+            "OUT": str(out),
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout + r.stderr, _parsed(out.read_text(errors="surrogateescape"))
+
+
+def _ps1_servers(tmp_path: Path, backends: list) -> tuple[str, object]:
+    """The Windows installer's lines from its backends to its MCP config, the
+    join reply's "backends" `backends`: what they printed, and the config."""
+    text = (REPO / "setup-client-windows.ps1").read_text()
+    helpers = "".join(
+        m[0] + "\n" for m in re.finditer(r"^function Write-(?:Ok|Warn) .*$", text, re.M)
+    )
+    out = tmp_path / "mcp.json"
+    script = tmp_path / "servers.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        + helpers
+        + _function(text, "Show-Text", word="function ")
+        + "$json = $env:BODY | ConvertFrom-Json\n"
+        + f"$gatewayUrl = '{SIFT}'\n$gatewayToken = '{TOKEN}'\n"
+        + _segment(text, "$backends = $json.backends\n", 'Write-Ok "Joined gateway"\n')
+        + _segment(
+            text,
+            "$mcpServers = @{}\n",
+            "$mcpConfig = @{ mcpServers = $mcpServers }\n",
+        )
+        + "[IO.File]::WriteAllText($env:OUT, ($mcpConfig | ConvertTo-Json -Depth 6))\n",
+        encoding="utf-8",
+    )
+    r = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            **_pwsh_own(tmp_path),
+            "BODY": json.dumps(_reply(backends)),
+            "OUT": str(out),
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout + r.stderr, _parsed(out.read_text(encoding="utf-8-sig"))
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_shell_installers_skip_a_backend_name_that_isn_t_one(tmp_path, script):
+    listed = '["forensic-mcp", "' + '", "'.join(UNNAMED) + '"]'  # each as it is
+    said, written = _sh_servers(tmp_path, script, listed)
+    _skipped_once(said)
+    assert written is not None, said
+    assert set(written["mcpServers"]) == INTERNET | {"forensic-mcp"}, written
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_shell_installers_take_every_backend_sift_gateway_ships(tmp_path, script):
+    said, written = _sh_servers(tmp_path, script, json.dumps(SHIPPED))
+    assert "Skipped" not in said and written is not None, said
+    assert set(written["mcpServers"]) == INTERNET | set(SHIPPED), written
+
+
+@needs_pwsh
+def test_the_windows_installer_skips_a_backend_name_that_isn_t_one(tmp_path):
+    said, written = _ps1_servers(tmp_path, ["forensic-mcp", *UNNAMED])
+    _skipped_once(said)
+    assert written is not None, said
+    assert set(written["mcpServers"]) == INTERNET | {"forensic-mcp"}, written
+
+
+@needs_pwsh
+def test_the_windows_installer_takes_every_backend_sift_gateway_ships(tmp_path):
+    said, written = _ps1_servers(tmp_path, SHIPPED)
+    assert "Skipped" not in said and written is not None, said
+    assert set(written["mcpServers"]) == INTERNET | set(SHIPPED), written
+
+
+def test_the_python_installer_skips_a_backend_name_that_isn_t_one(laptop, monkeypatch):
+    services = [{"name": n, "started": True} for n in ["forensic-mcp", *UNNAMED]]
+    said, servers = _remote_until_written(monkeypatch, {"status": "ok"}, services)
+    _skipped_once(said)
+    assert set(servers) == INTERNET | {"forensic-mcp"}, (said, servers)
+
+
+def test_the_python_installer_takes_every_backend_sift_gateway_ships(
+    laptop, monkeypatch
+):
+    services = [{"name": n, "started": True} for n in SHIPPED]
+    said, servers = _remote_until_written(monkeypatch, {"status": "ok"}, services)
+    assert "Skipped" not in said, said
+    assert set(servers) == INTERNET | set(SHIPPED), (said, servers)
+
+
+def test_the_python_installer_s_entries_line_names_no_skipped_backend(
+    laptop, monkeypatch
+):
+    services = [{"name": n, "started": True} for n in ["forensic-mcp", *UNNAMED]]
+    (laptop.home / ".claude.json").write_text('{"mcpServers": {}}')
+    merged = []
+    monkeypatch.setattr(cs, "_read_local_token", lambda: None)
+    monkeypatch.setattr(cs, "_discover_services", lambda *a, **k: services)
+    monkeypatch.setattr(cs, "_is_sift", lambda: True)
+    monkeypatch.setattr(cs, "_claude_mcp_add_available", lambda: False)
+    monkeypatch.setattr(cs, "_merge_and_write", lambda p, c: merged.append(c))
+    monkeypatch.setattr(cs, "_deploy_claude_code_assets", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "_record_client", lambda *a: None)
+    monkeypatch.setattr(cs, "_write_shell_block", lambda *a: None)
+    args = _remote_args(SIFT)
+    args.remote = False
+    out, err = _printed(lambda: cs._setup_client(args, {"examiner": "steve"}))
+    _skipped_once(out + err)
+    (added,) = [ln for ln in out.splitlines() if "MCP entries added: " in ln]
+    assert "forensic-mcp" in added.split(": ", 1)[1].split(", "), added
+    assert set(merged[0]["mcpServers"]) >= {"forensic-mcp"}, merged
+    assert not set(merged[0]["mcpServers"]) & set(UNNAMED), merged
+
+
+def test_vhir_update_s_summary_names_no_skipped_backend(laptop, monkeypatch):
+    from vhir_cli import gateway
+
+    listed = {n: {"status": "ok"} for n in ["forensic-mcp", "case-mcp", *UNNAMED]}
+    entry = {"type": "http", "url": f"{SIFT}/mcp/forensic-mcp"}
+    before = json.dumps({"mcpServers": {"forensic-mcp": entry}})
+    (laptop.home / ".claude.json").write_text(before)
+    answer = types.SimpleNamespace(ok=True, backends=listed, reason=None)
+    monkeypatch.setattr(gateway, "wait_for_health", lambda *a, **k: answer)
+    monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: SIFT)
+    monkeypatch.setattr(cs, "_read_local_token", lambda: None)
+    monkeypatch.setattr(cs.human_steps, "add", lambda *a, **k: None)
+    out, err = _printed(lambda: cs.refresh_claude_code(None, ["claude-code"]))
+    _skipped_once(out + err)
+    lines = out.splitlines()
+    start = next(i for i, ln in enumerate(lines) if "vhir would change" in ln)
+    summary = lines[start + 1 : lines.index("  The full change:")]
+    assert summary == ["    - add case-mcp"], out
+    assert (laptop.home / ".claude.json").read_text() == before
+
+
+def test_codex_s_profile_from_the_box_names_no_skipped_backend(laptop, monkeypatch):
+    from vhir_cli import gateway
+
+    services = [{"name": n, "started": True} for n in ["forensic-mcp", *UNNAMED]]
+    monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: SIFT)
+    monkeypatch.setattr(cs, "_read_local_token", lambda: None)
+    monkeypatch.setattr(cs, "_discover_services", lambda *a, **k: services)
+    profile, found = laptop.home / "valhuntir.config.toml", []
+    out, err = _printed(lambda: found.append(cs._codex_servers_from_box(profile)))
+    _skipped_once(out + err)
+    servers, _ = found[0]
+    assert set(servers) - {"opensearch-mcp"} == {"forensic-mcp"}, servers
