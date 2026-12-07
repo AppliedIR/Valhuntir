@@ -483,9 +483,15 @@ class TestCmdSetupClient:
             # urlparse refuse it, and `new URL` does on any
             (
                 "http://[::ffff:10.0.0.01]:9",
-                "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)",
+                "LibreChat can't use http://[::ffff:10.0.0.01]:9 as written:"
+                " ::ffff:10.0.0.01 isn't a valid address.",
             ),
-            ("http://[::1]:99999", None),  # a port urlparse refuses on every Python
+            # a port urlparse refuses on every Python, and LibreChat too
+            (
+                "http://[::1]:99999",
+                "LibreChat can't use http://[::1]:99999 as written:"
+                " port 99999 is out of range.",
+            ),
         ],
     )
     def test_librechat_setup_writes_its_file_for_any_bracketed_gateway_url(
