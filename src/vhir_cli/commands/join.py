@@ -695,6 +695,26 @@ def _get_sift_ip() -> str | None:
         return None
 
 
+def _reply_host(data: dict) -> str | None:
+    """The join-code reply's "host": the address the gateway listens on.
+
+    A bare IPv4 or IPv6 address; any other value, or none (an older gateway),
+    gives None.
+    """
+    import ipaddress
+
+    host = data.get("host")
+    if not isinstance(host, str):
+        return None
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if getattr(addr, "scope_id", None):
+        return None  # an address with a zone
+    return str(addr)
+
+
 def _detect_ip() -> str:
     """Detect current IP via UDP socket trick."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1263,10 +1283,15 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
     A code bound to an examiner name joins only that examiner (never a
     wintools host), so it prints the `vhir join` line and sets up nothing."""
     join_code = data["code"]
-    try:
-        sift_host = static_ip or _get_sift_ip() or _detect_ip()
-    except OSError:
-        sift_host = static_ip or _get_sift_ip() or "SIFT_IP"
+    sift_host = _reply_host(data)  # the address the gateway listens on
+    if sift_host is None:  # none in the reply, as from an older gateway
+        try:
+            sift_host = static_ip or _get_sift_ip() or _detect_ip()
+        except OSError:
+            sift_host = static_ip or _get_sift_ip() or "SIFT_IP"
+    sift_host = str(sift_host)
+    ipv6 = ":" in sift_host
+    url_host = f"[{sift_host}]" if ipv6 else sift_host  # RFC 3986
 
     if data.get("name"):
         from urllib.parse import urlparse
@@ -1281,7 +1306,7 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
         )
         print(f"\nOn {name}'s machine, run:")
         print(
-            f"  vhir join --sift {gw.scheme or 'https'}://{sift_host}:{port} --code {join_code}"
+            f"  vhir join --sift {gw.scheme or 'https'}://{url_host}:{port} --code {join_code}"
         )
         return
 
@@ -1322,6 +1347,12 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
             "\nOn each examiner machine: run 'vhir setup client', then /mcp in Claude Code"
         )
         print("No Windows machine: run 'vhir setup join-code' again when you add one.")
+        return
+    if ipv6:
+        print("\nWindows clients join a gateway reachable at an IPv4 address.")
+        print(
+            "On each examiner machine: run 'vhir setup client', then /mcp in Claude Code"
+        )
         return
     print(
         "\nOn Windows, in PowerShell as Administrator, download the current "
