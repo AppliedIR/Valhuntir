@@ -41,7 +41,7 @@ OLD = "$CLAUDE_PROJECT_DIR/.claude/hooks/{}"  # as an earlier template writes it
 NEW = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/{}'  # as sift-mcp quotes it now
 OLD_LITE = "$CLAUDE_PROJECT_DIR/hooks/{}"
 NEW_LITE = '"$CLAUDE_PROJECT_DIR"/hooks/{}'
-BRACED = "${CLAUDE_PROJECT_DIR}/.claude/hooks/{}"
+BRACED = "${{CLAUDE_PROJECT_DIR}}/.claude/hooks/{}"  # braces doubled for format()
 USERS = ["/opt/x/forensic-audit.sh", '"/opt/x/forensic-audit.sh"']
 
 
