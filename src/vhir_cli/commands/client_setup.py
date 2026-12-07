@@ -3854,11 +3854,11 @@ def _lc_shown(text: str) -> str:
     return _LC_CONTROL.sub(_lc_char_shown, text)
 
 
-def _refuse_control_gateway(url: str) -> None:
+def _refuse_control_gateway(url: str | None) -> None:
     """No client's file can hold a gateway URL with a control character: it is
     refused, as the shell and Windows installers refuse it, before any is
-    written."""
-    if _LC_CONTROL.search(url):
+    written. No gateway (None) is nothing to refuse."""
+    if url and _LC_CONTROL.search(url):
         shown = _lc_shown(url)
         print(
             f"ERROR: The gateway address {shown} can't be used: {LIBRECHAT_CONTROL}.",
