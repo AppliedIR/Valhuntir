@@ -1376,7 +1376,7 @@ def _sh_servers(tmp_path: Path, script: str, backends: str) -> tuple[str, object
     printed, and the JSON (None if it isn't JSON)."""
     text = (REPO / script).read_text()
     helpers = "".join(m[0] + "\n" for m in re.finditer(r"^warn\(\)\s.*$", text, re.M))
-    after ='if [[ -z "$GATEWAY_URL" ]]; then\n'
+    after = 'if [[ -z "$GATEWAY_URL" ]]; then\n'
     parse = _segment(text, "BACKENDS_RAW=$(echo", after)[: -len(after)]
     out = tmp_path / "mcp.json"
     run = (

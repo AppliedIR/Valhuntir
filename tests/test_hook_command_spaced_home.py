@@ -90,8 +90,7 @@ def test_the_windows_installer_hook_command_keeps_a_spaced_home_one_path(tmp_pat
     hook = claude / "hooks" / HOOK
     body = (
         f"$deployDir = '{deploy}'\n$claudeDir = '{claude}'\n"
-        f"$settingsPath = '{settings}'\n$hookPath = '{hook}'\n"
-        + _win_settings_block()
+        f"$settingsPath = '{settings}'\n$hookPath = '{hook}'\n" + _win_settings_block()
     )
     rc, out = _pwsh(tmp_path, body, tmp_path / "appdata")  # fresh
     assert rc == 0, out
