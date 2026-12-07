@@ -139,30 +139,31 @@ SPELLINGS = {
     "*.local": ("https://gw.local:4508", "entry"),
     # a host ending in a number is IPv4 to `new URL`, by the URL Standard's
     # "IPv4 parser": its entry is that address, and the examiner is told how
-    # LibreChat reads the host when that differs, or that it can't use it
+    # LibreChat reads the host when that differs; a host it refuses makes a URL
+    # `new URL` refuses, so the gateway is dropped
     "number": ("https://10:4508", "entry"),
     "two numbers": ("https://10.5:4508", "entry"),
     "hex number": ("https://0x0a000005:4508", "entry"),
     "octal part": ("https://012.0.0.1:4508", "entry"),
     "octal part, public": ("https://010.0.0.5:4508", "none"),
     "octal, leading zeros": ("https://0000000000000000010:4508", "entry"),
-    "past 32 bits": ("https://0x100000000:4508", "none"),
-    "five parts": ("https://1.2.3.4.5:4508", "none"),
-    "a part before the last over 255": ("https://1.256.3.4:4508", "none"),
-    "last part over 255": ("https://1.2.3.256:4508", "none"),
+    "past 32 bits": ("https://0x100000000:4508", "dropped"),
+    "five parts": ("https://1.2.3.4.5:4508", "dropped"),
+    "a part before the last over 255": ("https://1.256.3.4:4508", "dropped"),
+    "last part over 255": ("https://1.2.3.256:4508", "dropped"),
     "last part filling two bytes": ("https://10.0.65535:4508", "entry"),
-    "octal with an 8": ("https://08:4508", "none"),
+    "octal with an 8": ("https://08:4508", "dropped"),
     "0x alone": ("https://0x:4508", "entry"),
-    "an empty part": ("https://1..2:4508", "none"),
-    "a name, then 0x": ("https://foo.0x:4508", "none"),
+    "an empty part": ("https://1..2:4508", "dropped"),
+    "a name, then 0x": ("https://foo.0x:4508", "dropped"),
     # the URL Standard's IPv6 parser refuses a leading zero in an IPv4 part, so
-    # `new URL` refuses the host: no entry, and the line saying so
-    "IPv4 in IPv6, leading zero": ("https://[::ffff:10.0.0.01]:4508", "none"),
+    # `new URL` refuses the host: dropped
+    "IPv4 in IPv6, leading zero": ("https://[::ffff:10.0.0.01]:4508", "dropped"),
     # colons without brackets: every writer takes the host up to the last colon
-    # ("a:b"), which is no IPv6 address: no entry
-    "colons without brackets": ("https://a:b:4508", "none"),
-    # brackets with nothing in them: no IPv6 address, and never localhost
-    "empty brackets": ("https://[]:4508", "none"),
+    # ("a:b"), which is no IPv6 address, and `new URL` refuses the URL: dropped
+    "colons without brackets": ("https://a:b:4508", "dropped"),
+    # brackets with nothing in them: no host, and never localhost: dropped
+    "empty brackets": ("https://[]:4508", "dropped"),
     # nothing can be written from these: LibreChat v0.8.6 refuses a port outside
     # 1-65535 (normalizePort, config.ts :125-:132), a bracket left open holds no
     # address, "." has no host, and a query or fragment would land inside every
@@ -192,10 +193,12 @@ URLS = {
     "https://::ffff:10.0.0.5:4508": "https://[::ffff:10.0.0.5]:4508",
 }
 # the entry, or the address the FLOOR line names, where it isn't the host as
-# written
+# written: a mapped address by the form `new URL` gives it, the hex one v0.8.6
+# refuses
 LISTED = {
     "https://fd00::5:4508": "[fd00::5]:4508",
-    "https://::ffff:10.0.0.5:4508": "[::ffff:10.0.0.5]:4508",
+    "https://[::ffff:10.0.0.5]:4508": "[::ffff:a00:5]:4508",
+    "https://::ffff:10.0.0.5:4508": "[::ffff:a00:5]:4508",
     "https://10:4508": "0.0.0.10:4508",
     "https://10.5:4508": "10.0.0.5:4508",
     "https://0x0a000005:4508": "10.0.0.5:4508",
@@ -217,29 +220,9 @@ READ = {
     "https://0000000000000000010:4508": (
         "LibreChat reads 0000000000000000010 as 0.0.0.8"
     ),
-    "https://0x100000000:4508": (
-        "LibreChat can't use 0x100000000 as written (not a valid address)"
-    ),
-    "https://1.2.3.4.5:4508": (
-        "LibreChat can't use 1.2.3.4.5 as written (not a valid address)"
-    ),
-    "https://1.256.3.4:4508": (
-        "LibreChat can't use 1.256.3.4 as written (not a valid address)"
-    ),
-    "https://1.2.3.256:4508": (
-        "LibreChat can't use 1.2.3.256 as written (not a valid address)"
-    ),
     "https://10.0.65535:4508": "LibreChat reads 10.0.65535 as 10.0.255.255",
-    "https://08:4508": "LibreChat can't use 08 as written (not a valid address)",
     "https://0x:4508": "LibreChat reads 0x as 0.0.0.0",
-    "https://1..2:4508": "LibreChat can't use 1..2 as written (not a valid address)",
-    "https://foo.0x:4508": (
-        "LibreChat can't use foo.0x as written (not a valid address)"
-    ),
-    "https://[::ffff:10.0.0.01]:4508": (
-        "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)"
-    ),
-    "https://[]:4508": "LibreChat can't use  as written (not a valid address)",
+    "https://[]:4508": CANT.format("https://[]:4508", "there's no host"),
     "https://sift.lab:99999": CANT.format(
         "https://sift.lab:99999", "port 99999 is out of range"
     ),
@@ -256,6 +239,24 @@ READ = {
         "the gateway address can't carry a query or fragment",
     ),
 }
+# a host `new URL` refuses, as written
+NOT_VALID = {
+    "https://0x100000000:4508": "0x100000000",
+    "https://1.2.3.4.5:4508": "1.2.3.4.5",
+    "https://1.256.3.4:4508": "1.256.3.4",
+    "https://1.2.3.256:4508": "1.2.3.256",
+    "https://08:4508": "08",
+    "https://1..2:4508": "1..2",
+    "https://foo.0x:4508": "foo.0x",
+    "https://[::ffff:10.0.0.01]:4508": "::ffff:10.0.0.01",
+    "https://a:b:4508": "a:b",
+}
+READ.update(
+    {
+        url: CANT.format(url, f"{host} isn't a valid address")
+        for url, host in NOT_VALID.items()
+    }
+)
 
 
 def _python_doc(tmp_path: Path, gateway: str) -> dict:
