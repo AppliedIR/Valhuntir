@@ -170,7 +170,9 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
     domain right after a single / or \\ is a path component, left as written
     (after two of them, mixed or not, or one right after a scheme's colon, it
     is a host). A defanged form no longer holds the live value, so it isn't
-    defanged twice.
+    defanged twice. An occurrence that starts inside the one before (a URL
+    nested in its own path) is defanged with it, as one span: none of it is
+    left live.
 
     IOCs are taken in order, each on the text the ones before it left. The
     regex for an IOC only runs where its fold occurs in the text's fold, and
@@ -191,19 +193,22 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
             continue
         name = not (_SCHEME.match(v) or _IPV4.fullmatch(v))  # a URL, read or not
         whole = re.compile(r"(?<![\w.-])" + re.escape(v) + r"(?![\w-]|\.[\w-])", re.I)
-        parts, fparts, done = [], [], 0
+        parts, fparts, done, start = [], [], 0, 0
         while at >= 0:
             # the whole text, so the lookarounds see past the IOC
             m = whole.match(text, at)
-            if not m:
-                at = folded.find(key, at + 1)
-                continue
-            new = one(m, name)
-            if new != m.group(0):
-                parts += (text[done:at], new)
-                fparts += (folded[done:at], _folded(new))
-                done = m.end()
-            at = folded.find(key, m.end())
+            new = one(m, name) if m else None
+            if m and new != m.group(0):
+                if at < done:  # it starts inside the one before: one span
+                    del parts[-1], fparts[-1]
+                    at, new = start, _defanged(text[start : m.end()])
+                else:
+                    parts.append(text[done:at])
+                    fparts.append(folded[done:at])
+                parts.append(new)
+                fparts.append(_folded(new))
+                start, done = at, m.end()
+            at = folded.find(key, (m.start() if m else at) + 1)
         if parts:
             text = "".join(parts) + text[done:]
             folded = "".join(fparts) + folded[done:]

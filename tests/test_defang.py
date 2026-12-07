@@ -267,3 +267,25 @@ def test_a_domain_that_is_only_a_path_component_stays_as_written(text, kept):
     from vhir_cli.defang import defang_iocs
 
     assert defang_iocs(text, ["evil.com"]).endswith(kept)
+
+
+# A URL IOC whose end is also its start (a URL nested in its own path) can
+# occur twice in one span, the second starting inside the first. Each
+# occurrence is defanged, the overlapping one too: none of it is left live.
+OVERLAPPING = [  # the text, the URL IOC, the text as a report writes it
+    ("http://a/http://a/http://a", "http://a/http://a", "hxxp://a/hxxp://a/hxxp://a"),
+    ("see http://e.example/x/http://e.example/x/http://e.example/x now",
+     "http://e.example/x/http://e.example/x",
+     "see hxxp://e[.]example/x/hxxp://e[.]example/x/hxxp://e[.]example/x now"),
+    ("http://a/http://a/http://a/http://a", "http://a/http://a",
+     "hxxp://a/hxxp://a/hxxp://a/hxxp://a"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("text", "ioc", "written"), OVERLAPPING)
+def test_an_overlapping_occurrence_of_a_url_ioc_is_defanged_too(text, ioc, written):
+    from vhir_cli.defang import defang_iocs
+
+    got = defang_iocs(text, [ioc])
+    assert got == written
+    assert "http" not in got

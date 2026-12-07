@@ -182,11 +182,12 @@ def test_each_trap_is_written_as_the_frozen_function_wrote_it(text, iocs):
 
 def test_a_url_nested_in_a_url_ioc_is_written_defanged_unlike_the_frozen_function():
     """Where defang_iocs differs from the replaced function, by design: a URL
-    nested in a URL IOC's path is written defanged too."""
+    nested in a URL IOC's path is written defanged too, and so is an
+    occurrence of the IOC that overlaps the one before it."""
     text, iocs = "http://a/http://a/http://a", ["http://a/http://a"]
     assert frozen_vhir(text, iocs) == frozen_report(text, iocs)
     assert frozen_vhir(text, iocs) == "hxxp://a/http://a/http://a"
-    assert defang_iocs(text, iocs) == "hxxp://a/hxxp://a/http://a"
+    assert defang_iocs(text, iocs) == "hxxp://a/hxxp://a/hxxp://a"
 
 
 def test_the_adversarial_report_is_written_as_the_frozen_function_wrote_it():
