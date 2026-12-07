@@ -453,27 +453,51 @@ KEPT_LOCAL = (
 REBIND_QUESTION = "Rebind gateway to 0.0.0.0 and restart? [Y/n] "
 
 
+def _rebind_reply() -> tuple[str | None, bool]:
+    """One reply to the rebind question, None for none, and whether it was
+    typed where the question showed. With stdout captured (setup-sift.sh runs
+    join-code inside $(...)) the question goes to the terminal, /dev/tty, as
+    _ask's do; with no terminal, the line on stdin, as a pipe's."""
+    if not sys.stdout.isatty():
+        try:
+            with open(TTY) as tty_in, open(TTY, "w") as tty_out:
+                tty_out.write(REBIND_QUESTION)
+                tty_out.flush()
+                line = tty_in.readline()
+            return (line.rstrip("\n") if line else None), True
+        except OSError:
+            pass
+    try:
+        terminal = sys.stdout.isatty() and sys.stdin is not None and sys.stdin.isatty()
+        return input(REBIND_QUESTION), terminal
+    except (EOFError, OSError, RuntimeError, ValueError):
+        return None, False
+
+
 def _rebind_answer() -> str | None:
     """The answer to the rebind question, lower-cased; None for no answer.
 
     Rebinding widens what can reach the gateway, so it is never taken by
-    default without an answer. At a terminal, Enter takes the [Y] default.
-    With stdin closed or at EOF there is no answer, and with stdin not a
-    terminal only y, yes, n or no is one: an empty line there is no one's.
+    default without an answer. Where the question shows, Enter takes the [Y]
+    default, and text other than y, yes, n or no asks once more, then is no
+    answer. With stdin closed or at EOF there is no answer, and elsewhere
+    (stdin not a terminal, or no terminal for the question) only y, yes, n or
+    no is one: an empty line there is no one's.
     Under setup-sift.sh -y (VHIR_ASSUME_DEFAULTS=true), the examiner's answer
     to take the defaults, it takes [Y] without reading stdin, as _ask does.
     """
     if os.environ.get("VHIR_ASSUME_DEFAULTS") == "true":
         print(f"{REBIND_QUESTION.strip()}: answered 'y' (-y)", file=sys.stderr)
         return "y"
-    try:
-        terminal = sys.stdin is not None and sys.stdin.isatty()
-        answer = input(REBIND_QUESTION)
-    except (EOFError, OSError, RuntimeError, ValueError):
-        return None
-    answer = answer.strip().lower()
-    if terminal or answer in ("y", "yes", "n", "no"):
-        return answer
+    for _ in range(2):
+        answer, shown = _rebind_reply()
+        if answer is None:
+            return None
+        answer = answer.strip().lower()
+        if answer in ("y", "yes", "n", "no") or (shown and answer == ""):
+            return answer
+        if not shown:
+            return None
     return None
 
 
