@@ -315,8 +315,30 @@ try {
             -UseBasicParsing
     }
 } catch {
+    $failure = $_
+    # Invoke-WebRequest throws at a 4xx or 5xx reply: a body that is a JSON object
+    # with an "error" is the gateway's refusal. PowerShell 7 keeps the body in the
+    # error's details; 5.1 there too, or in the WebException's response.
+    $text = $null
+    if ($failure.ErrorDetails -and $failure.ErrorDetails.Message) {
+        $text = $failure.ErrorDetails.Message
+    } elseif ($failure.Exception -is [System.Net.WebException] -and $failure.Exception.Response) {
+        try {
+            $reader = New-Object System.IO.StreamReader($failure.Exception.Response.GetResponseStream())
+            $text = $reader.ReadToEnd()
+            $reader.Dispose()
+        } catch { $text = $null }
+    }
+    $refusal = $null
+    if ($text -and "$text".TrimStart().StartsWith('{')) {
+        try { $refusal = ($text | ConvertFrom-Json).error } catch { $refusal = $null }
+    }
+    if ($refusal) {
+        Write-Err "Join failed: $(Show-Text $refusal)"  # the gateway's text, escaped
+        exit 1
+    }
     Write-Err "Failed to connect to gateway at $Sift"
-    Write-Host "  $(Show-Text $_.Exception.Message)" -ForegroundColor Red  # escaped
+    Write-Host "  $(Show-Text $failure.Exception.Message)" -ForegroundColor Red  # escaped
     exit 1
 } finally {
     [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $null
