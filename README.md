@@ -58,7 +58,7 @@ Without OpenSearch, steps 3-6 are replaced by the LLM doing direct tool executio
 | **REMnux** | Malware analysis | 4 GB | 8 GB | 100 GB | Optional. Separate VM. [Docs](https://docs.remnux.org). |
 | **OpenCTI** | Threat intelligence | 16 GB | 32 GB | 50 GB SSD | Optional. Separate host. [Docs](https://docs.opencti.io). |
 
-These figures are guidance; the installers don't check RAM or disk.
+These figures are guidance; the database download stops when free disk space is short, and changes nothing.
 
 ## Platform Architecture
 
@@ -367,7 +367,7 @@ The commands below are intentional human-in-the-loop checkpoints. Approving and 
 
 ### Human-Only Commands (require the passphrase or a terminal)
 
-These commands are for the examiner at a terminal. Valhuntir's Claude Code settings deny `vhir approve` and `vhir reject` to the assistant's shell tool, which guards against an accidental or instructed run; it isn't a security boundary. Codex has no such rule; its instructions tell it never to run `vhir approve`. For both, the passphrase read from the terminal is what stops a signature.
+These commands are for the examiner at a terminal. Valhuntir's Claude Code settings deny `vhir approve` and `vhir reject` to the assistant's shell tool, which guards against an accidental or instructed run; it isn't a security boundary.
 
 #### approve
 
@@ -640,11 +640,9 @@ Always launch your LLM client from `~/vhir/` or a subdirectory. Forensic control
 
 | Client | Platforms | Config file | Extras |
 |--------|-----------|-------------|--------|
-| Claude Code | Linux (SIFT); Linux, macOS, Windows (remote) | SIFT: `~/.claude.json`. Client scripts: `~/vhir/.mcp.json`. `vhir setup client` on another machine: `.mcp.json` in the folder you run it from | `CLAUDE.md`, `settings.json`, skills, sandbox, guard and audit hooks. On a remote machine its shell commands are not in the case audit |
+| Claude Code | Linux, macOS, Windows | `~/vhir/.mcp.json` or `~/.claude.json` (SIFT) | `CLAUDE.md`, `settings.json`, sandbox, audit hooks |
 | Codex (SIFT) | Linux (SIFT) | `~/.codex/valhuntir.config.toml`; run `codex -p valhuntir` in a case folder | Instructions in the profile, skills in `~/.agents/skills/`, managed requirements in `/etc/codex/requirements.toml` (sandbox on, signing store and tokens unreadable, commands audited) |
-| Codex (remote) | Linux, macOS, Windows | The same profile; run `codex -p valhuntir` from `~/vhir` | No managed settings. Its shell commands are not in the case audit; only its MCP calls are |
 | LibreChat | Self-hosted, any browser | Merge `librechat_mcp.yaml` into `librechat.yaml` | LibreChat v0.8.6 or later. `vhir setup client --client=librechat`, on the SIFT or with `--remote` on another machine, writes the locked file, which sets the allowed addresses, `interface.mcpServers.create: false` and the model settings. The `setup-client-*` scripts write the server list only. See sift-mcp `docs/librechat-setup.md` |
-| Other MCP clients | Not supported | Not set up by vhir | A client with Streamable HTTP and Bearer token support can be pointed at the gateway by hand. It gets the server-side controls only |
 
 Codex is tested with version 0.158 or later; setup says so when it finds an older one.
 

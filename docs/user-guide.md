@@ -457,6 +457,8 @@ The Commit button (`Shift+C`) opens a dialog that lists every decision to be sig
 
 ### CLI Approval
 
+Codex's instructions tell it never to run `vhir approve`. `vhir approve` and `vhir reject` sign only with the examiner's passphrase, read from the terminal.
+
 ```bash
 vhir approve                                    # Interactive review
 vhir approve F-steve-001 F-steve-002            # Approve specific findings

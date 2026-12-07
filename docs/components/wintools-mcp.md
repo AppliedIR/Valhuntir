@@ -67,7 +67,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#wintools-mcp-separ
 
 - Its own README says the controls are defence in depth, not prevention: the server isn't hardened, must never face the Internet, and belongs on a dedicated, firewalled forensic workstation.
 - With no API tokens configured, every request is accepted; `GET /health` never needs a token.
-- Not checked: a KAPE module that collects live data itself, a saved KAPE command file, and a file a tool reads such as a rules file.
 - `batch_scan` takes at most 500 files (100 for capa), doesn't scan subfolders, and returns the first 20 rows.
 - At most 4 calls can wait while a tool runs; more are refused.
 - On NTFS and exFAT case folders, the read-only protection is silently ineffective.

@@ -21,6 +21,8 @@ OpenCTI-mcp is always optional (requires an OpenCTI instance).
 - Git
 - sudo access (required — creates the ledger and signing-key folders under `/var/lib/vhir/`)
 
+The installers don't check RAM.
+
 ### Install
 
 ```bash
@@ -269,6 +271,12 @@ api_keys:
 | `VHIR_EXAMINER` | OS user | Examiner identity |
 
 ## Client Configuration
+
+| Client | Platforms | Config file | Extras |
+|--------|-----------|-------------|--------|
+| Claude Code | Linux (SIFT); Linux, macOS, Windows (remote) | SIFT: `~/.claude.json`. Client scripts: `~/vhir/.mcp.json`. `vhir setup client` on another machine: `.mcp.json` in the folder you run it from | `CLAUDE.md`, `settings.json`, skills, sandbox, guard and audit hooks. On a remote machine, the case audit records its MCP calls |
+| Codex (remote) | Linux, macOS, Windows | The same profile; run `codex -p valhuntir` from `~/vhir` | The case audit records its MCP calls |
+| Other MCP clients | Not supported | Not set up by vhir | A client with Streamable HTTP and Bearer token support can be pointed at the gateway by hand. The gateway's controls apply to it: the gateway audit, the case records' rules and signed approvals |
 
 ### Claude Code
 

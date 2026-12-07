@@ -264,7 +264,7 @@ vhir evidence log --path disk.E01    # Filter by path substring
 
 ### `vhir evidence lock` / `vhir evidence unlock`
 
-Lock makes the files under `evidence/` read-only (files mode 444, folders 555), which refuses a plain overwrite; the owner can still change the permissions back. Unlock makes the folders writable again (755), so new files can be added; files already there stay read-only.
+Lock makes the files under `evidence/` read-only (files mode 444, folders 555). Unlock makes the folders writable again (755), so new files can be added; files already there stay read-only.
 
 ```bash
 vhir evidence lock

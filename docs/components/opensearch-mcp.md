@@ -72,7 +72,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#opensearch-mcp).
 
 ## Limits and known gaps
 
-- The OpenSearch client doesn't verify OpenSearch's certificate by default, and the gateway client doesn't verify the gateway's when the gateway uses TLS.
 - Index templates are installed when the server first connects; a command-line ingest into a cluster that never had them gets default mappings.
 - Evidence in the `opensearch-data` volume is lost to `docker volume rm` or `docker system prune --volumes`.
 - OpenSearch's own detection rules (Security Analytics) are turned off; detection comes from Hayabusa.

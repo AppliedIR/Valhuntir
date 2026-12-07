@@ -43,7 +43,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#windows-triage-mcp
 ## Security controls
 
 - The databases are opened read-only.
-- Inputs are checked for length before a lookup, and hashes for their format; the one input with no check is `check_file`'s `os_version`. Most are also checked for null bytes, but not `user`, `check_process_tree`'s `path`, `check_service`'s `binary_path`, or `os_version` and `value_name` outside `check_registry`.
 - It checks both required databases at start, and stops if either is missing or damaged.
 - Database errors are answered with a general message; detail goes to the server log.
 - Every result carries caveats and a note on how to read it (for example, that UNKNOWN is not suspicious).

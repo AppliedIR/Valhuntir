@@ -295,9 +295,9 @@ Any data loaded into the system runs the risk of being exposed to the underlying
 ### Evidence Integrity Measures
 
 - SHA-256 hashes computed at registration, verified on demand via `vhir evidence verify`
-- When Claude Code is the client, its deny rules block its Edit and Write tools on the evidence registry (`evidence.json`); they don't stop other programs, such as dd through run_command, and other clients have no such rules
+- When Claude Code is the client, its deny rules block its Edit and Write tools on the evidence registry (`evidence.json`)
 - Evidence access is logged to `evidence_access.jsonl`
-- `vhir evidence lock` sets the entire evidence directory to read-only (chmod 444/555), which refuses a plain overwrite; the owner can still change the permissions back
+- `vhir evidence lock` sets the entire evidence directory to read-only (chmod 444/555)
 - `vhir evidence unlock` makes the folders writable again (755), so new files can be added; files already there stay read-only
 
 These are defense-in-depth measures. Hash-based verification is the primary integrity mechanism. Proper evidence integrity depends on verified hashes, write blockers, and chain-of-custody procedures that exist outside this platform.

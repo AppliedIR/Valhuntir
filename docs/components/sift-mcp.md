@@ -66,7 +66,6 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 ## Limits and known gaps
 
 - The project's README says the path checks are defence in depth only: VM or container isolation is the security boundary, not command filtering.
-- Not checked: text inside `bash -c` and `python -c`, `dd`, a tool's own output options, recursive reads of a parent folder, and a symlinked home or client folder.
 - When parallel runs share an output folder, new files there are recorded for both runs.
 - A command that names no existing file records no inputs. The reply says so for a program outside the catalog, or a catalog tool that declares an input flag; for other catalog tools, such as `fls` or `grep`, it doesn't.
 - Without wintools-mcp, `suggest_tools` notes what the SIFT workstation can't do well alone, such as checking Authenticode signatures.
