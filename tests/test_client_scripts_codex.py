@@ -65,7 +65,10 @@ def _helpers(text):
     end = text.index("\n}\n", text.index("replace_file() {")) + 3
     parts = [text[start:end]]
     for fn in (
-        "fetch_skills() {", "set_gateway_ca() {", "vhir_block() {", "vhir_shown() {"
+        "fetch_skills() {",
+        "set_gateway_ca() {",
+        "vhir_block() {",
+        "vhir_shown() {",
     ):
         if fn not in text:  # vhir_block: the shell block writer
             continue
