@@ -291,24 +291,59 @@ def test_an_overlapping_occurrence_of_a_url_ioc_is_defanged_too(text, ioc, writt
     assert "http" not in got
 
 
-@pytest.mark.parametrize(
-    "ioc",
-    [
-        pytest.param("http://a/http://a", id="a-short-ioc"),
-        pytest.param(("http://a/" * 4000)[:-1], id="an-ioc-half-the-text"),
-    ],
-)
-def test_a_long_chain_of_overlapping_occurrences_is_defanged_in_linear_time(ioc):
-    """72 KB of a URL nested in its own path, each occurrence inside the one
-    before, is one span defanged once, not once per occurrence, however long
-    the IOC is. A wall-clock bound: the quadratic forms take 17 s and more."""
+def _mixed(units: int) -> tuple[str, list[str], None]:
+    """Random text of `units` tokens; the same seed, so each size starts with
+    the one before it."""
+    import random
+
+    rnd = random.Random(1)
+    tokens = ["http://a/", "HTTP://A/", "http://a.", "http://a", "e.example", " ",
+              "x", "/", ".", "-", "1.2.3.4", "https://b.c/", "http://a/http://a"]  # fmt: skip
+    iocs = ["http://a/http://a", "http://a.http://a", "e.example", "1.2.3.4",
+            "https://b.c/https://b.c", "http://a"]  # fmt: skip
+    return "".join(rnd.choice(tokens) for _ in range(units)), iocs, None
+
+
+def _first_counts(units: int) -> tuple[str, list[str], str]:
+    """The first occurrence counts; each inside it has a dot before it."""
+    text, ioc = "http://a." * units, "http://a." * (units // 2) + "http:"
+    return text, [ioc], "hxxp://a[.]" * (units // 2) + "http:" + text[len(ioc) :]
+
+
+# Each kind of chain of occurrences, as a function of its size: the text, the
+# IOCs and the text as a report writes it (None: not checked here).
+SCALING = {
+    "counting-overlaps": lambda u: (
+        "http://a/" * u, ["http://a/http://a"], "hxxp://a/" * u),
+    "an-ioc-half-the-text": lambda u: (
+        "http://a/" * u, [("http://a/" * (u // 2))[:-1]], "hxxp://a/" * u),
+    "first-counts-inner-refused": _first_counts,
+    "no-count-chain": lambda u: (  # a dot and a label after each: none counts
+        "http://a." * u, [("http://a." * (u // 2))[:-1]], "http://a." * u),
+    "mixed-random": _mixed,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", SCALING)
+def test_defanging_a_chain_of_overlapping_occurrences_is_linear_in_its_size(kind):
+    """Each doubling of a chain (36 KB to 288 KB, the IOC as long or half the
+    text) at most triples the time: linear doubles it, quadratic quadruples
+    it. Best of three runs; a time under 5 ms counts as 5 ms."""
     import time
 
     from vhir_cli.defang import defang_iocs
 
-    text = "http://a/" * 8000
-    began = time.perf_counter()
-    got = defang_iocs(text, [ioc])
-    took = time.perf_counter() - began
-    assert got == "hxxp://a/" * 8000
-    assert took < 1.0, f"{took:.2f} s"
+    took = []
+    for units in (4000, 8000, 16000, 32000):
+        text, iocs, written = SCALING[kind](units)
+        best = None
+        for _ in range(3):
+            began = time.perf_counter()
+            got = defang_iocs(text, iocs)
+            t = time.perf_counter() - began
+            best = t if best is None else min(best, t)
+        if written is not None:
+            assert got == written
+        took.append(best)
+    ratios = [took[i + 1] / max(took[i], 0.005) for i in range(len(took) - 1)]
+    assert max(ratios) < 3, f"{[f'{t:.3f}' for t in took]} s"
