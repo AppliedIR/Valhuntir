@@ -1,11 +1,10 @@
 """A rejection's reason is signed on its line, and verify compares it.
 
-The reason was stored on the item only (and left out of the content hash), so
-anyone could rewrite it and verify still said VALID. A reject line now carries
-`rejection_reason` as a signed field, from the CLI approve --reject and from
-`vhir reject` (finding, timeline event, IOC); verify fails a rejected item
-whose stored reason differs from its latest reject line's. A reject line with
-no reason field (written before this change) verifies as before.
+A reject line carries `rejection_reason` as a signed field, from the CLI
+approve --reject and from `vhir reject` (finding, timeline event, IOC); verify
+fails a rejected item whose stored reason differs from its latest reject
+line's. A reject line with no reason field (written before this change)
+verifies as before.
 """
 
 from __future__ import annotations
@@ -183,14 +182,13 @@ def _reason(d, item_id):
     return {x["id"]: x for x in items}[item_id].get("rejection_reason")
 
 
-def test_control_a_reasonless_re_reject_then_an_edit_compares_no_reason(
+def test_control_a_reasonless_re_reject_then_an_edit_reads_the_latest_reject_line(
     case,  # noqa: F811
     monkeypatch,
 ):
     # Rejected with a reason, rejected again without one, then a signed edit:
-    # the item's latest reject line is the reasonless one, which signs no
-    # reason, so there is none to compare, as for any reasonless reject. The
-    # item keeps the earlier reason.
+    # verify reads the latest reject line, the reasonless one, as for any
+    # reasonless reject. The item keeps the earlier reason.
     _approve_reject(case, "F-steve-002", "noise")
     again = {"id": "F-steve-002", "type": "finding", "action": "reject"}
     _review(case, {**again, "examiner": "steve"}, monkeypatch)
