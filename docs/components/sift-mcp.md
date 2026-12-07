@@ -52,9 +52,9 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#sift-mcp).
 
 ## Security controls
 
-- Commands run from an argument list, never through a shell.
+- Commands run from an argument list; no shell is added.
 - A few programs are refused by name, whatever the path given, as the command or behind sudo, timeout, nice, nohup, stdbuf or time: mkfs and mkfs.ext2/ext3/ext4/xfs/btrfs/ntfs/fat/vfat/msdos/exfat/bfs/cramfs/f2fs/jffs2/minix/ubifs, mke2fs, mkntfs, mkdosfs, shutdown, reboot, poweroff, halt, init, telinit, kill, killall, pkill, env, printenv, nc, ncat, netcat and nc.openbsd (the list is `denied_binaries` in security.yaml).
-- Shell syntax in an argument (`;`, `&&`, `||`, backticks, `$(`, `${`) is data: no shell parses it, and the run goes ahead. Options that run code (`--exec`, `--script` and similar) are refused, except for the tools that need them for other purposes.
+- No shell is added between the request and the program: shell syntax in an argument (`;`, `&&`, `||`, backticks, `$(`, `${`) is passed to the program as written, and the run goes ahead. Options that run code (`--exec`, `--script` and similar) are refused, except for the tools that need them for other purposes.
 - Some tool-specific options that write, delete or execute are refused, such as `find -exec` and `-delete`, `sed -i`, and `tar -x`. For tar, sed and unzip, combined short options are split into their letters, so `tar -xvf`, `tar xf` and `sed -i.bak` are refused too. For tar and sed, a long option is refused written in full or abbreviated, such as `--extract`, `--extr` or `--in-pl=.bak`. An `awk`, `gawk`, `mawk` or `nawk` program argument is refused if it contains `system(`, `getline`, a `>` or `>>` followed by a double-quoted name, or a `|` with a double quote before or after it on the same line. The tool-specific option checks and the awk check also run on the program behind sudo, timeout, nice, nohup, stdbuf or time, so `timeout 5 sed -i`, `sudo tar -xvf` and `timeout 5 awk 'BEGIN{system(…)}'` are refused.
 - Input paths in system folders (`/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/vhir`) and in credential folders (`~/.vhir`, `~/.ssh`, the AI clients' own folders) are refused; `/dev` is allowed only for disk tools run as the command.
 - Output must go inside the active case; with no case, only `/tmp` and the working folder.
