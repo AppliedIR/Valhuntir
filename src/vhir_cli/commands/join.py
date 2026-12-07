@@ -13,6 +13,17 @@ from typing import NoReturn
 import yaml
 
 
+def _names_a_port(host: str) -> bool:
+    """Whether the host part of a URL names a port.
+
+    An IPv6 host is in brackets (RFC 3986): its colons are the address's, and a
+    port follows the closing bracket.
+    """
+    if host.startswith("["):
+        return "]:" in host
+    return ":" in host
+
+
 def cmd_join(args, identity: dict) -> None:
     """Join a SIFT gateway from a remote machine."""
     sift_url = args.sift
@@ -25,7 +36,7 @@ def cmd_join(args, identity: dict) -> None:
         auto_https = True
     # Add default port if not present
     parts = sift_url.split("//", 1)
-    if len(parts) == 2 and ":" not in parts[1]:
+    if len(parts) == 2 and not _names_a_port(parts[1]):
         sift_url = f"{sift_url}:4508"
     from vhir_cli.commands.client_setup import _refuse_control_gateway
 

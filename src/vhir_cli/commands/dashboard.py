@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import sys
 import webbrowser
 from pathlib import Path
@@ -32,10 +33,14 @@ def _open_url(args, identity: dict, path: str, label: str) -> None:
     tls = gw.get("tls", {})
     scheme = "https" if tls.get("certfile") else "http"
 
-    if host == "0.0.0.0":
-        host = "127.0.0.1"
-    elif host == "::":  # the gateway listens on "::" for IPv6 only
-        host = "::1"
+    try:
+        addr = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+    except ValueError:
+        addr = None  # a name
+    # a bind on all addresses opens that family's loopback, which the gateway
+    # listens on (all IPv6 addresses, in any form, listen on IPv6 only)
+    if addr is not None and addr.is_unspecified:
+        host = "127.0.0.1" if addr.version == 4 else "::1"
     # an IPv6 address in brackets (RFC 3986), so its colons aren't read as the port's
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
