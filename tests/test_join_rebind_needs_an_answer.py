@@ -5,15 +5,19 @@ to 0.0.0.0 and restart? [Y/n]". The rebind widens what can reach the gateway,
 so it is never taken by default without an answer: with stdin closed, at EOF,
 or not a terminal and answering neither yes nor no, the bind stays as it is,
 nothing restarts, and one line says so. At a terminal, Enter keeps the [Y]
-default. Under setup-sift.sh -y (VHIR_ASSUME_DEFAULTS=true) it rebinds
-without reading stdin, and stderr says so. input() is the real one, reading
-the stand-in stdin.
+default; text other than y, yes, n or no asks once more, then keeps the bind.
+With stdout captured (setup-sift.sh runs join-code inside $(...)) the
+question is asked on the terminal, /dev/tty, where it can be seen; with no
+terminal, Enter on stdin is no answer. Under setup-sift.sh -y
+(VHIR_ASSUME_DEFAULTS=true) it rebinds without reading stdin, and stderr
+says so. input() is the real one, reading the stand-in stdin.
 """
 
 from __future__ import annotations
 
 import io
 import os
+import select
 import stat
 import sys
 from unittest.mock import MagicMock, patch
@@ -111,6 +115,7 @@ def test_setup_sift_y_rebinds_and_reads_nothing(tmp_path, monkeypatch, capsys, t
 
 @pytest.mark.parametrize("typed", ["\n", "y\n", "Yes\n"], ids=["enter", "y", "yes"])
 def test_an_answer_at_a_terminal_rebinds(tmp_path, monkeypatch, typed):
+    monkeypatch.setattr(sys, "stdout", _Terminal())
     assert _offer(tmp_path, monkeypatch, _Terminal(typed)) == ("0.0.0.0", True)
 
 
@@ -121,5 +126,95 @@ def test_yes_not_at_a_terminal_rebinds(tmp_path, monkeypatch, typed):
 
 @pytest.mark.parametrize("stdin", [_Terminal, io.StringIO], ids=["terminal", "pipe"])
 def test_no_keeps_the_bind(tmp_path, monkeypatch, capsys, stdin):
+    if stdin is _Terminal:
+        monkeypatch.setattr(sys, "stdout", _Terminal())
     assert _offer(tmp_path, monkeypatch, stdin("n\n")) == ("127.0.0.1", False)
     assert "Skipped." in capsys.readouterr().err
+
+
+QUESTION = "Rebind gateway to 0.0.0.0 and restart? [Y/n] "
+
+
+@pytest.mark.parametrize(
+    ("typed", "rebinds"),
+    [("nope\n", False), ("nope\nnope\n", False), ("nope\ny\n", True)],
+    ids=["nope", "nope twice", "nope then y"],
+)
+def test_text_not_an_answer_at_a_terminal_asks_once_more(
+    tmp_path, monkeypatch, capsys, typed, rebinds
+):
+    """Only y, yes, n, no or Enter on the shown [Y] is an answer: any other
+    text asks once more, then keeps the bind."""
+    shown = _Terminal()
+    monkeypatch.setattr(sys, "stdout", shown)
+    host = "0.0.0.0" if rebinds else "127.0.0.1"
+    assert _offer(tmp_path, monkeypatch, _Terminal(typed)) == (host, rebinds)
+    assert shown.getvalue().count(QUESTION) == 2
+    if not rebinds:
+        assert capsys.readouterr().err == KEPT + "\n"
+
+
+def test_enter_on_stdin_with_no_terminal_keeps_the_bind(tmp_path, monkeypatch, capsys):
+    """stdout captured, stdin a terminal and /dev/tty not there (the suite's
+    stand-in): the question can't be seen, so Enter on stdin is no answer."""
+    assert not sys.stdout.isatty()
+    assert _offer(tmp_path, monkeypatch, _Terminal("\n")) == ("127.0.0.1", False)
+    assert capsys.readouterr().err == KEPT + "\n"
+
+
+@pytest.fixture
+def pty(monkeypatch):
+    """A terminal standing in for /dev/tty: (fd typed into, the terminal's
+    own path). stdin is the same terminal, as under setup-sift.sh."""
+    typed, terminal = os.openpty()
+    monkeypatch.setattr(join, "TTY", os.ttyname(terminal))
+    try:
+        yield typed, os.ttyname(terminal)
+    finally:
+        os.close(typed)
+        os.close(terminal)
+
+
+def _on_the_terminal(typed: int) -> str:
+    """What the terminal showed: the questions and the echo of what was typed."""
+    out = b""
+    while select.select([typed], [], [], 0.2)[0]:
+        try:
+            out += os.read(typed, 4096)
+        except OSError:  # nothing more on Linux once the terminal side closed
+            break
+    return out.decode()
+
+
+def test_captured_stdout_asks_on_the_terminal_and_enter_rebinds(
+    tmp_path, monkeypatch, capsys, pty
+):
+    """setup-sift.sh runs join-code as $(... 2>&1): stdout is a pipe, stdin
+    the examiner's terminal. The question shows on the terminal, and Enter
+    there takes the [Y] it showed."""
+    typed, path = pty
+    os.write(typed, b"\n")
+    with open(path) as stdin:
+        assert _offer(tmp_path, monkeypatch, stdin) == ("0.0.0.0", True)
+    assert QUESTION in _on_the_terminal(typed)
+    assert QUESTION not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("typed_text", "rebinds"),
+    [(b"nope\n", False), (b"nope\nnope\n", False), (b"nope\n\n", True)],
+    ids=["nope", "nope twice", "nope then enter"],
+)
+def test_captured_stdout_text_not_an_answer_asks_once_more_on_the_terminal(
+    tmp_path, monkeypatch, capsys, pty, typed_text, rebinds
+):
+    typed, path = pty
+    os.write(typed, typed_text)
+    if typed_text == b"nope\n":
+        os.write(typed, b"\x04")  # then end of input, ^D
+    with open(path) as stdin:
+        host = "0.0.0.0" if rebinds else "127.0.0.1"
+        assert _offer(tmp_path, monkeypatch, stdin) == (host, rebinds)
+    assert _on_the_terminal(typed).count(QUESTION) == 2
+    if not rebinds:
+        assert capsys.readouterr().err == KEPT + "\n"
