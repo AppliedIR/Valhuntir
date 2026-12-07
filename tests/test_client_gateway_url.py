@@ -62,6 +62,8 @@ def _functions(text, heads):
         if i >= 0:
             found.append(text[i + 1 : text.index("\n}\n", i) + 3])
     return "".join(found)
+
+
 # What each join block prints on a join with no CA, as before the probe.
 UNCHANGED = {
     "linux": (
