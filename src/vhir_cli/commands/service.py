@@ -134,16 +134,16 @@ def _service_status(args) -> None:
     if data is None:
         sys.exit(1)
 
-    if "error" in data:
-        print(f"ERROR: {data['error']}", file=sys.stderr)
+    from vhir_cli.commands.client_setup import _lc_shown
+
+    if "error" in data:  # the gateway's text, each control character escaped
+        print(f"ERROR: {_lc_shown(str(data['error']))}", file=sys.stderr)
         sys.exit(1)
 
     services = data.get("services", [])
     if not services:
         print("No services found.")
         return
-
-    from vhir_cli.commands.client_setup import _lc_shown
 
     print(f"{'Service':<25s} {'Status':<12s} {'Type':<10s} Health")
     print("-" * 60)
@@ -168,6 +168,8 @@ _RESTART_NOTE = (
 
 def _service_action(args, action: str) -> None:
     """POST /api/v1/services/{name}/{action}."""
+    from vhir_cli.commands.client_setup import _lc_shown
+
     url, token, ssl_ctx = _resolve_gateway(args)
     name = getattr(args, "backend_name", None)
 
@@ -181,10 +183,11 @@ def _service_action(args, action: str) -> None:
         )
         if data is None:
             sys.exit(1)
-        if "error" in data:
-            print(f"ERROR: {data['error']}", file=sys.stderr)
+        if "error" in data:  # the gateway's text, each control character escaped
+            print(f"ERROR: {_lc_shown(str(data['error']))}", file=sys.stderr)
             sys.exit(1)
-        print(f"{name}: {data.get('status', 'unknown')}")
+        status = _lc_shown(str(data.get("status", "unknown")))
+        print(f"{_lc_shown(str(name))}: {status}")
         if action == "restart":
             print(_RESTART_NOTE)
     else:
@@ -196,8 +199,6 @@ def _service_action(args, action: str) -> None:
         if not services:
             print("No services found.")
             return
-        from vhir_cli.commands.client_setup import _lc_shown
-
         errors = 0
         for s in services:
             sname = s["name"]

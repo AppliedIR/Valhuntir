@@ -304,6 +304,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
         _print_sift_tools_warning()
 
     # Resolve gateway URL
+    from vhir_cli.commands.client_setup import _lc_shown
     from vhir_cli.gateway import get_local_gateway_url, get_local_ssl_context
 
     gateway_url = get_local_gateway_url()
@@ -348,11 +349,9 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
                     " (or ~/.vhir/start-gateway.sh if you started it by hand)"
                 )
                 return
-        except Exception as e:
-            print(f"  Gateway: ERROR ({e})")
+        except Exception as e:  # its text can be the server's (a bad status line)
+            print(f"  Gateway: ERROR ({_lc_shown(str(e))})")
             return
-
-    from vhir_cli.commands.client_setup import _lc_shown
 
     # /health's text, each control character escaped
     status = _lc_shown(str(data.get("status", "unknown")))

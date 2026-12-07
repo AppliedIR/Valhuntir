@@ -1,9 +1,9 @@
 """A project hook's command quotes $CLAUDE_PROJECT_DIR, so a project path with
 a space stays one path: Claude Code runs the command with sh -c, and its hooks
 reference (code.claude.com/docs/en/hooks) says "In shell form, wrap each
-placeholder in double quotes". sift-mcp's settings quote it now; an earlier
-template's don't, and the project write quotes those itself, so what is written
-doesn't depend on which template version setup finds. A settings.json an
+placeholder in double quotes". sift-mcp's template may carry either form, the
+variable quoted or not; both are written quoted, so what is written doesn't
+depend on which template version setup finds. A settings.json an
 earlier setup wrote holds the unquoted commands: the merge replaces each in
 place (one hook per event, quoted, none twice).
 
@@ -37,8 +37,8 @@ LITE = [
     ("PostToolUseFailure", "Bash", "forensic-audit.sh"),
     ("PermissionDenied", "Bash", "forensic-audit.sh"),
 ]
-OLD = "$CLAUDE_PROJECT_DIR/.claude/hooks/{}"  # as an earlier template writes it
-NEW = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/{}'  # as sift-mcp quotes it now
+OLD = "$CLAUDE_PROJECT_DIR/.claude/hooks/{}"  # the template's form, unquoted
+NEW = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/{}'  # its form quoted, as written
 OLD_LITE = "$CLAUDE_PROJECT_DIR/hooks/{}"
 NEW_LITE = '"$CLAUDE_PROJECT_DIR"/hooks/{}'
 BRACED = "${{CLAUDE_PROJECT_DIR}}/.claude/hooks/{}"  # braces doubled for format()
