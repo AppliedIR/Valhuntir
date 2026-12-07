@@ -348,4 +348,4 @@ def test_a_save_compiles_at_most_one_pattern_per_ioc_it_finds(compiles):
     re.purge()
     compiles[0] = 0
     assert defang_iocs(text, iocs) == want
-    assert compiles[0] == 3
+    assert compiles[0] <= 3  # at most one each for the three it finds

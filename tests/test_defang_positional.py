@@ -1,6 +1,7 @@
-"""defang_iocs runs an IOC's pattern only where the IOC's fold occurs in the
-text's fold, as one anchored match at that place, never a search, sub or
-scan over the whole text. Counted, not timed."""
+"""defang_iocs finds an IOC where the IOC's fold occurs in the text's fold and
+decides each occurrence from the characters at its edges: it compiles no
+pattern for an IOC, so none runs as a search, sub or scan over the whole
+text. Counted, not timed."""
 
 from __future__ import annotations
 
@@ -45,7 +46,5 @@ def test_an_iocs_pattern_runs_only_where_its_fold_occurs(pattern_calls):
     line = "Beacon to EVIL[.]com from 10[.]1[.]2[.]3; notbad.example.org"
     want = "\n".join([line] * 2000)
     assert defang_iocs(text, iocs) == want
-    # one anchored match where each fold occurs, a miss included; a search,
-    # sub or scan over the text would run the pattern across all of it
-    assert set(pattern_calls) == {"match"}
-    assert len(pattern_calls) == 3 * 2000
+    # no pattern compiled for an IOC, so none runs across the text
+    assert pattern_calls == []

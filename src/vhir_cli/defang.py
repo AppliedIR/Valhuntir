@@ -18,6 +18,7 @@ with no external data, so it does not affect reproducibility.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from vhir_cli import ioc_types
 from vhir_cli.display import IOC_DEPTH
@@ -163,6 +164,45 @@ def _folded(text: str) -> str:
     return text.translate(_FOLD).lower()
 
 
+# What makes an occurrence part of a longer name or address: a name character
+# or dot right before it, or a name character, or a dot and a label, right after.
+_LONGER_BEFORE = re.compile(r"[\w.-]", re.I)
+_LONGER_AFTER = re.compile(r"[\w-]|\.[\w-]", re.I)
+
+
+def _period(key: str) -> int:
+    """The least p with key[i] == key[i + p] wherever both are in key, from
+    the prefix function: O(len(key))."""
+    border, k = [0] * len(key), 0
+    for i in range(1, len(key)):
+        while k and key[i] != key[k]:
+            k = border[k - 1]
+        if key[i] == key[k]:
+            k += 1
+        border[i] = k
+    return len(key) - k
+
+
+def _starts(folded: str, key: str, at: int) -> Iterator[int]:
+    """Each start of `key` in `folded`, overlapping ones too, in order from
+    `at`, the first. Two occurrences d < len(key) apart make d a period of
+    key; with p the least, a d up to len(key) - p is a multiple of p (Fine
+    and Wilf), and then the occurrence p after the first is there too. So
+    after each occurrence either the next is p on, which the p characters
+    after it show, or none starts before max(p, len(key) - p) + 1 on, more
+    than half the key, where find looks. O(len(folded) + len(key)) in all:
+    each check reads the p characters a step moves past, each find starts more
+    than half a key past the occurrence before it, so a character is in at
+    most two finds' ranges, and there are at most 2 * len(folded) / len(key)
+    + 1 finds, each with an O(len(key)) setup (CPython's find is linear)."""
+    n = len(key)
+    p = _period(key)
+    tail, skip = key[n - p :], max(p, n - p) + 1
+    while at >= 0:
+        yield at
+        at = at + p if folded.startswith(tail, at + n) else folded.find(key, at + skip)
+
+
 def defang_iocs(text: str, iocs: list[str]) -> str:
     """`text` with every whole occurrence of each IOC defanged. A whole
     occurrence is never part of a longer name or address: no name character
@@ -174,54 +214,44 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
     nested in its own path) is defanged with it, as one span: none of it is
     left live.
 
-    IOCs are taken in order, each on the text the ones before it left. The
-    regex for an IOC only runs where its fold occurs in the text's fold, and
-    an IOC whose fold occurs nowhere is skipped: a match of it, case
-    ignored, would have the same fold."""
+    IOCs are taken in order, each on the text the ones before it left. An
+    occurrence is where the IOC's fold occurs in the text's fold: case
+    ignored, as re.I matches it, character for character
+    (tests/test_defang_fold_table.py checks the running Python agrees).
 
-    def one(m: re.Match, name: bool) -> str:
-        s, i = m.string, m.start()
-        if name and i and s[i - 1] in "/\\" and (i < 2 or s[i - 2] not in "/\\:"):
-            return m.group(0)  # a path component, not a host
-        return _defanged(m.group(0))
-
+    Linear in the text for each IOC, however its occurrences overlap: one
+    pass over them (_starts), each decided from the characters at its two
+    edges, each joined to the span before it or starting one, and each span
+    defanged once after the pass."""
     folded = _folded(text)
     for v in iocs:
         key = _folded(v)
         at = folded.find(key) if v else -1
-        if at < 0:
+        if at < 0 or not ("." in key or _SCHEME.search(key)):
+            # Nowhere, or nothing a defang changes: an occurrence has a dot,
+            # or a scheme, only where the IOC has one.
             continue
         name = not (_SCHEME.match(v) or _IPV4.fullmatch(v))  # a URL, read or not
-        whole = re.compile(r"(?<![\w.-])" + re.escape(v) + r"(?![\w-]|\.[\w-])", re.I)
         n = len(key)  # the length of every occurrence, in the text and its fold
-
-        def counts(i: int, whole=whole, text=text, name=name) -> int:
-            """The end of the occurrence at i if it is defanged, else -1."""
-            m = whole.match(text, i)  # the whole text: the lookarounds see past it
-            return m.end() if m and one(m, name) != m.group(0) else -1
-
-        spans: list[tuple[int, int]] = []  # [start, end) of each span to defang
-        while at >= 0:
-            end = counts(at)
-            if end < 0:
-                at = folded.find(key, at + 1)
+        spans: list[list[int]] = []  # [start, end) of each span to defang
+        for i in _starts(folded, key, at):
+            # The edges: the text's own characters, past the occurrence
+            if i and _LONGER_BEFORE.match(text, i - 1):
                 continue
-            # Join each occurrence that starts inside the span. They are one
-            # length, so the rightmost that counts reaches furthest: try those
-            # from the right, and the span grows by most of an IOC a step,
-            # not by one occurrence (linear in the text, however long the IOC).
-            last = at
-            c = folded.rfind(key, last + 1, end - 1 + n)
-            while c > last:
-                e = counts(c)
-                if e < 0:
-                    c = folded.rfind(key, last + 1, c - 1 + n)
-                else:
-                    last, end = c, e
-                    c = folded.rfind(key, last + 1, end - 1 + n)
-            spans.append((at, end))
-            at = folded.find(key, end)
-        if spans:  # each span defanged once, after the scan: linear in the text
+            if _LONGER_AFTER.match(text, i + n):
+                continue
+            if (
+                name
+                and i
+                and text[i - 1] in "/\\"
+                and (i < 2 or text[i - 2] not in "/\\:")
+            ):
+                continue  # a path component, not a host
+            if spans and i < spans[-1][1]:
+                spans[-1][1] = i + n  # it starts inside the span: joins it
+            else:
+                spans.append([i, i + n])
+        if spans:  # each span defanged once, after the pass: linear in the text
             parts, fparts, done = [], [], 0
             for start, end in spans:
                 new = _defanged(text[start:end])
