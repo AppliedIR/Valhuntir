@@ -558,15 +558,16 @@ if [[ ! "$JOIN_RESPONSE" =~ $OBJECT ]]; then
     exit 1
 fi
 
-# Check for error response
-if echo "$JOIN_RESPONSE" | grep -q '"error"'; then
+# Check for error response. "error" and "gateway_token" are read as keys only (a
+# name and then ":"), never as a value: an examiner can be named "error"
+if echo "$JOIN_RESPONSE" | grep -q '"error"[[:space:]]*:'; then
     ERROR_MSG=$(echo "$JOIN_RESPONSE" | sed 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
     vhir_shown "$ERROR_MSG"  # the gateway's text: no control character printed raw
     err "Join failed: $VHIR_SHOWN"
     exit 1
 fi
 
-if ! echo "$JOIN_RESPONSE" | grep -q '"gateway_token"'; then
+if ! echo "$JOIN_RESPONSE" | grep -q '"gateway_token"[[:space:]]*:'; then
     err "Unexpected response from gateway"
     vhir_shown "$JOIN_RESPONSE"
     printf '  Response: %s\n' "$VHIR_SHOWN"
