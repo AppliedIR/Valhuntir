@@ -505,6 +505,27 @@ def test_the_windows_librechat_branch_keeps_the_names_the_windows_test_kit_reads
         assert re.search(rf"^{re.escape(name)} = ", text[:start], re.M), name
 
 
+# Each writer's characters outside ASCII, by name. Windows PowerShell 5.1 reads a
+# ps1 with no BOM in the ANSI code page, where one UTF-8 character turns into
+# others, so the ps1 has none. Bash reads bytes and Python reads UTF-8: the shell
+# and Python writers keep the em dash, the ellipsis and the arrow they already
+# print or carry in comments.
+OUTSIDE_ASCII = {
+    "setup-client-windows.ps1": set(),
+    "setup-client-linux.sh": {"—", "…"},
+    "setup-client-macos.sh": {"—", "…"},
+    "src/vhir_cli/commands/client_setup.py": {"—", "…", "→"},
+}
+
+
+@pytest.mark.parametrize("path", list(OUTSIDE_ASCII))
+def test_each_writer_has_no_character_outside_ascii_but_the_named_ones(path):
+    """A byte order mark or a raw whitespace character fails too: each writer
+    spells those in escapes or code points."""
+    text = (REPO / path).read_bytes().decode("utf-8")
+    assert {c for c in text if not c.isascii()} <= OUTSIDE_ASCII[path]
+
+
 def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
     """The Windows block's own lines, from its first text constant to the
     hashtable it writes, run under pwsh for `gateway`: the document, and its

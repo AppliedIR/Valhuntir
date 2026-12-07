@@ -284,7 +284,7 @@ try {
             -Method Post -ContentType "application/json" -Body $body `
             -SkipCertificateCheck -UseBasicParsing
     } else {
-        # PowerShell 5.1 — bypass cert validation
+        # PowerShell 5.1: bypass cert validation
         [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
         $response = Invoke-WebRequest -Uri "$Sift/api/v1/setup/join" `
             -Method Post -ContentType "application/json" -Body $body `
@@ -657,9 +657,14 @@ switch ($clientType) {
         # no "://", "/" or whitespace (JavaScript's \s); [address]:port or host:port,
         # lowercased; the address not empty once a leading "[" and a trailing "]" are
         # off; the port 1-65535. One it refuses stops LibreChat loading the whole file.
+        # JavaScript's \s, its other characters built from code points: Windows
+        # PowerShell 5.1 reads a file with no BOM in the ANSI code page, so this file
+        # stays ASCII.
+        $lcJsSpace = '[\t\n\v\f\r ' + (-join [char[]](@(0xa0, 0x1680) + (0x2000..0x200a) +
+            @(0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff))) + ']'
         $lcV086EntryForm = {
             param($entry)
-            if (-not $entry -or $entry.Contains('/') -or $entry -cmatch '[\t\n\v\f\r    -     　﻿]') { return $false }
+            if (-not $entry -or $entry.Contains('/') -or $entry -cmatch $lcJsSpace) { return $false }
             $entry = $entry.ToLowerInvariant()
             if ($entry -cmatch '\A\[([^\]]+)\]:([0-9]+)\z' -or $entry -cmatch '\A([^:]+):([0-9]+)\z') {
                 $address = $Matches[1]; $port = $Matches[2]

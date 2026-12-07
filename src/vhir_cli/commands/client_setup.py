@@ -3916,7 +3916,8 @@ def _lc_floor_ipv6(value: str) -> bool:
 
 # JavaScript's \s, which v0.8.6's schema refuses in an entry (config.ts :149)
 _LC_JS_SPACE = re.compile(
-    "[\t\n\v\f\r    -     　﻿]"
+    "[\t\n\v\f\r \xa0\U00001680\U00002000-\U0000200a\U00002028\U00002029"
+    "\U0000202f\U0000205f\U00003000\U0000feff]"
 )
 
 
