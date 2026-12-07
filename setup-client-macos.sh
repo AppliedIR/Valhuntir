@@ -545,6 +545,9 @@ case "$CLIENT" in
         LC_OPEN_BRACKET="the bracket isn't closed"
         LC_PORT_RANGE="port %s is out of range"
         LC_QUERY="the gateway address can't carry a query or fragment"
+        # a name holds only ASCII letters, digits, "-", "." and "_" (spelled out:
+        # a range can take in other letters in some locales)
+        LC_NAME='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$'
         lc_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
         lc_private_ipv4() {  # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
             (( $1 == 0 || $1 == 10 || $1 == 127 || ($1 == 169 && $2 == 254) \
@@ -772,8 +775,9 @@ case "$CLIENT" in
         GW_IPV6_HOST=no
         GW_HOST=""
         GW_PORT_TEXT=""
-        case "$GW_AUTHORITY" in
-            *\?*|*#*) GW_WHY="$LC_QUERY" ;;
+        GW_SHOWN="$GW_ORIGIN"
+        case "$GATEWAY_URL" in  # anywhere: it would be in every server's URL
+            *\?*|*#*) GW_WHY="$LC_QUERY"; GW_SHOWN="$GATEWAY_URL" ;;
             *)
                 case "$GW_HOSTPORT" in
                     \[*)
@@ -871,6 +875,8 @@ case "$CLIENT" in
                 fi
             elif [[ "$GW_HOST" == *:* ]]; then
                 printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
+            elif [[ -n "$GW_WRITTEN_HOST" && ! "$GW_WRITTEN_HOST" =~ $LC_NAME ]]; then
+                printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
             else  # a name, as LibreChat matches it: no trailing dot, no "www."
                 GW_LISTED="${GW_HOST%.}"
                 GW_LISTED="${GW_LISTED#www.}"
@@ -885,7 +891,7 @@ case "$CLIENT" in
         GW_ALLOWED=no
         if [[ -n "$GW_WHY" ]]; then
             # shellcheck disable=SC2059  # the format is LC_CANT's own text
-            printf "$LC_CANT" "$GW_ORIGIN" "$GW_WHY" >&2
+            printf "$LC_CANT" "$GW_SHOWN" "$GW_WHY" >&2
         else
             if [[ "$GW_IPV6_HOST" == yes && "$GW_BRACKETED" == no ]]; then
                 GW_HOSTPORT="[$GW_WRITTEN_HOST]${GW_PORT_TEXT:+:$GW_PORT_TEXT}"

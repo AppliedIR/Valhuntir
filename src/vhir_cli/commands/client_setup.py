@@ -3988,6 +3988,9 @@ def _librechat_gateway(gateway: str) -> dict | str:
             return LIBRECHAT_NOT_VALID.format(host=host)
     elif ":" in host:
         return LIBRECHAT_NOT_VALID.format(host=host)
+    elif written and not re.fullmatch(r"[A-Za-z0-9._-]+", written):
+        # a name holds only ASCII letters, digits, "-", "." and "_"
+        return LIBRECHAT_NOT_VALID.format(host=host)
     else:  # a name, as LibreChat matches it: no trailing dot, no "www."
         listed = host.removesuffix(".").removeprefix("www.")
         if not listed:
@@ -4055,7 +4058,14 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
             # the gateway: the server URL up to its path ("/mcp/<name>", "/mcp")
             scheme, sep, rest = url.partition("://")
             gateway = f"{scheme}{sep}{rest.partition('/')[0]}"
-            parts = _librechat_gateway(gateway)
+            if "?" in url or "#" in url:  # anywhere: it'd be in every server's URL
+                # the gateway as written: the server URL without the server's path
+                gateway = url.removesuffix(f"/mcp/{name}")
+                if gateway == url:
+                    gateway = url.removesuffix("/mcp")
+                parts = LIBRECHAT_QUERY
+            else:
+                parts = _librechat_gateway(gateway)
             if isinstance(parts, str):  # nothing is written for it
                 notes.append(LIBRECHAT_CANT.format(url=gateway, reason=parts))
             else:

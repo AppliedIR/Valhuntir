@@ -183,8 +183,19 @@ SPELLINGS = {
     "a byte order mark": ("https://a﻿b:4508", "dropped"),
     "a lone ]": ("https://]:4508", "dropped"),
     "] after www.": ("https://www.]:4508", "dropped"),
+    # a name holds only ASCII letters, digits, "-", "." and "_": `new URL` refuses
+    # a "]" in a host, and "%zz" is no percent escape
+    "a ] in a name": ("https://a]b:4508", "dropped"),
+    "a bad percent escape": ("https://a%zz:4508", "dropped"),
     "query": ("https://gw.local:4508?x", "dropped"),
     "fragment": ("https://gw.local:4508#x", "dropped"),
+    # a "?" or "#" anywhere in the gateway URL, after a path too
+    "query after a path": ("https://sift.lab:4508/proxy?x", "dropped"),
+    "fragment after a path": ("https://sift.lab:4508/p#f", "dropped"),
+    # every form the installers write is still written
+    "an FQDN": ("https://sift.lab.example.org:4508", "entry"),
+    "an underscore name": ("https://sift_box:4508", "entry"),
+    "a hyphen name": ("https://sift-gw:4508", "entry"),
     # an IPv6 host without brackets, as sift-gateway's join reply can give it:
     # every writer brackets it, in the server URLs and in the entry
     "IPv6 without brackets": ("https://fd00::5:4508", "entry"),
@@ -251,6 +262,14 @@ READ = {
         "https://gw.local:4508#x",
         "the gateway address can't carry a query or fragment",
     ),
+    "https://sift.lab:4508/proxy?x": CANT.format(
+        "https://sift.lab:4508/proxy?x",
+        "the gateway address can't carry a query or fragment",
+    ),
+    "https://sift.lab:4508/p#f": CANT.format(
+        "https://sift.lab:4508/p#f",
+        "the gateway address can't carry a query or fragment",
+    ),
 }
 # a host `new URL` refuses, as written
 NOT_VALID = {
@@ -271,6 +290,8 @@ NOT_VALID = {
     "https://a﻿b:4508": "a﻿b",
     "https://]:4508": "]",
     "https://www.]:4508": "www.]",
+    "https://a]b:4508": "a]b",
+    "https://a%zz:4508": "a%zz",
 }
 READ.update(
     {

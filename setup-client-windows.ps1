@@ -608,8 +608,10 @@ switch ($clientType) {
         $gatewayIPv6 = $false
         $gatewayHost = ''
         $gatewayPortText = ''
-        if ($gatewayAuthority.Contains('?') -or $gatewayAuthority.Contains('#')) {
+        $gatewayShown = $gatewayOrigin
+        if ($gatewayUrl.Contains('?') -or $gatewayUrl.Contains('#')) {  # anywhere: it would be in every server's URL
             $gatewayWhy = $lcQuery
+            $gatewayShown = $gatewayUrl
         } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
             $gatewayBracketed = $true
             $gatewayIPv6 = $true
@@ -693,6 +695,9 @@ switch ($clientType) {
                 if ($null -eq $gatewayListed) { $gatewayWhy = $lcNotValid -f $gatewayHost }
             } elseif ($gatewayHost.Contains(':')) {
                 $gatewayWhy = $lcNotValid -f $gatewayHost
+            } elseif ($gatewayWrittenHost -and $gatewayWrittenHost -cnotmatch '\A[A-Za-z0-9._-]+\z') {
+                # a name holds only ASCII letters, digits, "-", "." and "_"
+                $gatewayWhy = $lcNotValid -f $gatewayHost
             } else {  # a name, as LibreChat matches it: no trailing dot, no "www."
                 $gatewayListed = $gatewayHost -creplace '\.\z', '' -creplace '\Awww\.', ''
                 if ($gatewayListed -ceq '') { $gatewayWhy = $lcNoHost }
@@ -705,7 +710,7 @@ switch ($clientType) {
         $gatewayGateway = $gatewayOrigin
         $gatewayAllowed = $false
         if ($gatewayWhy) {
-            [Console]::Error.WriteLine(($lcCant -f $gatewayOrigin, $gatewayWhy))
+            [Console]::Error.WriteLine(($lcCant -f $gatewayShown, $gatewayWhy))
         } else {
             if ($gatewayIPv6 -and -not $gatewayBracketed) {
                 $gatewayHostPort = if ($gatewayPortText) { "[$($gatewayWrittenHost)]:$gatewayPortText" } else { "[$($gatewayWrittenHost)]" }
