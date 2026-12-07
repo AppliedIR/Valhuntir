@@ -45,8 +45,23 @@ SH_TOOLS = [
     "cat",
     "head",
     "cut",
+    "od",
 ]
 STUBS = 'header() { :; }; err() { echo "ERR $*"; }\n'
+# the scripts' own functions the join blocks call, run as shipped
+SH_FUNCTIONS = ["vhir_shown() {", "refuse_control_url() {"]
+WIN_FUNCTIONS = ["function Show-Text {"]
+
+
+def _functions(text, heads):
+    """Each function of the script that starts with one of `heads`, as written
+    (none if the script has no such function)."""
+    found = []
+    for head in heads:
+        i = text.find("\n" + head)
+        if i >= 0:
+            found.append(text[i + 1 : text.index("\n}\n", i) + 3])
+    return "".join(found)
 # What each join block prints on a join with no CA, as before the probe.
 UNCHANGED = {
     "linux": (
@@ -133,7 +148,11 @@ def _join(client, tmp_path, entered):
     home.mkdir()
     if client == "windows":
         block = _between(WIN, "# Join Gateway", "# Restrict config.yaml")
-        body = f"$Sift = '{entered}'\n$Code = '{CODE}'\n" + block
+        body = (
+            _functions(WIN, WIN_FUNCTIONS)
+            + f"$Sift = '{entered}'\n$Code = '{CODE}'\n"
+            + block
+        )
         rc, out = _pwsh(home, body, tmp_path / "appdata")
     else:
         text, start, end = {
@@ -142,7 +161,7 @@ def _join(client, tmp_path, entered):
         }[client]
         rc, out = _bash(
             text,
-            STUBS + _between(text, start, end),
+            STUBS + _functions(text, SH_FUNCTIONS) + _between(text, start, end),
             home,
             _bin(tmp_path, SH_TOOLS),
             SIFT_URL=entered,

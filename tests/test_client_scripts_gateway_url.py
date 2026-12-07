@@ -156,8 +156,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=Non
     called, and the home folder."""
     text = (REPO / script).read_text()
     helpers = "".join(
-        m[0] + "\n"
-        for m in re.finditer(r"^(?:info|ok|warn|err)\(\)\s.*$", text, re.M)
+        m[0] + "\n" for m in re.finditer(r"^(?:info|ok|warn|err)\(\)\s.*$", text, re.M)
     )
     run = (
         "RED= GREEN= YELLOW= BLUE= BOLD= NC=\n"
