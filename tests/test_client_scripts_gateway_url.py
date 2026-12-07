@@ -115,7 +115,7 @@ UNREADABLE = {
     # an object, which holds an address of its own
     "a nested address": '{"gateway_url": "https://other.invalid:4508"}',
 }
-WRITERS =[*SCRIPTS, "pwsh", "python"]
+WRITERS = [*SCRIPTS, "pwsh", "python"]
 WARN = {"python": "WARNING: "}  # each other writer's is "[WARN] "
 # a '"' in the userinfo and a "\" in the path: config.yaml gives each back
 GATEWAYS = {
