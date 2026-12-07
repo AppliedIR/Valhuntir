@@ -40,10 +40,10 @@ function Write-Ok    { param([string]$Msg) Write-Host "[OK] $Msg" -ForegroundCol
 function Write-Warn  { param([string]$Msg) Write-Host "[WARN] $Msg" -ForegroundColor Yellow }
 function Write-Err   { param([string]$Msg) Write-Host "[ERROR] $Msg" -ForegroundColor Red }
 # $Text for the console: each control character (C0, DEL, C1) escaped as \t, \n,
-# \r or \xNN
+# \r or \xNN, and a lone surrogate (text that isn't a character) as \xNNNN
 function Show-Text {
     param([string]$Text)
-    [regex]::Replace($Text, '[\x00-\x1f\x7f-\x9f]', {
+    [regex]::Replace($Text, '[\x00-\x1f\x7f-\x9f\p{Cs}]', {
         param($m)
         $c = [int][char]$m.Value
         if ($c -eq 9) { '\t' } elseif ($c -eq 10) { '\n' } elseif ($c -eq 13) { '\r' } else { '\x{0:x2}' -f $c }
@@ -329,9 +329,9 @@ if (-not $json.gateway_token) {
 $gatewayToken = $json.gateway_token
 $gatewayUrl = if ($json.gateway_url) { $json.gateway_url } else { $Sift }
 # as the Linux and macOS installers, which can't decode a JSON escape: an address
-# the reply gives with a "\" or '"' (or a control character) isn't used, and the
-# joined one is
-if ($gatewayUrl -cne $Sift -and $gatewayUrl -cmatch '[\\"\x00-\x1f\x7f-\x9f]') {
+# the reply gives (decoded) with a "\" or '"', a control character or a lone
+# surrogate isn't used, and the joined one is
+if ($gatewayUrl -cne $Sift -and $gatewayUrl -cmatch '[\\"\x00-\x1f\x7f-\x9f\p{Cs}]') {
     Write-Warn "The gateway's join reply gives its address as $(Show-Text $gatewayUrl), which this installer can't read. Using $Sift, the address you joined through."
     $gatewayUrl = $Sift
 }

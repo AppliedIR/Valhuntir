@@ -17,6 +17,7 @@ import argparse
 import json
 import re
 import shutil
+import socket
 import subprocess
 import types
 from pathlib import Path
@@ -54,11 +55,18 @@ LONE = {
         "https://u\\x9bb@sift.lab:4508",
     ),
 }
-# join replies whose address the shell installers' sed can't read
+# join replies no installer takes the address of, as the reply's JSON text: the
+# shell installers' sed can't decode an escape, and the Windows one, which does,
+# refuses what it decodes to: a "\", a '"', a control character, or a lone
+# surrogate (text that isn't a character). Each falls back to the address joined.
+BS = "\\"
 UNREADABLE = {
-    "a backslash": "https://other.invalid:4508/a\\b",
-    "a quote": 'https://u:p"q@other.invalid:4508',
+    "a backslash": f'"https://other.invalid:4508/a{BS}{BS}b"',
+    "a quote": f'"https://u:p{BS}"q@other.invalid:4508"',
+    "an escaped tab": f'"https://other.invalid:4508/a{BS}u0009b"',
+    "a lone surrogate": f'"https://other.invalid:4508/a{BS}ud800b"',
 }
+JOINERS = [*SCRIPTS, "pwsh"]
 # a '"' in the userinfo and a "\" in the path: config.yaml gives each back
 GATEWAYS = {
     "a quote in the userinfo": 'https://u:p"q@sift.lab:4508',
@@ -84,12 +92,20 @@ def _segment(text: str, start: str, end: str) -> str:
     return text[i : text.index(end, i) + len(end)]
 
 
-def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT):
+def _body(address: str) -> str:
+    """A join reply, its gateway address given as JSON text."""
+    return (
+        f'{{"status": "joined", "gateway_token": "{TOKEN}", '
+        f'"gateway_url": {address}, "backends": ["forensic-mcp"]}}'
+    )
+
+
+def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=None):
     """The script's lines from its gateway URL's last "/" stripped to "Joined
     gateway", run with curl a stand-in that answers the join with `reply` as the
-    gateway's address: what they printed, the exit status, the gateway URL they
-    chose ("" if they stopped first), and whether curl was called, and the home
-    folder."""
+    gateway's address (or with `body`): what they printed, the exit status, the
+    gateway URL they chose ("" if they stopped first), and whether curl was
+    called, and the home folder."""
     text = (REPO / script).read_text()
     helpers = "".join(
         m[0] + "\n"
@@ -108,12 +124,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT):
     home = tmp_path / "home"
     home.mkdir()
     out, called = tmp_path / "gateway-url", tmp_path / "called"
-    body = {
-        "status": "joined",
-        "gateway_token": TOKEN,
-        "gateway_url": reply,
-        "backends": ["forensic-mcp"],
-    }
+    body = body or _body(json.dumps(reply, ensure_ascii=False))
     r = subprocess.run(
         ["/bin/bash", "-c", "set -euo pipefail\n" + run],
         env={
@@ -122,7 +133,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT):
             "SIFT_URL": sift,
             "JOIN_CODE": "ABCD-1234",
             "CA_CERT": "",
-            "BODY": json.dumps(body, ensure_ascii=False),
+            "BODY": body,
             "OUT": str(out),
             "CALLED": str(called),
         },
@@ -141,7 +152,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT):
     )
 
 
-def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT):
+def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
     """The Windows installer's lines from its gateway URL's last "/" trimmed to
     "Joined gateway", run under pwsh with Invoke-WebRequest a stand-in that
     answers the join: as _sh_join gives them."""
@@ -166,12 +177,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT):
         + "[IO.File]::WriteAllText($env:OUT, $gatewayUrl)\n",
         encoding="utf-8",
     )
-    body = {
-        "status": "joined",
-        "gateway_token": TOKEN,
-        "gateway_url": reply,
-        "backends": ["forensic-mcp"],
-    }
+    body = body or _body(json.dumps(reply))
     r = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
         env={
@@ -179,7 +185,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT):
             "PATH": "/usr/bin:/bin",
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
             "SIFT_URL": sift,
-            "BODY": json.dumps(body),
+            "BODY": body,
             "OUT": str(out),
             "CALLED": str(called),
         },
@@ -240,34 +246,47 @@ def test_the_shell_installers_take_characters_past_ascii_whole(tmp_path, script)
     assert "can't" not in run.said and UTF8 in run.said, run
 
 
-@pytest.mark.parametrize("reply", list(UNREADABLE.values()), ids=list(UNREADABLE))
-@pytest.mark.parametrize("script", SCRIPTS)
-def test_a_join_reply_the_shell_installers_can_t_read_isn_t_used(
-    tmp_path, script, reply
+def _join(tmp_path: Path, writer: str, body: str):
+    """The writer's join, answered with `body`."""
+    if writer == "pwsh":
+        if PWSH is None:
+            pytest.skip("pwsh is not installed")
+        return _ps1_join(tmp_path, SIFT, body=body)
+    return _sh_join(tmp_path, writer, SIFT, body=body)
+
+
+@pytest.fixture
+def answering():
+    """A gateway address on this machine that takes a connection, as the
+    Windows installer's check of the reply's address needs."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield f"https://127.0.0.1:{server.getsockname()[1]}"
+
+
+@pytest.mark.parametrize("address", list(UNREADABLE.values()), ids=list(UNREADABLE))
+@pytest.mark.parametrize("writer", JOINERS)
+def test_every_installer_falls_back_from_a_join_reply_it_can_t_take(
+    tmp_path, writer, address
 ):
-    """The real join reply goes through the script's own sed."""
-    run = _sh_join(tmp_path, script, SIFT, reply=reply)
-    assert run.code == 0 and run.url == SIFT, run
+    """The same reply body for each: the real reply goes through the shell
+    scripts' own sed and the Windows script's ConvertFrom-Json, and each falls
+    back to the address joined through, with the one line saying so and no
+    character of the reply's printed raw."""
+    run = _join(tmp_path, writer, _body(address))
     said = [ln for ln in run.said.splitlines() if UNREAD in ln]
-    assert len(said) == 1 and said[0].endswith(JOINED), run.said
-
-
-@needs_pwsh
-@pytest.mark.parametrize("reply", list(UNREADABLE.values()), ids=list(UNREADABLE))
-def test_the_windows_installer_doesn_t_use_that_join_reply_either(tmp_path, reply):
-    run = _ps1_join(tmp_path, SIFT, reply=reply)
+    assert len(said) == 1, run.said
+    assert said[0].startswith(f"[WARN] {UNREAD}") and said[0].endswith(JOINED), said
+    assert not re.search(r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff]", said[0])
     assert run.code == 0 and run.url == SIFT, run
-    said = [ln for ln in run.said.splitlines() if UNREAD in ln]
-    assert said == [f"[WARN] {UNREAD}{reply}, {JOINED}"], run.said
 
 
-@pytest.mark.parametrize("script", SCRIPTS)
-def test_a_join_reply_s_address_is_used(tmp_path, script):
-    """The address the reply gives, read by the script's sed, is used when it
-    answers."""
-    run = _sh_join(tmp_path, script, SIFT, reply="https://other.lab:4508")
-    assert run.code == 0 and run.url == "https://other.lab:4508", run
-    assert UNREAD not in run.said, run
+@pytest.mark.parametrize("writer", JOINERS)
+def test_every_installer_uses_a_join_reply_s_clean_address_that_answers(
+    tmp_path, writer, answering
+):
+    run = _join(tmp_path, writer, _body(json.dumps(answering)))
+    assert run.code == 0 and run.url == answering, run
+    assert UNREAD not in run.said, run.said
 
 
 @pytest.mark.parametrize("script", SCRIPTS)
