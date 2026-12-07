@@ -4081,6 +4081,8 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
         lines.append(f"    timeout: {timeout}")
         lines.append(f"    initTimeout: {init_timeout}")
         lines.append("    serverInstructions: true")
+    if lines[-1] == "mcpServers:":  # no server written: an empty mapping, not null
+        lines[-1] = "mcpServers: {}"
 
     # LibreChat blocks private addresses by default. allowedAddresses opens
     # just these; allowedDomains would be a whitelist that blocks the

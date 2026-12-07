@@ -280,9 +280,10 @@ READ.update(
 )
 
 
-def _python_doc(tmp_path: Path, gateway: str) -> dict:
-    """librechat_mcp.yaml as the Python writer writes it for `gateway`; a writer
-    that raises gives {"raised": ...}, which no row takes for a file."""
+def _python_doc(tmp_path: Path, gateway: str, internet: bool = True) -> dict:
+    """librechat_mcp.yaml as the Python writer writes it for `gateway`, with an
+    internet MCP listed unless `internet` is False; a writer that raises gives
+    {"raised": ...}, which no row takes for a file."""
     path = tmp_path / "python" / "librechat_mcp.yaml"
     path.parent.mkdir(exist_ok=True)
     servers = {
@@ -290,8 +291,9 @@ def _python_doc(tmp_path: Path, gateway: str) -> dict:
             "type": "streamable-http",
             "url": f"{gateway}/mcp/forensic-mcp",
         },
-        "zeltser-ir-writing": {"type": "streamable-http", "url": ZELTSER},
     }
+    if internet:
+        servers["zeltser-ir-writing"] = {"type": "streamable-http", "url": ZELTSER}
     try:
         _write_librechat_yaml(path, servers)
     except Exception as err:
@@ -316,11 +318,13 @@ def _mcp_json_block(script: str) -> str:
     return _between((REPO / script).read_text(), 'MCP_JSON="{', '}"\n') + '}"\n'
 
 
-def _python_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
+def _python_run(
+    tmp_path: Path, gateway: str, internet: bool = True
+) -> tuple[dict, str]:
     """The Python writer's file for `gateway`, and what it printed on stderr."""
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        doc = _python_doc(tmp_path, gateway)
+        doc = _python_doc(tmp_path, gateway, internet)
     return doc, err.getvalue()
 
 
@@ -331,14 +335,22 @@ def _script_doc(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str]:
     return doc, text
 
 
-def _script_run(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str, str]:
-    """Run the script's librechat block for `gateway`; the file it writes,
-    loaded and as text, and what the block printed on stderr."""
-    entries = (
+def _script_run(
+    tmp_path: Path, script: str, gateway: str, internet: bool = True
+) -> tuple[dict, str, str]:
+    """Run the script's librechat block for `gateway`, with an internet MCP
+    listed unless `internet` is False; the file it writes, loaded and as text,
+    and what the block printed on stderr."""
+    servers = [
         f'    "forensic-mcp": {{"type": "streamable-http", '
-        f'"url": "{gateway}/mcp/forensic-mcp"}},\n'
-        f'    "zeltser-ir-writing": {{"type": "streamable-http", "url": "{ZELTSER}"}}'
-    )
+        f'"url": "{gateway}/mcp/forensic-mcp"}}'
+    ]
+    if internet:
+        servers.append(
+            f'    "zeltser-ir-writing": {{"type": "streamable-http", '
+            f'"url": "{ZELTSER}"}}'
+        )
+    entries = ",\n".join(servers)
     run = STUBS + _mcp_json_block(script) + _librechat_block(script)
     out = tmp_path / "script"
     out.mkdir()
@@ -573,18 +585,33 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
     assert doc.get("mcpSettings") == want, (doc, want)
 
 
-def _run(tmp_path: Path, writer: str, gateway: str) -> tuple[dict, str]:
-    """One writer's LibreChat file for `gateway`, and what it printed on stderr."""
+def _run(
+    tmp_path: Path, writer: str, gateway: str, internet: bool = True
+) -> tuple[dict, str]:
+    """One writer's LibreChat file for `gateway`, and what it printed on stderr.
+    The pwsh run lists no internet MCP either way: its servers are set before
+    the block it runs."""
     if writer == "python":
-        doc, err = _python_run(tmp_path, gateway)
+        doc, err = _python_run(tmp_path, gateway, internet)
         assert "raised" not in doc, doc
         return doc, err
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
         return _pwsh_run(tmp_path, gateway)
-    doc, _, err = _script_run(tmp_path, writer, gateway)
+    doc, _, err = _script_run(tmp_path, writer, gateway, internet)
     return doc, err
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_server_dropped_and_no_internet_mcp_leaves_an_empty_server_map(
+    tmp_path, writer
+):
+    """A gateway LibreChat can't use, and no internet MCP: the file still parses,
+    and mcpServers is an empty mapping, not null, which LibreChat won't load."""
+    doc, _ = _run(tmp_path, writer, SPELLINGS["port past 65535"][0], internet=False)
+    assert isinstance(doc, dict), doc
+    assert doc["mcpServers"] == {}, doc
 
 
 @pytest.mark.parametrize(
