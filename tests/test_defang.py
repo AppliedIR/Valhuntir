@@ -347,3 +347,57 @@ def test_defanging_a_chain_of_overlapping_occurrences_is_linear_in_its_size(kind
         took.append(best)
     ratios = [took[i + 1] / max(took[i], 0.005) for i in range(len(took) - 1)]
     assert max(ratios) < 3, f"{[f'{t:.3f}' for t in took]} s"
+
+
+def _walked_and_naive(text: str, ioc: str) -> tuple[list[int], list[int]]:
+    """Where defang's walk finds the IOC's fold in the text's fold, and where a
+    find at every position does."""
+    from vhir_cli.defang import _folded, _starts
+
+    folded, key = _folded(text), _folded(ioc)
+    naive = [i for i in range(len(folded)) if folded.startswith(key, i)]
+    return list(_starts(folded, key, folded.find(key))), naive
+
+
+@pytest.mark.parametrize(
+    ("text", "ioc"),
+    [
+        ("aaaaaaa", "a"),  # period 1, every position
+        ("aaaaaaa", "aa"),
+        ("abababab", "abab"),  # period 2
+        ("aaabaabaab", "aab"),  # a step of one period each time
+        ("aabaaab", "aab"),  # the next one where a find may first start
+        ("abcxabc", "abc"),  # not a period on: a find
+        ("abaababaabaab", "abaab"),  # period 3, n - p 2
+        ("abaabaabaabaa", "abaabaa"),
+        ("http://a/" * 40, ("http://a/" * 20)[:-1]),  # half the text
+        ("http://a." * 40, "http://a." * 20 + "http:"),
+        ("abc", "xyz"),  # nowhere
+        ("ab", "abc"),  # longer than the text
+        ("abc", "abc"),  # the whole text
+        ("HTTP://A/hTTp://a/http://A/", "http://a/"),  # case-folded
+        ("KKkK", "kk"),  # Kelvin sign
+        ("ſſsſS", "ss"),  # long s
+    ],
+)
+def test_the_occurrence_walk_finds_what_a_find_at_every_position_finds(text, ioc):
+    walked, naive = _walked_and_naive(text, ioc)
+    assert walked == naive
+
+
+def test_the_occurrence_walk_agrees_with_a_naive_find_on_random_texts():
+    """Seeded: small alphabets, so periods and overlaps are common; IOCs both
+    cut from the text and made up."""
+    import random
+
+    rnd = random.Random(11)
+    for _ in range(5000):
+        letters = rnd.choice(["ab", "aab", "abc", "aA", "kK", "sſS"])
+        text = "".join(rnd.choice(letters) for _ in range(rnd.randint(0, 40)))
+        if text and rnd.random() < 0.6:
+            at = rnd.randrange(len(text))
+            ioc = text[at : at + rnd.randint(1, 12)]
+        else:
+            ioc = "".join(rnd.choice(letters) for _ in range(rnd.randint(1, 6)))
+        walked, naive = _walked_and_naive(text, ioc)
+        assert walked == naive, (text, ioc)
