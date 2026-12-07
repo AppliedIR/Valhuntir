@@ -390,7 +390,7 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         "$gatewayWritten = $gatewayAddress",
         "$lcCanonical = & $lcIPv4 $gatewayHost",
         '[Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical")',
-        '$gatewayAddress = if ($gatewayHost.Contains(":")) '
+        '$gatewayAddress = if ($gatewayBracketed) '
         '{ "[$($gatewayHost)]:$($gatewayUri.Port)" } '
         'else { "$($gatewayHost):$($gatewayUri.Port)" }',
         "$lcHost = $gatewayHost.ToLowerInvariant()",
