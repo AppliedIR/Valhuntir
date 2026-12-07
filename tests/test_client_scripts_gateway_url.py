@@ -434,6 +434,31 @@ def test_every_installer_takes_a_null_address_as_none(tmp_path, monkeypatch, wri
     assert run.code == 0 and run.url == SIFT, run
 
 
+# join replies that are JSON but not an object: no installer reads one
+NOT_OBJECTS = {"a list": "[]", "a string": '"x"', "a number": "123"}
+
+
+@pytest.mark.parametrize("body", list(NOT_OBJECTS.values()), ids=list(NOT_OBJECTS))
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_stops_at_a_join_reply_that_is_not_an_object(
+    tmp_path, monkeypatch, writer, body
+):
+    run = _join(tmp_path, writer, body, monkeypatch)
+    lines = run.said.splitlines()
+    assert any(ln.endswith("Unexpected response from gateway") for ln in lines), lines
+    assert run.code not in (0, None) and isinstance(run.code, int), run
+    assert run.url == "" and list(run.home.iterdir()) == [], run
+
+
+@pytest.mark.parametrize("body", list(NOT_OBJECTS.values()), ids=list(NOT_OBJECTS))
+def test_vhir_join_shows_a_refusal_that_is_not_an_object_whole(
+    tmp_path, monkeypatch, body
+):
+    run = _python_join(tmp_path, monkeypatch, body, status=400)
+    assert f"Join failed: {body}" in run.said.splitlines(), run.said
+    assert run.code == 1 and run.url == "", run
+
+
 # a join refused, the gateway's error text holding a control character: an
 # escape as JSON's "\u001b", which the Windows and Python installers decode and
 # the shell installers print as the text it is; an escape raw, which the shell

@@ -105,7 +105,7 @@ def cmd_join(args, identity: dict) -> None:
 
     if resp.status_code != 200:
         try:
-            error_msg = resp.json().get("error", "Unknown error")
+            error_msg = _error_text(resp.json(), resp.text)
         except (json.JSONDecodeError, ValueError):
             error_msg = resp.text
         print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
@@ -127,6 +127,14 @@ def _join_body(code, wintools_url, wintools_token, args) -> dict:
     return body
 
 
+def _error_text(data, text: str, default: str = "Unknown error"):
+    """A refused join's reason: the reply's "error", or its whole text when the
+    reply isn't a JSON object."""
+    if not isinstance(data, dict):
+        return text
+    return data.get("error", default)
+
+
 def _shown(text) -> str:
     """The gateway's text for the terminal: each control character escaped."""
     from vhir_cli.commands.client_setup import _lc_shown
@@ -145,6 +153,10 @@ def _joined(data: dict, args, sift_url: str) -> None:
     escaped."""
     from vhir_cli.commands.client_setup import _LC_CONTROL
 
+    if not isinstance(data, dict):  # as the installers stop: nothing is written
+        print("Unexpected response from gateway", file=sys.stderr)
+        print(f"  Response: {_shown(json.dumps(data))}", file=sys.stderr)
+        sys.exit(1)
     gateway_url = data.get("gateway_url")
     if gateway_url is None or gateway_url == "":
         gateway_url = sift_url
@@ -298,7 +310,7 @@ def _join_urllib(sift_url, join_body, verify, args):
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")
         try:
-            error_msg = json.loads(body).get("error", body)
+            error_msg = _error_text(json.loads(body), body, default=body)
         except (json.JSONDecodeError, ValueError):
             error_msg = body
         print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
