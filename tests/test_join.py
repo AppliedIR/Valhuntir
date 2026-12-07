@@ -159,7 +159,9 @@ class TestUrlNormalization:
 
     # --sift and the join request's URL: a bracketed IPv6 host (RFC 3986) with no
     # port gets :4508, like a name or IPv4 address; so does an empty port, a ":" with
-    # nothing after it (RFC 3986). Hosts are documentation addresses.
+    # nothing after it (RFC 3986). The port is read in the authority only, up to the
+    # first "/", "?" or "#": a ":" in a path is the path's. Hosts are documentation
+    # addresses.
     SIFT = {
         "ipv6 empty port": ("[::1]:", "https://[::1]:4508"),
         "ipv6 empty port, scheme": ("https://[::1]:", "https://[::1]:4508"),
@@ -174,6 +176,19 @@ class TestUrlNormalization:
         "ipv4 with port": ("192.0.2.7:9999", "https://192.0.2.7:9999"),
         "name": ("sift.example.org", "https://sift.example.org:4508"),
         "name with port": ("https://sift.example:4508", "https://sift.example:4508"),
+        # the empty-port check reads the authority only: a path's ":" is the path's
+        "path ending ':'": (
+            "https://sift.example:9999/base:",
+            "https://sift.example:9999/base:",
+        ),
+        "path, no port": (
+            "https://sift.example/base",
+            "https://sift.example:4508/base",
+        ),
+        "path, empty port": (
+            "https://sift.example:/base",
+            "https://sift.example:4508/base",
+        ),
     }
 
     @pytest.mark.parametrize(("sift", "base"), SIFT.values(), ids=SIFT.keys())

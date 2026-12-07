@@ -6,8 +6,10 @@ an IPv4 address as given, and the `vhir join --sift` line any address, IPv6 in
 brackets (RFC 3986). Windows clients join a gateway at an IPv4 address, so an
 IPv6 address gets that line in place of the Windows one, and the Windows steps
 (the certificate pin, the Samba share, the firewall) run for an IPv4 address
-only. A reply without a usable "host" (an older gateway) gives the address from
-before: the static IP, network.yaml, then the detected address. Hosts are
+only. A reply without a usable "host" (an older gateway, or an address no other
+machine reaches the gateway at: all addresses, loopback or link-local, an IPv4
+address inside IPv6 read as that IPv4 address) gives the address from before:
+the static IP, network.yaml, then the detected address. Hosts are
 documentation addresses.
 """
 
@@ -46,9 +48,9 @@ def setup(monkeypatch, capsys):
     monkeypatch.setattr(join, "_get_local_gateway_url", lambda: "https://[::1]:4508")
     monkeypatch.setattr(gateway_mod, "get_local_gateway_cert_sha256", pin)
 
-    def run(**reply):
+    def run(static_ip=None, **reply):
         data = {"code": "ABCD-EFGH", "expires_hours": 2, **reply}
-        join._post_join_code_setup(data, None)
+        join._post_join_code_setup(data, static_ip)
         return capsys.readouterr().out
 
     run.calls = calls
@@ -64,6 +66,19 @@ GATEWAY_HOST = {
     "bracketed": ({"host": "[2001:db8::10]"}, TODAY),
     "zone": ({"host": "fe80::1%eth0"}, TODAY),
     "not text": ({"host": 7}, TODAY),
+    # an address no other machine reaches it at: all addresses, loopback and
+    # link-local, IPv4 inside IPv6 too, gives the address from before
+    "ipv4 all": ({"host": "0.0.0.0"}, TODAY),
+    "ipv6 all": ({"host": "::"}, TODAY),
+    "ipv4 loopback": ({"host": "127.0.0.1"}, TODAY),
+    "ipv4 loopback, other": ({"host": "127.0.1.1"}, TODAY),
+    "ipv6 loopback": ({"host": "::1"}, TODAY),
+    "ipv4 link-local": ({"host": "169.254.10.20"}, TODAY),
+    "ipv6 link-local": ({"host": "fe80::1"}, TODAY),
+    "ipv4-mapped": ({"host": "::ffff:192.0.2.10"}, "192.0.2.10"),
+    "ipv4-mapped all": ({"host": "::ffff:0.0.0.0"}, TODAY),
+    "ipv4-mapped loopback": ({"host": "::ffff:127.0.0.1"}, TODAY),
+    "ipv4-mapped link-local": ({"host": "::ffff:169.254.10.20"}, TODAY),
 }
 
 
@@ -76,7 +91,13 @@ def test_the_windows_line_names_the_reply_host(setup, reply, host):
     assert IPV4_ONLY not in out
 
 
-@pytest.mark.parametrize("host", ["2001:db8::10", "::1"])
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "127.0.0.1", "::1"])
+def test_an_unreachable_reply_host_gives_way_to_the_static_ip(setup, host):
+    out = setup(static_ip="192.0.2.55", host=host)
+    assert " -GatewayHost 192.0.2.55 -GatewayPort 4508" in out
+
+
+@pytest.mark.parametrize("host", ["2001:db8::10", "2001:db8::1"])
 def test_an_ipv6_gateway_gets_the_ipv4_line_in_place_of_the_windows_one(setup, host):
     out = setup(host=host)
     assert "Join code: ABCD-EFGH (expires in 2 hours)" in out
@@ -91,7 +112,7 @@ def test_an_ipv6_address_from_before_gets_the_ipv4_line(setup, monkeypatch):
     assert f"\n{IPV4_ONLY}\n" in out and "-GatewayHost" not in out
 
 
-@pytest.mark.parametrize("host", ["2001:db8::10", "::1"])
+@pytest.mark.parametrize("host", ["2001:db8::10", "2001:db8::1"])
 def test_an_ipv6_gateway_runs_no_windows_step(setup, host):
     setup(host=host)
     assert setup.calls == []
@@ -155,6 +176,9 @@ NAMED = {
     "ipv6": ({"host": "2001:db8::10"}, "https://[2001:db8::10]:4508"),
     "no host": ({}, f"https://{TODAY}:4508"),
     "not an address": ({"host": "2001:db8::zz"}, f"https://{TODAY}:4508"),
+    "ipv6 loopback": ({"host": "::1"}, f"https://{TODAY}:4508"),
+    "ipv4 all": ({"host": "0.0.0.0"}, f"https://{TODAY}:4508"),
+    "ipv4-mapped": ({"host": "::ffff:192.0.2.10"}, "https://192.0.2.10:4508"),
 }
 
 
