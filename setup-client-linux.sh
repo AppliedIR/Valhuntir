@@ -589,6 +589,23 @@ GATEWAY_URL=$(printf '%s\n' "$GATEWAY_VALUE" | sed -n 's/^"\([^"]*\)".*/\1/p')
 BACKENDS_RAW=$(echo "$JOIN_RESPONSE" | sed -n 's/.*"backends"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p')
 # Convert "a","b","c" to newline-separated list
 BACKENDS=$(echo "$BACKENDS_RAW" | tr ',' '\n' | sed 's/[[:space:]]*"//g')
+# A backend's name as every writer takes it from the gateway: sift-gateway checks
+# none, and each it ships (forensic-mcp, threatintel-mcp, ...) is one. Any other
+# name is skipped, said once, escaped, and written into no config. (The letters
+# are spelled out: a range can take more than ASCII in some locales.)
+ALNUM='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+BACKEND_NAME="^[$ALNUM][$ALNUM"'_.-]{0,63}$'
+NAMED=""
+while IFS= read -r backend; do
+    [[ -z "$backend" ]] && continue
+    if [[ "$backend" =~ $BACKEND_NAME ]]; then
+        NAMED+="$backend"$'\n'
+    else
+        vhir_shown "$backend"
+        warn "Skipped the gateway's backend $VHIR_SHOWN: a backend's name is letters, digits, \".\", \"_\" and \"-\", at most 64."
+    fi
+done <<< "$BACKENDS"
+BACKENDS=${NAMED%$'\n'}
 
 # Use provided URL if gateway_url is empty or missing
 if [[ -z "$GATEWAY_URL" ]]; then

@@ -382,6 +382,17 @@ if ($gatewayUrl -ne $Sift) {
     if (-not $answers) { Write-Warn "The gateway reports its address as $gatewayUrl, which doesn't answer from here. Using $Sift, the address you joined through."; $gatewayUrl = $Sift }
 }
 $backends = $json.backends
+# A backend's name as every writer takes it from the gateway: sift-gateway checks
+# none, and each it ships (forensic-mcp, threatintel-mcp, ...) is one. Any other
+# name is skipped, said once, escaped, and written into no config.
+$backends = @(foreach ($b in @($backends)) {
+    if ($b -is [string] -and $b -cmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z') {
+        $b
+    } elseif ($null -ne $b) {
+        Write-Warn ("Skipped the gateway's backend $(Show-Text "$b"): a backend's name is " +
+            'letters, digits, ".", "_" and "-", at most 64.')
+    }
+})
 
 Write-Ok "Joined gateway"
 

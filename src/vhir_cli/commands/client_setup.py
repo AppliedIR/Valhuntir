@@ -286,7 +286,7 @@ def _setup_client(args, identity: dict) -> None:
         # Try to discover per-backend endpoints from the running gateway
         backends_discovered = False
         local_token = _read_local_token()
-        services = _discover_services(sift_url, local_token)
+        services = _named_services(_discover_services(sift_url, local_token))
         if services:
             running = [s for s in services if _serving(s)]
             not_started = [s["name"] for s in services if not _serving(s)]
@@ -791,6 +791,8 @@ def refresh_claude_code(budget, clients) -> tuple[str, str] | None:
 
     answer = gateway.wait_for_health(budget, until=up)
     b = answer.backends if answer.ok else None
+    if isinstance(b, dict):  # only backends' names: see _named
+        b = {n: v for n, v in b.items() if _named(n)}
     if not up(b):
         why = answer.reason or "the gateway listed no backends"
         return f"the AI client's server list was not refreshed: {why}", "vhir update"
@@ -1566,7 +1568,8 @@ def _write_user_file(
 
     print(f"\n  vhir would change {path} ({why}):")
     for line in summary or []:  # an indented line belongs to the one above
-        print(f"    {line}" if line.startswith(" ") else f"    - {line}")
+        shown = _lc_shown(line)  # a name in it can be from the user's own file
+        print(f"    {shown}" if line.startswith(" ") else f"    - {shown}")
     if summary:
         print("  The full change:")
     diff = difflib.unified_diff(
@@ -2723,6 +2726,31 @@ def _profile_sections(text: str) -> dict[str, str]:
     return {n: t.rstrip("\n") + "\n" for n, t in out.items()}
 
 
+# A backend's name as every writer takes it from the gateway: sift-gateway checks
+# none, and each it ships (forensic-mcp, threatintel-mcp, ...) is one. Any other
+# name is skipped, said once, escaped, and written into no config.
+_BACKEND_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+BACKEND_SKIPPED = (
+    "Skipped the gateway's backend {}: a backend's name is letters, digits, "
+    '".", "_" and "-", at most 64.'
+)
+
+
+def _named(name) -> bool:
+    """Whether `name` is a backend's name (see _BACKEND_NAME); if not, says so."""
+    if isinstance(name, str) and _BACKEND_NAME.fullmatch(name):
+        return True
+    print(f"Warning: {BACKEND_SKIPPED.format(_lc_shown(str(name)))}", file=sys.stderr)
+    return False
+
+
+def _named_services(services: list | None) -> list | None:
+    """The gateway's services but those whose name isn't a backend's name."""
+    if not isinstance(services, list):
+        return services
+    return [s for s in services if not isinstance(s, dict) or _named(s.get("name"))]
+
+
 def _serving(service: dict) -> bool:
     """A backend the gateway runs, or one its boot start is still starting."""
     health = service.get("health")
@@ -2755,7 +2783,7 @@ def _codex_servers_from_box(profile: Path) -> tuple[dict, dict[str, str]] | None
 
     url = get_local_gateway_url().rstrip("/")
     token = _read_local_token()
-    services = _discover_services(url, token)
+    services = _named_services(_discover_services(url, token))
     listed = _codex_listed(services or [])
     if not listed:
         return None
@@ -4815,7 +4843,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
         print(f"  Gateway status: {_lc_shown(str(health.get('status', 'unknown')))}")
 
         # 4. Discover backends via service management API
-        services = _discover_services(gateway_url, token, ssl_ctx=ctx)
+        services = _named_services(_discover_services(gateway_url, token, ssl_ctx=ctx))
     except GatewayCertError as e:
         print(
             f"ERROR: Couldn't verify the gateway's TLS certificate at {gateway_url}: "
