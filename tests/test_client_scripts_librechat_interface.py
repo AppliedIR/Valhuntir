@@ -194,6 +194,8 @@ SPELLINGS = {
     # `new URL` reads a "\" in the authority as "/", ending the host early
     "a backslash in the userinfo": ("https://u\\p@sift.lab:4508", "dropped"),
     "a backslash in the host": ("https://sift\\lab:4508", "dropped"),
+    # the line shows the userinfo as written, only the host lowercased
+    "a backslash, capitals": ("https://U\\p@Sift.Lab:4508", "dropped"),
     # a control character in the userinfo or the path can't be held in the file
     "a control character in the path": ("https://sift.lab:4508/a\x01b", "dropped"),
     "an escape in the userinfo": ("https://u\x1b@sift.lab:4508", "dropped"),
@@ -318,6 +320,7 @@ NOT_VALID = {
     # the authority, as `new URL` doesn't read it
     "https://u\\p@sift.lab:4508": "u\\p@sift.lab:4508",
     "https://sift\\lab:4508": "sift\\lab:4508",
+    "https://U\\p@Sift.Lab:4508": "U\\p@sift.lab:4508",
 }
 
 
@@ -375,6 +378,15 @@ def _between(text: str, start: str, end: str) -> str:
     return text[i : text.index(end, i)]
 
 
+def _function(text: str, head: str) -> str:
+    """The script's function that starts with the line `head`, or "" if it has
+    none."""
+    start = text.find(f"\n{head}\n")
+    if start < 0:
+        return ""
+    return text[start + 1 : text.index("\n}\n", start) + 3]
+
+
 def _librechat_block(script: str) -> str:
     """The body of the script's `librechat)` case branch."""
     text = (REPO / script).read_text()
@@ -423,7 +435,8 @@ def _script_run(
             'MCP_ENTRIES="$MCP_ENTRIES,\n'
             '$(build_mcp_entry_noauth zeltser-ir-writing "$ZELTSER")"\n'
         )
-    run = STUBS + entries + _mcp_json_block(script) + _librechat_block(script)
+    shown = _function(text, "vhir_shown() {")  # the display helper the block uses
+    run = STUBS + shown + entries + _mcp_json_block(script) + _librechat_block(script)
     out = tmp_path / "script"
     out.mkdir()
     r = subprocess.run(
@@ -562,7 +575,7 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         "if ($lcSchema -and $lcRuntime) { return 'both' }",
         "if ($lcRuntime) { return 'runtime' }",
         "[Console]::Error.WriteLine(($lcFloor -f $gatewayAddress))",
-        "[Console]::Error.WriteLine((& $lcShown"
+        "[Console]::Error.WriteLine((Show-Text"
         " ($lcCant -f $gatewayShown, $gatewayWhy)))",
         "$gatewayByHand = $gatewayAllowed -and $gatewayDotted",
         'if ($gatewayByHand) { [Console]::Error.WriteLine("'
@@ -621,7 +634,9 @@ def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
     script = tmp_path / "librechat.ps1"
     head = (
         "$ErrorActionPreference = 'Stop'\n"
-        f"$gatewayUrl = '{gateway}'\n"
+        # the display helper the block uses
+        + _function(text, "function Show-Text {")
+        + f"$gatewayUrl = '{gateway}'\n"
         # as the script sets it before the block: each server under the gateway
         "$mcpServers = @{ 'forensic-mcp' = @{ type = 'streamable-http';"
         ' url = "$gatewayUrl/mcp/forensic-mcp" } }\n'
@@ -705,6 +720,7 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
     tmp_path, writer, gateway, want
 ):
     doc, err = _run(tmp_path, writer, gateway)
+    assert "unparsed" not in doc, doc  # a file LibreChat can't load fails any row
     settings = doc.get("mcpSettings")
     server = (doc.get("mcpServers") or {}).get("forensic-mcp")
     if want == "dropped":  # a URL LibreChat can't use is never written

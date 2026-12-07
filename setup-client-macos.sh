@@ -56,9 +56,74 @@ RED='\033[0;31m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-info()   { echo -e "${BLUE}[INFO]${NC} $*"; }
-ok()     { echo -e "${GREEN}[OK]${NC} $*"; }
-warn()   { echo -e "${YELLOW}[WARN]${NC} $*"; }
+# The text is printed as is: a "\" in it (a URL's, say) is never read as an escape
+# shellcheck disable=SC2059  # each format is the colours' own text
+info()   { printf "${BLUE}[INFO]${NC} %s\n" "$*"; }
+# shellcheck disable=SC2059
+ok()     { printf "${GREEN}[OK]${NC} %s\n" "$*"; }
+# shellcheck disable=SC2059
+warn()   { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
+
+# VHIR_SHOWN is $1 for the terminal: each control character (C0, DEL, C1) and each
+# byte that isn't part of a UTF-8 character escaped as \t, \n, \r or \xNN.
+# VHIR_CONTROL is yes when $1 held one, else no.
+vhir_shown() {
+    local k n c lo hi o ch
+    local -a v
+    # shellcheck disable=SC2207  # od's words are the bytes' numbers
+    v=($(printf '%s' "$1" | od -An -v -tu1))
+    VHIR_SHOWN="" VHIR_CONTROL=no
+    k=0
+    while (( k < ${#v[@]} )); do
+        n=0 lo=128 hi=191
+        if (( v[k] >= 194 && v[k] <= 223 )); then n=1
+        elif (( v[k] >= 224 && v[k] <= 239 )); then n=2
+        elif (( v[k] >= 240 && v[k] <= 244 )); then n=3
+        fi
+        case ${v[k]} in  # no overlong form, no surrogate, nothing past U+10FFFF
+            224) lo=160 ;;
+            237) hi=159 ;;
+            240) lo=144 ;;
+            244) hi=143 ;;
+        esac
+        for (( c = 1; c <= n; c++ )); do
+            if (( k + c >= ${#v[@]} || v[k + c] < lo || v[k + c] > hi )); then
+                n=0
+            fi
+            lo=128 hi=191
+        done
+        if (( n == 1 && v[k] == 194 && v[k + 1] < 160 )); then  # C1, as UTF-8
+            printf -v ch '\\x%02x' "${v[k + 1]}"
+            VHIR_CONTROL=yes
+        elif (( n == 0 && (v[k] < 32 || v[k] >= 127) )); then
+            case ${v[k]} in
+                9) ch='\t' ;;
+                10) ch='\n' ;;
+                13) ch='\r' ;;
+                *) printf -v ch '\\x%02x' "${v[k]}" ;;
+            esac
+            VHIR_CONTROL=yes
+        else
+            ch=""
+            for (( c = 0; c <= n; c++ )); do
+                printf -v o '%03o' "${v[k + c]}"
+                # shellcheck disable=SC2059  # the format is the byte's escape
+                printf -v ch "%s\\$o" "$ch"
+            done
+        fi
+        VHIR_SHOWN+=$ch
+        k=$(( k + n + 1 ))
+    done
+}
+# No client's file can hold a gateway address with a control character (or bytes
+# that aren't UTF-8): it is refused before any is written
+refuse_control_url() {
+    vhir_shown "$1"
+    if [[ "$VHIR_CONTROL" == yes ]]; then
+        err "The gateway address $VHIR_SHOWN can't be used: it contains a control character."
+        exit 1
+    fi
+}
 
 # A user's file is backed up (mode kept) before it's changed or removed, with
 # the command that puts it back.
@@ -150,8 +215,10 @@ set_gateway_ca() {
         info "In a terminal opened before now, run: export $var=$(printf %q "$ca")"
     fi
 }
-err()    { echo -e "${RED}[ERROR]${NC} $*"; }
-header() { echo -e "\n${BOLD}=== $* ===${NC}\n"; }
+# shellcheck disable=SC2059  # each format is the colours' own text
+err()    { printf "${RED}[ERROR]${NC} %s\n" "$*"; }
+# shellcheck disable=SC2059
+header() { printf "\n${BOLD}=== %s ===${NC}\n\n" "$*"; }
 
 # Fetch every skill file skills/MANIFEST lists into $1. Each file is fetched and
 # replaced: an edit to a vhir skill is lost on re-run. Counts failures in ERRORS.
@@ -342,6 +409,7 @@ if [[ -z "$JOIN_CODE" ]]; then
 fi
 
 SIFT_URL="${SIFT_URL%/}"
+refuse_control_url "$SIFT_URL"
 
 # =============================================================================
 # Join Gateway
@@ -398,6 +466,14 @@ BACKENDS=$(echo "$BACKENDS_RAW" | tr ',' '\n' | sed 's/[[:space:]]*"//g')
 if [[ -z "$GATEWAY_URL" ]] || [[ "$GATEWAY_URL" == "$JOIN_RESPONSE" ]]; then
     GATEWAY_URL="$SIFT_URL"
 fi
+# The sed above can't decode a JSON escape: an address the reply gives with a "\"
+# or '"' (or a control character) isn't read, and the joined one is used
+vhir_shown "$GATEWAY_URL"
+if [[ "$GATEWAY_URL" != "$SIFT_URL" ]] && [[ "$GATEWAY_URL" == *"\\"* \
+    || "$GATEWAY_URL" == *'"'* || "$VHIR_CONTROL" == yes ]]; then
+    warn "The gateway's join reply gives its address as $VHIR_SHOWN, which this installer can't read. Using $SIFT_URL, the address you joined through."
+    GATEWAY_URL="$SIFT_URL"
+fi
 if [[ "$GATEWAY_URL" != "$SIFT_URL" ]] && ! curl "${CURL_OPTS[@]}" --max-time 5 -o /dev/null "$GATEWAY_URL/health" 2>/dev/null; then
     warn "The gateway reports its address as $GATEWAY_URL, which doesn't answer from here. Using $SIFT_URL, the address you joined through."
     GATEWAY_URL="$SIFT_URL"
@@ -407,8 +483,12 @@ ok "Joined gateway"
 
 # Store token
 mkdir -p "$HOME/.vhir" && chmod 700 "$HOME/.vhir"
+# a YAML double-quoted string: its "\" and '"' are escaped
+BS='\' DQ='"'
+CONF_URL=${GATEWAY_URL//"$BS"/"$BS$BS"}
+CONF_URL=${CONF_URL//"$DQ"/"$BS$DQ"}
 (umask 077 && cat > "$HOME/.vhir/config.yaml" <<CONF
-gateway_url: "$GATEWAY_URL"
+gateway_url: "$CONF_URL"
 gateway_token: "$GATEWAY_TOKEN"
 CONF
 )
@@ -551,28 +631,6 @@ case "$CLIENT" in
         LC_PORT_RANGE="port %s is out of range"
         LC_QUERY="the gateway address can't carry a query or fragment"
         LC_CONTROL="it contains a control character"
-        # In GW_TEXT: $1 for the examiner's terminal, each control character (C0,
-        # DEL, C1 as UTF-8) escaped as \t, \n, \r or \xNN
-        lc_shown() {
-            local i hex byte shown
-            GW_TEXT=$1
-            for (( i = 1; i < 160; i++ )); do
-                (( i < 32 || i >= 127 )) || continue
-                printf -v hex '%02x' "$i"
-                case $i in
-                    9) shown='\t' ;;
-                    10) shown='\n' ;;
-                    13) shown='\r' ;;
-                    *) shown="\\x$hex" ;;
-                esac
-                if (( i < 128 )); then
-                    printf -v byte "\\x$hex"
-                else
-                    printf -v byte "\\302\\$(printf '%03o' "$i")"
-                fi
-                GW_TEXT=${GW_TEXT//"$byte"/"$shown"}
-            done
-        }
         # In GW_JSON: $1 as a JSON string's text, "\" and '"' escaped
         lc_json_text() {
             local bs='\' q='"'
@@ -820,7 +878,8 @@ case "$CLIENT" in
         fi
         case "$GW_FORM" in
             query) GW_WHY="$LC_QUERY"; GW_SHOWN="$GATEWAY_URL" ;;
-            backslash) printf -v GW_WHY "$LC_NOT_VALID" "$(lc_lower "$GW_AUTHORITY")" ;;
+            backslash)  # the userinfo as written, the host lowercased
+                printf -v GW_WHY "$LC_NOT_VALID" "$GW_USER$(lc_lower "$GW_HOSTPORT")" ;;
             *)
                 case "$GW_HOSTPORT" in
                     \[*)
@@ -931,8 +990,8 @@ case "$CLIENT" in
             fi
         fi
         if [[ -z "$GW_WHY" ]]; then  # in the userinfo or the path: the host and
-            lc_shown "$GATEWAY_URL"  # port refused theirs above
-            if [[ "$GW_TEXT" != "$GATEWAY_URL" ]]; then
+            vhir_shown "$GATEWAY_URL"  # port refused theirs above
+            if [[ "$VHIR_CONTROL" == yes ]]; then
                 GW_WHY="$LC_CONTROL"
                 GW_SHOWN="$GATEWAY_URL"
             fi
@@ -940,11 +999,11 @@ case "$CLIENT" in
         GW_GATEWAY="$GW_ORIGIN"
         GW_ALLOWED=no
         if [[ -n "$GW_WHY" ]]; then
-            lc_shown "$GW_SHOWN"
-            GW_SHOWN="$GW_TEXT"
-            lc_shown "$GW_WHY"
+            vhir_shown "$GW_SHOWN"
+            GW_SHOWN="$VHIR_SHOWN"
+            vhir_shown "$GW_WHY"
             # shellcheck disable=SC2059  # the format is LC_CANT's own text
-            printf "$LC_CANT" "$GW_SHOWN" "$GW_TEXT" >&2
+            printf "$LC_CANT" "$GW_SHOWN" "$VHIR_SHOWN" >&2
         else
             if [[ "$GW_IPV6_HOST" == yes && "$GW_BRACKETED" == no ]]; then
                 GW_HOSTPORT="[$GW_WRITTEN_HOST]${GW_PORT_TEXT:+:$GW_PORT_TEXT}"
@@ -1445,7 +1504,7 @@ fi
 
 header "Setup Complete"
 
-echo "Gateway:     $GATEWAY_URL"
+printf 'Gateway:     %s\n' "$GATEWAY_URL"
 echo "Workspace:   $DEPLOY_DIR"
 
 echo ""

@@ -269,6 +269,7 @@ def _setup_client(args, identity: dict) -> None:
         _codex_version_note()  # a codex that can't be run stops setup here
     _codex_provider(args, client, store=True)  # deploy_codex_assets reads it
     sift_url = _resolve_sift(args, auto)
+    _refuse_control_gateway(sift_url)
     windows_url, windows_token = _resolve_windows(args, auto)
     remnux_url, remnux_token = _resolve_remnux(args, auto)
     examiner = _resolve_examiner(args, identity)
@@ -3739,15 +3740,37 @@ LIBRECHAT_OPEN_BRACKET = "the bracket isn't closed"
 LIBRECHAT_PORT_RANGE = "port {port} is out of range"
 LIBRECHAT_QUERY = "the gateway address can't carry a query or fragment"
 LIBRECHAT_CONTROL = "it contains a control character"
-# C0, DEL and C1: none can be held in the file, nor shown raw on a terminal
-_LC_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# C0, DEL and C1: none can be held in the file, nor shown raw on a terminal. Nor
+# can a surrogate, which is how Python reads an argument's byte that isn't part
+# of a UTF-8 character (U+DC80-U+DCFF); the shell installers refuse that byte.
+_LC_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff]")
 _LC_NAMED = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
+
+
+def _lc_char_shown(m: re.Match) -> str:
+    code = ord(m[0])
+    if 0xDC80 <= code <= 0xDCFF:  # the byte it stands for
+        code -= 0xDC00
+    return _LC_NAMED.get(m[0], f"\\x{code:02x}")
 
 
 def _lc_shown(text: str) -> str:
     """`text` for the examiner's terminal: each control character escaped, as
-    \\t, \\n, \\r or \\xNN."""
-    return _LC_CONTROL.sub(lambda m: _LC_NAMED.get(m[0], f"\\x{ord(m[0]):02x}"), text)
+    \\t, \\n, \\r or \\xNN, and a byte that isn't UTF-8 as \\xNN."""
+    return _LC_CONTROL.sub(_lc_char_shown, text)
+
+
+def _refuse_control_gateway(url: str) -> None:
+    """No client's file can hold a gateway URL with a control character: it is
+    refused, as the shell and Windows installers refuse it, before any is
+    written."""
+    if _LC_CONTROL.search(url):
+        shown = _lc_shown(url)
+        print(
+            f"ERROR: The gateway address {shown} can't be used: {LIBRECHAT_CONTROL}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 
 def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
@@ -3962,9 +3985,10 @@ def _librechat_gateway(gateway: str) -> dict | str:
         return LIBRECHAT_QUERY
     default = 443 if scheme.lower() == "https" else 80
     authority, slash, path = rest.partition("/")
-    if "\\" in authority:  # `new URL` reads it as "/", ending the host early
-        return LIBRECHAT_NOT_VALID.format(host=authority.lower())
     user, at, hostport = authority.rpartition("@")
+    if "\\" in authority:  # `new URL` reads it as "/", ending the host early
+        # the userinfo as written, the host lowercased
+        return LIBRECHAT_NOT_VALID.format(host=user + at + hostport.lower())
     bracketed = ipv6 = hostport.startswith("[")
     if bracketed:
         host, closed, after = hostport[1:].partition("]")
@@ -4756,6 +4780,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
         print("ERROR: Gateway URL is required for remote setup.", file=sys.stderr)
         sys.exit(1)
     gateway_url = gateway_url.rstrip("/")
+    _refuse_control_gateway(gateway_url)
 
     # 2. Resolve bearer token
     token = getattr(args, "token", None)
@@ -4768,7 +4793,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
     # 3. Test connectivity, verifying the gateway as the client scripts do
     from vhir_cli.gateway import GatewayCertError, remote_ssl_context
 
-    print(f"\nConnecting to {gateway_url} ...")
+    print(f"\nConnecting to {_lc_shown(gateway_url)} ...")
     try:
         ctx = remote_ssl_context() if gateway_url.startswith("https") else None
         health = _probe_health_with_auth(gateway_url, token, ssl_ctx=ctx)

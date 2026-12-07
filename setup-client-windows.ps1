@@ -39,6 +39,16 @@ function Write-Info  { param([string]$Msg) Write-Host "[INFO] $Msg" -ForegroundC
 function Write-Ok    { param([string]$Msg) Write-Host "[OK] $Msg" -ForegroundColor Green }
 function Write-Warn  { param([string]$Msg) Write-Host "[WARN] $Msg" -ForegroundColor Yellow }
 function Write-Err   { param([string]$Msg) Write-Host "[ERROR] $Msg" -ForegroundColor Red }
+# $Text for the console: each control character (C0, DEL, C1) escaped as \t, \n,
+# \r or \xNN
+function Show-Text {
+    param([string]$Text)
+    [regex]::Replace($Text, '[\x00-\x1f\x7f-\x9f]', {
+        param($m)
+        $c = [int][char]$m.Value
+        if ($c -eq 9) { '\t' } elseif ($c -eq 10) { '\n' } elseif ($c -eq 13) { '\r' } else { '\x{0:x2}' -f $c }
+    })
+}
 
 # Merge a hashtable of vhir's settings into the user's (from ConvertFrom-Json):
 # a list is a union, a nested object is merged the same way, a scalar is set
@@ -257,6 +267,12 @@ if (-not $Code) {
 }
 
 $Sift = $Sift.TrimEnd('/')
+# No client's file can hold a gateway address with a control character: it is
+# refused before any is written
+if ($Sift -cmatch '[\x00-\x1f\x7f-\x9f]') {
+    Write-Err "The gateway address $(Show-Text $Sift) can't be used: it contains a control character."
+    exit 1
+}
 
 # =============================================================================
 # Join Gateway
@@ -312,6 +328,13 @@ if (-not $json.gateway_token) {
 
 $gatewayToken = $json.gateway_token
 $gatewayUrl = if ($json.gateway_url) { $json.gateway_url } else { $Sift }
+# as the Linux and macOS installers, which can't decode a JSON escape: an address
+# the reply gives with a "\" or '"' (or a control character) isn't used, and the
+# joined one is
+if ($gatewayUrl -cne $Sift -and $gatewayUrl -cmatch '[\\"\x00-\x1f\x7f-\x9f]') {
+    Write-Warn "The gateway's join reply gives its address as $(Show-Text $gatewayUrl), which this installer can't read. Using $Sift, the address you joined through."
+    $gatewayUrl = $Sift
+}
 if ($gatewayUrl -ne $Sift) {
     $answers = $false
     try { $u = [Uri]$gatewayUrl; $t = New-Object Net.Sockets.TcpClient; $answers = $t.ConnectAsync($u.Host, $u.Port).Wait(5000); $t.Close() } catch {}
@@ -328,8 +351,10 @@ if (-not (Test-Path $vhirDir)) {
 }
 
 $configFile = Join-Path $vhirDir "config.yaml"
+# a YAML double-quoted string: its "\" and '"' are escaped
+$gatewayUrlYaml = $gatewayUrl -replace '\\', '\\' -replace '"', '\"'
 @"
-gateway_url: "$gatewayUrl"
+gateway_url: "$gatewayUrlYaml"
 gateway_token: "$gatewayToken"
 "@ | Set-Content -Path $configFile -Encoding UTF8
 
@@ -453,16 +478,6 @@ switch ($clientType) {
         $lcPortRange = "port {0} is out of range"
         $lcQuery = "the gateway address can't carry a query or fragment"
         $lcControl = "it contains a control character"
-        # $text for the examiner's terminal: each control character (C0, DEL, C1)
-        # escaped as \t, \n, \r or \xNN
-        $lcShown = {
-            param($text)
-            [regex]::Replace($text, '[\x00-\x1f\x7f-\x9f]', {
-                param($m)
-                $c = [int][char]$m.Value
-                if ($c -eq 9) { '\t' } elseif ($c -eq 10) { '\n' } elseif ($c -eq 13) { '\r' } else { '\x{0:x2}' -f $c }
-            })
-        }
         # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
         $lcPrivateIPv4 = { param($o1, $o2, $o3) $o1 -eq 0 -or $o1 -eq 10 -or $o1 -eq 127 -or ($o1 -eq 169 -and $o2 -eq 254) -or ($o1 -eq 172 -and $o2 -ge 16 -and $o2 -le 31) -or ($o1 -eq 192 -and $o2 -eq 168) -or ($o1 -eq 192 -and $o2 -eq 0 -and $o3 -eq 0) -or ($o1 -eq 100 -and $o2 -ge 64 -and $o2 -le 127) -or ($o1 -eq 198 -and ($o2 -eq 18 -or $o2 -eq 19)) -or $o1 -ge 224 }
         # the URL Standard's "IPv4 number parser": "0x" or "0X" first is hex, "0" first
@@ -624,7 +639,8 @@ switch ($clientType) {
             $gatewayWhy = $lcQuery
             $gatewayShown = $gatewayUrl
         } elseif ($gatewayAuthority.Contains('\')) {  # `new URL` reads it as "/", ending the host early
-            $gatewayWhy = $lcNotValid -f $gatewayAuthority.ToLowerInvariant()
+            # the userinfo as written, the host lowercased
+            $gatewayWhy = $lcNotValid -f ($gatewayUser + $gatewayHostPort.ToLowerInvariant())
         } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
             $gatewayBracketed = $true
             $gatewayIPv6 = $true
@@ -728,7 +744,7 @@ switch ($clientType) {
         $gatewayGateway = $gatewayOrigin
         $gatewayAllowed = $false
         if ($gatewayWhy) {
-            [Console]::Error.WriteLine((& $lcShown ($lcCant -f $gatewayShown, $gatewayWhy)))
+            [Console]::Error.WriteLine((Show-Text ($lcCant -f $gatewayShown, $gatewayWhy)))
         } else {
             if ($gatewayIPv6 -and -not $gatewayBracketed) {
                 $gatewayHostPort = if ($gatewayPortText) { "[$($gatewayWrittenHost)]:$gatewayPortText" } else { "[$($gatewayWrittenHost)]" }
@@ -1170,7 +1186,7 @@ Write-Host ""
 Write-Host "=== Setup Complete ===" -ForegroundColor White
 Write-Host ""
 
-Write-Host "Gateway:     $gatewayUrl"
+Write-Host "Gateway:     $(Show-Text $gatewayUrl)"
 Write-Host "Workspace:   $deployDir"
 
 Write-Host ""
