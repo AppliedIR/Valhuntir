@@ -48,13 +48,14 @@ def cmd_join(args, identity: dict) -> None:
     if not sift_url.startswith(("http://", "https://")):  # a name can start "http"
         sift_url = f"https://{sift_url}"
         auto_https = True
-    # Add default port if not present
-    parts = sift_url.split("//", 1)
-    if len(parts) == 2 and parts[1].endswith(":"):  # an empty port (RFC 3986): none
-        sift_url = sift_url.removesuffix(":")
-        parts = sift_url.split("//", 1)
-    if len(parts) == 2 and not _names_a_port(parts[1]):
-        sift_url = f"{sift_url}:4508"
+    # Add default port if not present. The port is in the authority, up to the
+    # first "/", "?" or "#" (RFC 3986): a ":" after that is the path's.
+    scheme, _, rest = sift_url.partition("//")
+    cut = min((rest.index(c) for c in "/?#" if c in rest), default=len(rest))
+    authority = rest[:cut].removesuffix(":")  # an empty port (RFC 3986): none
+    if not _names_a_port(authority):
+        authority = f"{authority}:4508"
+    sift_url = f"{scheme}//{authority}{rest[cut:]}"
     from vhir_cli.commands.client_setup import _refuse_control_gateway
 
     _refuse_control_gateway(sift_url)  # as the installers do, before any request
@@ -713,8 +714,10 @@ def _get_sift_ip() -> str | None:
 def _reply_host(data: dict) -> str | None:
     """The join-code reply's "host": the address the gateway listens on.
 
-    A bare IPv4 or IPv6 address; any other value, or none (an older gateway),
-    gives None.
+    A bare IPv4 or IPv6 address, an IPv4 address inside IPv6 read as that IPv4
+    address. Any other value, none (an older gateway), or an address no other
+    machine reaches the gateway at (all addresses, loopback, link-local) gives
+    None.
     """
     import ipaddress
 
@@ -727,6 +730,9 @@ def _reply_host(data: dict) -> str | None:
         return None
     if getattr(addr, "scope_id", None):
         return None  # an address with a zone
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    if addr.is_unspecified or addr.is_loopback or addr.is_link_local:
+        return None
     return str(addr)
 
 
