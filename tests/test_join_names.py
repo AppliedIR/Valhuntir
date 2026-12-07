@@ -100,8 +100,10 @@ def test_a_join_code_can_be_bound_to_a_name(monkeypatch, capsys):
 
 
 def test_an_unbound_code_sends_no_name(monkeypatch, capsys):
-    body, setup = _mint(monkeypatch, {"code": "X", "expires_hours": 2}, name=None)
-    assert body == {"expires_hours": 2} and setup == ["X"]
+    body, setup = _mint(
+        monkeypatch, {"code": "ABCD-EFGH", "expires_hours": 2}, name=None
+    )
+    assert body == {"expires_hours": 2} and setup == ["ABCD-EFGH"]
 
 
 def test_the_parser_takes_name_on_both():
