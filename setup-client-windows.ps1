@@ -433,22 +433,25 @@ switch ($clientType) {
         $configPath = Join-Path $deployDir "librechat_mcp.yaml"
         # LibreChat blocks private addresses by default: allow the gateway's
         # host:port, as vhir setup client does (IPv6 bracketed, no port: the scheme's)
-        $gatewayUri = [System.Uri]$gatewayUrl
-        # the host as written, from the URL's own text ([System.Uri] rewrites some IPv4
-        # forms itself), lowercased: no user part, no port, IPv6 without its brackets
-        $gatewayHost = ((($gatewayUrl -replace '^[^:/]*://', '') -split '[/?#]')[0] -replace '^.*@', '').ToLowerInvariant()
-        $gatewayBracketed = $gatewayHost.StartsWith('[')
-        $gatewayHost = if ($gatewayBracketed) { $gatewayHost.Substring(1).Split(']')[0] } else { $gatewayHost -replace ':[0-9]*$', '' }
-        if (-not $gatewayHost -and -not $gatewayBracketed) { $gatewayHost = 'localhost' }  # "[]": none
-        $gatewayAddress = if ($gatewayBracketed) { "[$($gatewayHost)]:$($gatewayUri.Port)" } else { "$($gatewayHost):$($gatewayUri.Port)" }
-        $gatewayWritten = $gatewayAddress
         # LibreChat's checks of an allowedAddresses entry, followed step for step: its
-        # schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
-        # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
-        # LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba. An entry is
-        # written when both call the address private, and none when the runtime does not;
-        # when only the runtime does, none is written and the examiner is told to allow
-        # it by hand.
+        # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76
+        # at LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba, says
+        # whether an address is private; the schema of LibreChat v0.8.6, the oldest
+        # LibreChat supported (packages/data-provider/src/config.ts :86-:173 at
+        # LibreChat-AI/LibreChat@566e20b613389600a7975fd8f7c1bffbe54f06c8), whether it
+        # may be an entry: one it refuses stops LibreChat loading the whole file
+        # (loadCustomConfig.js :112, :153-:156). An entry is written when both allow it,
+        # none when the runtime calls the address public, and when only the runtime
+        # allows it none is written and the examiner is told why.
+        $lcFloor = "LibreChat doesn't accept {0} in mcpSettings.allowedAddresses, so it isn't added: use a hostname that resolves to it."
+        # a gateway URL `new URL` refuses, or one no entry can be made from: nothing
+        # is written for it, and the examiner is told why
+        $lcCant = "LibreChat can't use {0} as written: {1}."
+        $lcNotValid = "{0} isn't a valid address"
+        $lcNoHost = "there's no host"
+        $lcOpenBracket = "the bracket isn't closed"
+        $lcPortRange = "port {0} is out of range"
+        $lcQuery = "the gateway address can't carry a query or fragment"
         # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
         $lcPrivateIPv4 = { param($o1, $o2, $o3) $o1 -eq 0 -or $o1 -eq 10 -or $o1 -eq 127 -or ($o1 -eq 169 -and $o2 -eq 254) -or ($o1 -eq 172 -and $o2 -ge 16 -and $o2 -le 31) -or ($o1 -eq 192 -and $o2 -eq 168) -or ($o1 -eq 192 -and $o2 -eq 0 -and $o3 -eq 0) -or ($o1 -eq 100 -and $o2 -ge 64 -and $o2 -le 127) -or ($o1 -eq 198 -and ($o2 -eq 18 -or $o2 -eq 19)) -or $o1 -ge 224 }
         # the URL Standard's "IPv4 number parser": "0x" or "0X" first is hex, "0" first
@@ -493,13 +496,10 @@ switch ($clientType) {
             for ($i = 0; $i -lt $numbers.Count - 1; $i++) { $ipv4 += ($numbers[$i] -shl (8 * (3 - $i))) }
             '{0}.{1}.{2}.{3}' -f (($ipv4 -shr 24) -band 255), (($ipv4 -shr 16) -band 255), (($ipv4 -shr 8) -band 255), ($ipv4 -band 255)
         }
-        # the address as LibreChat reads it: an IPv4 host as `new URL` parses it; a name
-        # with "www." off (domain.ts :245) and a trailing dot off (an exact match,
-        # allowedAddresses.ts :142), which is listed without it and said
-        # brackets around anything but an IPv6 address by the URL Standard's IPv6 parser:
-        # `new URL` refuses the gateway URL. Its grammar, as the Linux and macOS writers
-        # check it: hex words of 1-4 digits, "::" at most once, an IPv4 ending only as
-        # four decimal parts of 0-255 with no leading zero; the zone cut off at "%" first
+        # an IPv6 address by the URL Standard's IPv6 parser, or `new URL` refuses the
+        # gateway URL. Its grammar, as the Linux and macOS writers check it: hex words
+        # of 1-4 digits, "::" at most once, an IPv4 ending only as four decimal parts
+        # of 0-255 with no leading zero
         $lcIPv6Grammar = {
             param($s)
             $side = '^([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?$'
@@ -521,94 +521,223 @@ switch ($clientType) {
             }
             return ($s -match $side) -and $s.Split(':').Count -eq 8
         }
-        $gatewayDotted = $false
-        $gatewayParsed = $true
-        if ($gatewayBracketed) {
-            if (-not (& $lcIPv6Grammar $gatewayHost.Split('%')[0])) {
-                $gatewayParsed = $false
-                [Console]::Error.WriteLine("LibreChat can't use $gatewayHost as written (not a valid address)")
-            }
-        } elseif (-not $gatewayHost.Contains(':') -and (& $lcEndsInNumber $gatewayHost)) {
-            $lcCanonical = & $lcIPv4 $gatewayHost
-            if ($null -eq $lcCanonical) {
-                $gatewayParsed = $false
-                [Console]::Error.WriteLine("LibreChat can't use $gatewayHost as written (not a valid address)")
-            } else {
-                $lcBare = if ($gatewayHost.EndsWith('.')) { $gatewayHost.Substring(0, $gatewayHost.Length - 1) } else { $gatewayHost }
-                if ($lcCanonical -cne $lcBare) { [Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical") }
-                $gatewayHost = $lcCanonical
-                $gatewayAddress = "$($gatewayHost):$($gatewayUri.Port)"
-            }
-        } elseif (-not $gatewayHost.Contains(':')) {
-            if ($gatewayHost.EndsWith('.')) { $gatewayDotted = $true; $gatewayHost = $gatewayHost.Substring(0, $gatewayHost.Length - 1) }
-            if ($gatewayHost.StartsWith('www.', 'Ordinal')) { $gatewayHost = $gatewayHost.Substring(4) }
-            $gatewayAddress = "$($gatewayHost):$($gatewayUri.Port)"
+        # `new URL("http://[$s]/").hostname` without its brackets (config.ts :366, ip.ts
+        # :131): lowercase hex words, the first longest run of two or more zero words as
+        # "::", in Text; its 8 words in Words; $null when it isn't IPv6
+        $lcIPv6 = {
+            param($s)
+            $ip = $null
+            if (-not (& $lcIPv6Grammar $s)) { return $null }
+            if (-not [System.Net.IPAddress]::TryParse($s, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) { return $null }
+            $bytes = $ip.GetAddressBytes()
+            $words = @(0..7 | ForEach-Object { $bytes[2 * $_] * 256 + $bytes[2 * $_ + 1] })
+            $start = -1; $length = 1; $i = 0
+            while ($i -lt 8) { $j = $i; while ($j -lt 8 -and $words[$j] -eq 0) { $j++ }; if ($j - $i -gt $length) { $start = $i; $length = $j - $i }; $i = [Math]::Max($j, $i + 1) }
+            $text = ''; $i = 0
+            while ($i -lt 8) { if ($i -eq $start) { $text += @(':', '::')[[int]($i -eq 0)]; $i += $length; continue }; $text += '{0:x}' -f $words[$i]; if ($i -lt 7) { $text += ':' }; $i++ }
+            @{ Text = $text; Words = $words }
         }
-        $gatewayIp = $null
-        $gatewayByHand = $false
-        $gatewayAllowed = $true  # a hostname: LibreChat checks what it resolves to
-        $lcHost = $gatewayHost.ToLowerInvariant()  # as config.ts :407 and allowedAddresses.ts :67 do
-        if (-not $gatewayParsed) {
-            $gatewayAllowed = $false  # `new URL` refuses the gateway URL
-        } elseif ($lcHost -match '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {
-            $gatewayAllowed = & $lcPrivateIPv4 ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])
-        } elseif ($lcHost.Contains(':')) {
-            $gatewayAllowed = $false
-            # the zone cut off at "%" first, then `new URL("http://[...]/").hostname` without its
-            # brackets (config.ts :366, ip.ts :131): lowercase hex words, the first longest run
-            # of two or more zero words as "::"
-            if ([System.Net.IPAddress]::TryParse($lcHost.Split('%')[0], [ref]$gatewayIp) -and $gatewayIp.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
-                $lcBytes = $gatewayIp.GetAddressBytes()
-                $lcWords = @(0..7 | ForEach-Object { $lcBytes[2 * $_] * 256 + $lcBytes[2 * $_ + 1] })
-                $lcStart = -1; $lcLength = 1; $lcI = 0
-                while ($lcI -lt 8) { $lcJ = $lcI; while ($lcJ -lt 8 -and $lcWords[$lcJ] -eq 0) { $lcJ++ }; if ($lcJ - $lcI -gt $lcLength) { $lcStart = $lcI; $lcLength = $lcJ - $lcI }; $lcI = [Math]::Max($lcJ, $lcI + 1) }
-                $lcText = ''; $lcI = 0
-                while ($lcI -lt 8) { if ($lcI -eq $lcStart) { $lcText += @(':', '::')[[int]($lcI -eq 0)]; $lcI += $lcLength; continue }; $lcText += '{0:x}' -f $lcWords[$lcI]; if ($lcI -lt 7) { $lcText += ':' }; $lcI++ }
-                $lcFirst = $lcText.Split(':')[0]
-                if ($lcText -eq '::1' -or $lcText -eq '::' -or $lcText.StartsWith('fc', 'Ordinal') -or $lcText.StartsWith('fd', 'Ordinal')) {
-                    $gatewayAllowed = $true  # the text
-                } elseif ($lcFirst -match '^[0-9a-f]{1,4}$' -and ([Convert]::ToInt32($lcFirst, 16) -band 0xFFC0) -eq 0xFE80) {
-                    $gatewayAllowed = $true
-                } elseif ($lcText -match '^(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$') {
-                    # mapped, translated, compatible
-                    $lcHi = [Convert]::ToInt32($Matches[1], 16); $lcLo = [Convert]::ToInt32($Matches[2], 16)
-                    $gatewayAllowed = & $lcPrivateIPv4 ($lcHi -shr 8) ($lcHi -band 0xFF) ($lcLo -shr 8)
-                } else {
-                    # config.ts :334-:359, on the text
-                    $lcSchema = $false
-                    $lc6to4 = $lcText.StartsWith('2002:', 'Ordinal'); $lcTeredo = $lcText.StartsWith('2001::', 'Ordinal')
-                    if ($lc6to4 -or $lcTeredo -or $lcText.StartsWith('64:ff9b::', 'Ordinal')) {
-                        $lcSegments = @($lcText.Split(':') | Where-Object { $_ -ne '' })
-                        $lcPair = if ($lc6to4) { @($lcSegments | Select-Object -Skip 1 -First 2) } else { @($lcSegments | Select-Object -Last 2) }
-                        if ($lcPair.Count -eq 2) {
-                            $lcHi = [Convert]::ToInt32($lcPair[0], 16); $lcLo = [Convert]::ToInt32($lcPair[1], 16)
-                            if ($lcTeredo) { $lcHi = -bnot $lcHi; $lcLo = -bnot $lcLo }
-                            $lcSchema = & $lcPrivateIPv4 (($lcHi -shr 8) -band 0xFF) ($lcHi -band 0xFF) (($lcLo -shr 8) -band 0xFF)
-                        }
-                    }
-                    # ip.ts :71-:105, on the 8 words
-                    $lcW = $lcWords
-                    $lcRuntime = $false
-                    if (($lcW[4] -eq 0 -or $lcW[4] -eq 0x200) -and $lcW[5] -eq 0x5EFE -and (& $lcPrivateIPv4 ($lcW[6] -shr 8) ($lcW[6] -band 0xFF) ($lcW[7] -shr 8))) { $lcRuntime = $true }
-                    elseif ($lcW[0] -eq 0x2002) { $lcRuntime = & $lcPrivateIPv4 ($lcW[1] -shr 8) ($lcW[1] -band 0xFF) ($lcW[2] -shr 8) }
-                    elseif ($lcW[0] -eq 0x64 -and $lcW[1] -eq 0xFF9B -and $lcW[2] -eq 1) { $lcRuntime = $true }
-                    elseif ($lcW[0] -eq 0x64 -and $lcW[1] -eq 0xFF9B -and $lcW[2] -eq 0 -and $lcW[3] -eq 0 -and $lcW[4] -eq 0 -and $lcW[5] -eq 0) { $lcRuntime = & $lcPrivateIPv4 ($lcW[6] -shr 8) ($lcW[6] -band 0xFF) ($lcW[7] -shr 8) }
-                    elseif ($lcW[0] -eq 0x2001 -and $lcW[1] -eq 0) { $lcRuntime = & $lcPrivateIPv4 (((-bnot $lcW[6]) -shr 8) -band 0xFF) ((-bnot $lcW[6]) -band 0xFF) (((-bnot $lcW[7]) -shr 8) -band 0xFF) }
-                    $gatewayAllowed = $lcSchema -and $lcRuntime
-                    $gatewayByHand = $lcRuntime -and -not $lcSchema
+        # config.ts :361-:385 and ip.ts :126-:161, the zone cut off at "%" first: 'both'
+        # when both call the address private, 'runtime' when only the runtime does
+        $lcPrivateIPv6 = {
+            param($value)
+            $parsed = & $lcIPv6 $value.Split('%')[0]
+            if ($null -eq $parsed) { return 'none' }
+            $lcText = $parsed.Text
+            $lcFirst = $lcText.Split(':')[0]
+            if ($lcText -eq '::1' -or $lcText -eq '::' -or $lcText.StartsWith('fc', 'Ordinal') -or $lcText.StartsWith('fd', 'Ordinal')) {
+                return 'both'  # the text
+            } elseif ($lcFirst -match '^[0-9a-f]{1,4}$' -and ([Convert]::ToInt32($lcFirst, 16) -band 0xFFC0) -eq 0xFE80) {
+                return 'both'
+            } elseif ($lcText -match '^(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$') {
+                # mapped, translated, compatible
+                $lcHi = [Convert]::ToInt32($Matches[1], 16); $lcLo = [Convert]::ToInt32($Matches[2], 16)
+                if (& $lcPrivateIPv4 ($lcHi -shr 8) ($lcHi -band 0xFF) ($lcLo -shr 8)) { return 'both' }
+                return 'none'
+            }
+            # config.ts :334-:359, on the text
+            $lcSchema = $false
+            $lc6to4 = $lcText.StartsWith('2002:', 'Ordinal'); $lcTeredo = $lcText.StartsWith('2001::', 'Ordinal')
+            if ($lc6to4 -or $lcTeredo -or $lcText.StartsWith('64:ff9b::', 'Ordinal')) {
+                $lcSegments = @($lcText.Split(':') | Where-Object { $_ -ne '' })
+                $lcPair = if ($lc6to4) { @($lcSegments | Select-Object -Skip 1 -First 2) } else { @($lcSegments | Select-Object -Last 2) }
+                if ($lcPair.Count -eq 2) {
+                    $lcHi = [Convert]::ToInt32($lcPair[0], 16); $lcLo = [Convert]::ToInt32($lcPair[1], 16)
+                    if ($lcTeredo) { $lcHi = -bnot $lcHi; $lcLo = -bnot $lcLo }
+                    $lcSchema = & $lcPrivateIPv4 (($lcHi -shr 8) -band 0xFF) ($lcHi -band 0xFF) (($lcLo -shr 8) -band 0xFF)
                 }
             }
+            # ip.ts :71-:105, on the 8 words
+            $lcW = $parsed.Words
+            $lcRuntime = $false
+            if (($lcW[4] -eq 0 -or $lcW[4] -eq 0x200) -and $lcW[5] -eq 0x5EFE -and (& $lcPrivateIPv4 ($lcW[6] -shr 8) ($lcW[6] -band 0xFF) ($lcW[7] -shr 8))) { $lcRuntime = $true }
+            elseif ($lcW[0] -eq 0x2002) { $lcRuntime = & $lcPrivateIPv4 ($lcW[1] -shr 8) ($lcW[1] -band 0xFF) ($lcW[2] -shr 8) }
+            elseif ($lcW[0] -eq 0x64 -and $lcW[1] -eq 0xFF9B -and $lcW[2] -eq 1) { $lcRuntime = $true }
+            elseif ($lcW[0] -eq 0x64 -and $lcW[1] -eq 0xFF9B -and $lcW[2] -eq 0 -and $lcW[3] -eq 0 -and $lcW[4] -eq 0 -and $lcW[5] -eq 0) { $lcRuntime = & $lcPrivateIPv4 ($lcW[6] -shr 8) ($lcW[6] -band 0xFF) ($lcW[7] -shr 8) }
+            elseif ($lcW[0] -eq 0x2001 -and $lcW[1] -eq 0) { $lcRuntime = & $lcPrivateIPv4 (((-bnot $lcW[6]) -shr 8) -band 0xFF) ((-bnot $lcW[6]) -band 0xFF) (((-bnot $lcW[7]) -shr 8) -band 0xFF) }
+            if ($lcSchema -and $lcRuntime) { return 'both' }
+            if ($lcRuntime) { return 'runtime' }
+            'none'
         }
-        if ($gatewayAllowed -and $gatewayDotted) { $gatewayByHand = $true }
-        $gatewaySaid = if ($gatewayAddress -ceq $gatewayWritten) { $gatewayAddress } else { "$gatewayAddress (you wrote $gatewayWritten)" }
-        if ($gatewayByHand) { [Console]::Error.WriteLine("LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $gatewaySaid") }
-        # allowedDomains is the examiner's own setting, never written here: when it is
-        # set, LibreChat checks a server against it alone (domain.ts :328-:365)
-        [Console]::Error.WriteLine("If LibreChat's allowedDomains is set, add $gatewayAddress to it by hand")
+        # v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117 at 566e20b6):
+        # "::1", "::", fc00::/7 by its text and fe80::/10 by its first word. Its mapped
+        # form (:114-:115) is left out: `new URL` never gives a host in it.
+        $lcFloorIPv6 = {
+            param($value)
+            if ($value -ceq '::1' -or $value -ceq '::' -or $value.StartsWith('fc', 'Ordinal') -or $value.StartsWith('fd', 'Ordinal')) { return $true }
+            $first = $value.Split(':')[0]
+            ($first -match '^[0-9a-f]{1,4}$') -and (([Convert]::ToInt32($first, 16) -band 0xFFC0) -eq 0xFE80)
+        }
+        # The gateway URL as LibreChat's `new URL` reads it, from the URL's own text as
+        # the Python writer reads it, the same under PowerShell 5.1 and 7 ([System.Uri]
+        # refuses or rewrites some forms itself). $gatewayWhy says why it can't be
+        # used; else $gatewayHost (lowercased, no brackets), $gatewayPort (the scheme's
+        # when it has none) and $gatewayGateway, the gateway to write, an IPv6 host
+        # bracketed (sift-gateway can give one without)
+        $lcSep = $gatewayUrl.IndexOf('://')
+        $gatewayScheme = if ($lcSep -ge 0) { $gatewayUrl.Substring(0, $lcSep) } else { $gatewayUrl }
+        $gatewayAuthority = if ($lcSep -ge 0) { $gatewayUrl.Substring($lcSep + 3) } else { $gatewayUrl }
+        $gatewayAuthority = $gatewayAuthority.Split('/')[0]
+        $gatewayOrigin = "$gatewayScheme://$gatewayAuthority"
+        $gatewayHostPort = $gatewayAuthority.Substring($gatewayAuthority.LastIndexOf('@') + 1)
+        $gatewayUser = $gatewayAuthority.Substring(0, $gatewayAuthority.LastIndexOf('@') + 1)
+        $gatewayWhy = $null
+        $gatewayBracketed = $false
+        $gatewayIPv6 = $false
+        $gatewayHost = ''
+        $gatewayPortText = ''
+        if ($gatewayAuthority.Contains('?') -or $gatewayAuthority.Contains('#')) {
+            $gatewayWhy = $lcQuery
+        } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
+            $gatewayBracketed = $true
+            $gatewayIPv6 = $true
+            $lcClose = $gatewayHostPort.IndexOf(']')
+            if ($lcClose -lt 0) {
+                $gatewayWhy = $lcOpenBracket
+            } else {
+                $gatewayHost = $gatewayHostPort.Substring(1, $lcClose - 1)
+                $gatewayPortText = $gatewayHostPort.Substring($lcClose + 1)
+                if ($gatewayPortText -and -not $gatewayPortText.StartsWith(':', 'Ordinal')) {
+                    $gatewayWhy = $lcNotValid -f $gatewayHostPort.ToLowerInvariant()
+                } elseif ($gatewayPortText) {
+                    $gatewayPortText = $gatewayPortText.Substring(1)
+                }
+            }
+        } elseif ($gatewayHostPort.Contains(':')) {
+            $lcColon = $gatewayHostPort.LastIndexOf(':')
+            $gatewayHost = $gatewayHostPort.Substring(0, $lcColon)
+            $gatewayPortText = $gatewayHostPort.Substring($lcColon + 1)
+            if ($gatewayHost.Contains(':')) {  # IPv6 without brackets
+                if ($gatewayPortText -match '^[0-9]+\z' -and $null -ne (& $lcIPv6 $gatewayHost.ToLowerInvariant())) {
+                    $gatewayIPv6 = $true
+                } elseif ($null -ne (& $lcIPv6 $gatewayHostPort.ToLowerInvariant())) {  # no port
+                    $gatewayHost = $gatewayHostPort
+                    $gatewayPortText = ''
+                    $gatewayIPv6 = $true
+                }
+            }
+        } else {
+            $gatewayHost = $gatewayHostPort
+        }
+        if (-not $gatewayWhy -and $gatewayPortText -and $gatewayPortText -notmatch '^[0-9]+\z') {
+            $gatewayWhy = $lcNotValid -f $gatewayHostPort.ToLowerInvariant()
+        }
+        if (-not $gatewayWhy) {  # normalizePort, config.ts :125-:132
+            $gatewayPort = if ($gatewayPortText) { $gatewayPortText.TrimStart('0') } elseif ($gatewayScheme -eq 'https') { '443' } else { '80' }
+            if ($gatewayPort.Length -gt 5 -or [int]"0$gatewayPort" -lt 1 -or [int]"0$gatewayPort" -gt 65535) {
+                $gatewayWhy = $lcPortRange -f $gatewayPortText
+            } else {
+                $gatewayPort = [int]$gatewayPort
+            }
+        }
+        if (-not $gatewayWhy) {
+            $gatewayWrittenHost = $gatewayHost
+            $gatewayHost = $gatewayHost.ToLowerInvariant()
+            if ($gatewayIPv6) {
+                # the URL Standard's IPv6 parser takes no zone ("%")
+                if (-not $gatewayHost) {
+                    $gatewayWhy = $lcNoHost
+                } elseif ($gatewayHost.Contains('%') -or $null -eq (& $lcIPv6 $gatewayHost)) {
+                    $gatewayWhy = $lcNotValid -f $gatewayHost
+                }
+            } elseif (& $lcEndsInNumber $gatewayHost) {
+                if ($null -eq (& $lcIPv4 $gatewayHost)) { $gatewayWhy = $lcNotValid -f $gatewayHost }
+            } elseif ($gatewayHost.Contains(':')) {
+                $gatewayWhy = $lcNotValid -f $gatewayHost
+            } elseif ($gatewayHost -ceq '' -or $gatewayHost -ceq '.') {
+                $gatewayWhy = $lcNoHost
+            }
+        }
+        $gatewayGateway = $gatewayOrigin
+        $gatewayAllowed = $false
+        if ($gatewayWhy) {
+            [Console]::Error.WriteLine(($lcCant -f $gatewayOrigin, $gatewayWhy))
+        } else {
+            if ($gatewayIPv6 -and -not $gatewayBracketed) {
+                $gatewayHostPort = if ($gatewayPortText) { "[$($gatewayWrittenHost)]:$gatewayPortText" } else { "[$($gatewayWrittenHost)]" }
+            }
+            $gatewayGateway = "$gatewayScheme://$gatewayUser$gatewayHostPort"
+            $gatewayWritten = $gatewayHostPort.ToLowerInvariant()
+            # the address as LibreChat reads it: an IPv4 host as `new URL` parses it; a
+            # name with "www." off (domain.ts :245) and a trailing dot off (an exact
+            # match, allowedAddresses.ts :142), which is listed without it and said
+            $gatewayDotted = $false
+            if ($gatewayIPv6) {
+                $gatewayAddress = "[$($gatewayHost)]:$gatewayPort"  # the entry's text, as v0.8.6 checks it
+                if ((& $lcPrivateIPv6 $gatewayHost) -ne 'none') {  # the runtime calls it private
+                    if (& $lcFloorIPv6 $gatewayHost) {
+                        $gatewayAllowed = $true
+                    } else {
+                        if ($gatewayHost -match '^::ffff:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$') {
+                            $gatewayAddress = "[$((& $lcIPv6 $gatewayHost).Text)]:$gatewayPort"  # as `new URL` gives it
+                        }
+                        [Console]::Error.WriteLine(($lcFloor -f $gatewayAddress))
+                    }
+                }
+            } else {
+                if (& $lcEndsInNumber $gatewayHost) {
+                    $lcCanonical = & $lcIPv4 $gatewayHost
+                    $lcBare = if ($gatewayHost.EndsWith('.')) { $gatewayHost.Substring(0, $gatewayHost.Length - 1) } else { $gatewayHost }
+                    if ($lcCanonical -cne $lcBare) { [Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical") }
+                    $gatewayHost = $lcCanonical
+                } else {  # a name, as LibreChat's runtime matches it
+                    if ($gatewayHost.EndsWith('.')) { $gatewayDotted = $true; $gatewayHost = $gatewayHost.Substring(0, $gatewayHost.Length - 1) }
+                    if ($gatewayHost.StartsWith('www.', 'Ordinal')) { $gatewayHost = $gatewayHost.Substring(4) }
+                }
+                $gatewayAddress = "$($gatewayHost):$gatewayPort"
+                # as config.ts :407 and allowedAddresses.ts :67 read it: a hostname, or an
+                # IP literal LibreChat's checks call private
+                $gatewayAllowed = $true  # a hostname: LibreChat checks what it resolves to
+                if ($gatewayHost -match '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {
+                    $gatewayAllowed = & $lcPrivateIPv4 ([int]$Matches[1]) ([int]$Matches[2]) ([int]$Matches[3])
+                }
+            }
+            $gatewayByHand = $gatewayAllowed -and $gatewayDotted
+            $gatewaySaid = if ($gatewayAddress -ceq $gatewayWritten) { $gatewayAddress } else { "$gatewayAddress (you wrote $gatewayWritten)" }
+            if ($gatewayByHand) { [Console]::Error.WriteLine("LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $gatewaySaid") }
+            # allowedDomains is the examiner's own setting, never written here: when it
+            # is set, LibreChat checks a server against it alone (domain.ts :328-:365)
+            [Console]::Error.WriteLine("If LibreChat's allowedDomains is set, add $gatewayAddress to it by hand")
+        }
+        # the gateway as [System.Uri] reads it, for the Windows test kit; $null when it can't
+        $gatewayUri = $null
+        if (-not $gatewayWhy) { $null = [System.Uri]::TryCreate($gatewayGateway, [System.UriKind]::Absolute, [ref]$gatewayUri) }
+        # The server entries, each gateway server's URL on $gatewayGateway; none for a
+        # gateway LibreChat can't use
+        $lcServers = @{}
+        foreach ($lcName in @($mcpServers.Keys)) {
+            $lcServer = $mcpServers[$lcName]
+            if ($lcServer.url.StartsWith("$gatewayOrigin/", 'Ordinal')) {  # a gateway server
+                if ($gatewayWhy) { continue }
+                $lcServer = $lcServer.Clone()
+                $lcServer.url = $gatewayGateway + $lcServer.url.Substring($gatewayOrigin.Length)
+            }
+            $lcServers[$lcName] = $lcServer
+        }
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers
         $librechatConfig = @{
-            mcpServers = $mcpServers
+            mcpServers = $lcServers
             interface = @{ mcpServers = @{ create = $false } }
         }
         if ($gatewayAllowed) { $librechatConfig.mcpSettings = @{ allowedAddresses = @($gatewayAddress) } }

@@ -416,7 +416,8 @@ def _windows() -> tuple[str, str]:
 def test_the_windows_librechat_file_has_the_python_writer_s_interface(tmp_path):
     want = f"interface = {_ps1(_python_doc(tmp_path, GATEWAY)['interface'])}"
     block, doc = _windows()
-    assert "mcpServers = $mcpServers" in doc and want in doc, block
+    assert "mcpServers = $lcServers" in doc and want in doc, block
+    assert "$lcServers = @{} foreach ($lcName in @($mcpServers.Keys)) {" in block
     text = (REPO / "setup-client-windows.ps1").read_text()
     assert "interface" not in _between(text, "$mcpConfig = @{", "}")
 
@@ -425,11 +426,11 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     tmp_path,
 ):
     """The address is read from the gateway URL the way the Python writer reads
-    it: the host from the URL's own text, lowercased, and its port from
-    [System.Uri], the scheme's when the URL has none; an IPv6 host is listed
-    bracketed. It is listed only for a hostname or an
-    address in LibreChat's accepted ranges; any other IP literal gets no
-    mcpSettings, as the Python writer gives it none."""
+    it: the host and port from the URL's own text, the host lowercased and the
+    port the scheme's when the URL has none; an IPv6 host is listed bracketed.
+    It is listed only for a hostname or an address in LibreChat's accepted
+    ranges; any other IP literal gets no mcpSettings, as the Python writer
+    gives it none."""
     settings = _python_doc(tmp_path, GATEWAY)["mcpSettings"]
     assert list(settings) == ["allowedAddresses"], settings
     for gateway in PUBLIC.values():
@@ -442,20 +443,22 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     table = doc.split(" if ($gatewayAllowed)")[0]  # the hashtable literal alone
     assert "mcpSettings" not in table, doc  # only when allowed
     for line in (
-        "$gatewayUri = [System.Uri]$gatewayUrl",
-        "$gatewayWritten = $gatewayAddress",
+        '$lcFloor = "' + FLOOR.format("{0}") + '"',
+        '$lcCant = "' + CANT.format("{0}", "{1}") + '"',
+        "$gatewayWritten = $gatewayHostPort.ToLowerInvariant()",
         "$lcCanonical = & $lcIPv4 $gatewayHost",
         '[Console]::Error.WriteLine("LibreChat reads $gatewayHost as $lcCanonical")',
-        '$gatewayAddress = if ($gatewayBracketed) '
-        '{ "[$($gatewayHost)]:$($gatewayUri.Port)" } '
-        'else { "$($gatewayHost):$($gatewayUri.Port)" }',
-        "$lcHost = $gatewayHost.ToLowerInvariant()",
-        "if ($lcHost -match "
+        '$gatewayAddress = "[$($gatewayHost)]:$gatewayPort"',
+        '$gatewayAddress = "$($gatewayHost):$gatewayPort"',
+        "if ($gatewayHost -match "
         r"'^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$') {",
         "elseif ($lcText -match "
         "'^(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$') {",
-        "$gatewayAllowed = $lcSchema -and $lcRuntime",
-        "$gatewayByHand = $lcRuntime -and -not $lcSchema",
+        "if ($lcSchema -and $lcRuntime) { return 'both' }",
+        "if ($lcRuntime) { return 'runtime' }",
+        "[Console]::Error.WriteLine(($lcFloor -f $gatewayAddress))",
+        "[Console]::Error.WriteLine(($lcCant -f $gatewayOrigin, $gatewayWhy))",
+        "$gatewayByHand = $gatewayAllowed -and $gatewayDotted",
         'if ($gatewayByHand) { [Console]::Error.WriteLine("'
         + BY_HAND
         + '$gatewaySaid") }',
@@ -482,10 +485,11 @@ def test_the_windows_librechat_branch_keeps_the_names_the_windows_test_kit_reads
 
 
 def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
-    """The Windows block's own lines, from the gateway URL to the hashtable it
-    writes, run under pwsh for `gateway`: the document, and its stderr."""
+    """The Windows block's own lines, from its first text constant to the
+    hashtable it writes, run under pwsh for `gateway`: the document, and its
+    stderr."""
     text = (REPO / "setup-client-windows.ps1").read_text()
-    start = "$gatewayUri = [System.Uri]$gatewayUrl"
+    start = '$lcFloor = "'
     block = _between(text, start, "$librechatConfig | ConvertTo-Json")
     script = tmp_path / "librechat.ps1"
     head = (

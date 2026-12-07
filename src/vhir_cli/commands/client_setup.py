@@ -3698,14 +3698,20 @@ _LIBRECHAT_POST_INSTALL = """\
 """
 
 # LibreChat's checks of an allowedAddresses entry, followed step for step: its
-# schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
-# runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
-# LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba. An entry is
-# written when both call the address private, and none when the runtime does not;
-# when only the runtime does, none is written and the examiner is told to allow it
-# by hand.
+# runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76 at
+# LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba, says whether an
+# address is private; the schema of LibreChat v0.8.6, the oldest LibreChat
+# supported (packages/data-provider/src/config.ts :86-:173 at
+# LibreChat-AI/LibreChat@566e20b613389600a7975fd8f7c1bffbe54f06c8), whether it may
+# be an entry: one it refuses stops LibreChat loading the whole file
+# (loadCustomConfig.js :112, :153-:156). An entry is written when both allow it,
+# none when the runtime calls the address public, and when only the runtime allows
+# it none is written and the examiner is told why.
 _LC_IPV4 = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", re.ASCII)
 _LC_EMBEDDED = re.compile(r"(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})")
+# v0.8.6's mapped form (config.ts :114): `new URL` gives a mapped host in hex, so
+# no entry can match it, and the line names that hex form
+_LC_MAPPED_DOTTED = re.compile(r"::ffff:\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", re.ASCII)
 LIBRECHAT_BY_HAND = (
     "LibreChat can't be set to allow this gateway address automatically,"
     " so allow it by hand: {address}"
@@ -3713,10 +3719,21 @@ LIBRECHAT_BY_HAND = (
 # allowedDomains is the examiner's own setting, never written here: when it is
 # set, LibreChat checks a server against it alone (domain.ts :328-:365)
 LIBRECHAT_DOMAINS = "If LibreChat's allowedDomains is set, add {address} to it by hand"
-# a gateway host the URL Standard's "IPv4 parser" reads as another address, or
-# refuses, as `new URL` does when LibreChat connects
+# a gateway host the URL Standard's "IPv4 parser" reads as another address, as
+# `new URL` does when LibreChat connects
 LIBRECHAT_READS = "LibreChat reads {written} as {canonical}"
-LIBRECHAT_INVALID = "LibreChat can't use {host} as written (not a valid address)"
+LIBRECHAT_FLOOR = (
+    "LibreChat doesn't accept {address} in mcpSettings.allowedAddresses, so it"
+    " isn't added: use a hostname that resolves to it."
+)
+# a gateway URL `new URL` refuses, or one no entry can be made from: nothing is
+# written for it, and the examiner is told why
+LIBRECHAT_CANT = "LibreChat can't use {url} as written: {reason}."
+LIBRECHAT_NOT_VALID = "{host} isn't a valid address"
+LIBRECHAT_NO_HOST = "there's no host"
+LIBRECHAT_OPEN_BRACKET = "the bracket isn't closed"
+LIBRECHAT_PORT_RANGE = "port {port} is out of range"
+LIBRECHAT_QUERY = "the gateway address can't carry a query or fragment"
 
 
 def _lc_private_ipv4(a: int, b: int, c: int) -> bool:
@@ -3883,41 +3900,112 @@ def _librechat_allows(host: str) -> bool | None:
     return _lc_private_ipv6(address)
 
 
-def _gateway_host_port(url: str) -> tuple[str, int, bool]:
-    """A gateway URL's host, lowercased and without brackets; its port (the
-    scheme's when it has none); and whether the host was bracketed. A
-    bracketed host is read from the URL's own text, as the Linux, macOS and
-    Windows writers read it, whatever urlparse makes of it: some Pythons
-    refuse one that isn't an IPv6 address. urlparse reads any other, and when
-    it refuses the URL (a port it can't read), the text is read instead."""
-    from urllib.parse import urlparse
+def _lc_floor_ipv6(value: str) -> bool:
+    """v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117): "::1", "::",
+    fc00::/7 by its text and fe80::/10 by its first word. Its mapped form
+    (:114-:115) is left out: `new URL` never gives a host in it."""
+    if value in ("::1", "::") or value.startswith(("fc", "fd")):
+        return True
+    first = value.split(":", 1)[0]
+    return bool(re.fullmatch("[0-9a-f]{1,4}", first)) and (
+        int(first, 16) & 0xFFC0 == 0xFE80
+    )
 
-    scheme, _, rest = url.partition("://")
+
+def _librechat_gateway(gateway: str) -> dict | str:
+    """A gateway URL as LibreChat's `new URL` reads it, from the URL's own text
+    as the Linux, macOS and Windows writers read it: its host, lowercased and
+    without brackets; its port (the scheme's when it has none); whether the
+    host is IPv6; and the gateway to write, an IPv6 host bracketed (sift-gateway
+    can give one without). A str instead says why it can't be used."""
+    scheme, sep, rest = gateway.partition("://")
+    if "?" in rest or "#" in rest:
+        return LIBRECHAT_QUERY
     default = 443 if scheme.lower() == "https" else 80
-    hostport = re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[2]
-
-    def number(port: str) -> int:
-        if port.isascii() and port.isdigit() and int(port):
-            return int(port)
-        return default
-
-    if hostport.startswith("["):
-        host, _, after = hostport[1:].partition("]")
-        return host.lower(), number(after[1:] if after.startswith(":") else ""), True
-    try:
-        u = urlparse(url)
-        return u.hostname or "localhost", u.port or default, False
-    except ValueError:
+    authority, slash, path = rest.partition("/")
+    user, at, hostport = authority.rpartition("@")
+    bracketed = ipv6 = hostport.startswith("[")
+    if bracketed:
+        host, closed, after = hostport[1:].partition("]")
+        if not closed:
+            return LIBRECHAT_OPEN_BRACKET
+        if after and not after.startswith(":"):
+            return LIBRECHAT_NOT_VALID.format(host=hostport.lower())
+        port = after[1:]
+    else:
         host, colon, port = hostport.rpartition(":")
         if not colon:
             host, port = hostport, ""
-        return host.lower() or "localhost", number(port), False
+        elif ":" in host:  # IPv6 without brackets
+            if port.isascii() and port.isdigit() and _whatwg_ipv6(host):
+                ipv6 = True
+            elif _whatwg_ipv6(hostport):  # no port
+                host, port, ipv6 = hostport, "", True
+    if port and not (port.isascii() and port.isdigit()):
+        return LIBRECHAT_NOT_VALID.format(host=hostport.lower())
+    number = int(port) if port else default
+    if not 1 <= number <= 65535:  # normalizePort, config.ts :125-:132
+        return LIBRECHAT_PORT_RANGE.format(port=port)
+    written = host
+    host = host.lower()
+    if ipv6:
+        if not host:
+            return LIBRECHAT_NO_HOST
+        # the URL Standard's IPv6 parser takes no zone ("%")
+        if "%" in host or _whatwg_ipv6(host) is None:
+            return LIBRECHAT_NOT_VALID.format(host=host)
+    elif _whatwg_ends_in_a_number(host):
+        if _whatwg_ipv4(host) is None:
+            return LIBRECHAT_NOT_VALID.format(host=host)
+    elif ":" in host:
+        return LIBRECHAT_NOT_VALID.format(host=host)
+    elif not host.removesuffix("."):
+        return LIBRECHAT_NO_HOST
+    if ipv6 and not bracketed:
+        hostport = f"[{written}]:{port}" if port else f"[{written}]"
+    out = f"{scheme}{sep}{user}{at}{hostport}{slash}{path}"
+    return {
+        "host": host,
+        "port": number,
+        "ipv6": ipv6,
+        "gateway": out,
+        "written": hostport.lower(),
+    }
 
 
-def _whatwg_ipv6_valid(host: str) -> bool:
-    """Whether a bracketed host is an IPv6 address by the URL Standard's IPv6
-    parser, the zone cut off at "%" first as _lc_private_ipv6 cuts it."""
-    return _whatwg_ipv6(host.split("%", 1)[0]) is not None
+def _librechat_entry(parts: dict, addresses: list[str]) -> list[str]:
+    """Add the gateway's allowedAddresses entry to `addresses` when LibreChat's
+    runtime and v0.8.6's schema both allow it; the lines for the examiner."""
+    host, port, written = parts["host"], parts["port"], parts["written"]
+    notes: list[str] = []
+    dotted = False  # a name ending in a dot: listed without it, and said
+    if parts["ipv6"]:
+        address = f"[{host}]:{port}"  # the entry's text, as v0.8.6 checks it
+        runtime = _lc_private_ipv6(host) in (True, None)
+        allowed = runtime and _lc_floor_ipv6(host)
+        if runtime and not allowed:
+            if _LC_MAPPED_DOTTED.fullmatch(host):  # as `new URL` gives it
+                address = f"[{_whatwg_ipv6(host)[0]}]:{port}"
+            notes.append(LIBRECHAT_FLOOR.format(address=address))
+    else:
+        if _whatwg_ends_in_a_number(host):  # IPv4, as `new URL` reads it
+            canonical = _whatwg_ipv4(host) or host
+            if canonical != host.removesuffix("."):
+                notes.append(LIBRECHAT_READS.format(written=host, canonical=canonical))
+        else:  # a name, as LibreChat's runtime matches it
+            canonical = host
+            if canonical.endswith("."):  # an exact match (allowedAddresses.ts :142)
+                dotted, canonical = True, canonical[:-1]
+            canonical = canonical.removeprefix("www.")  # domain.ts :245
+        address = f"{canonical}:{port}"
+        allowed = bool(_librechat_allows(canonical))
+    if allowed and address not in addresses:
+        addresses.append(address)
+    if allowed and dotted:
+        shown = address if address == written else f"{address} (you wrote {written})"
+        notes.append(LIBRECHAT_BY_HAND.format(address=shown))
+    notes.append(LIBRECHAT_DOMAINS.format(address=address))
+    return notes
 
 
 def _write_librechat_yaml(path: Path, servers: dict) -> None:
@@ -3928,51 +4016,27 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
     for name, info in servers.items():
         if "url" not in info:  # stdio entries aren't for LibreChat
             continue
+        url = info["url"]
         if name not in _INTERNET_MCPS:
-            host, port, bracketed = _gateway_host_port(info["url"])
-            written = f"[{host}]:{port}" if bracketed else f"{host}:{port}"
             notes: list[str] = []
-            dotted = False  # a name ending in a dot: listed without it, and said
-            if bracketed:
-                canonical: str | None = host
-                if not _whatwg_ipv6_valid(host):  # `new URL` refuses the URL
-                    canonical = None
-                    notes.append(LIBRECHAT_INVALID.format(host=host))
-            elif _whatwg_ends_in_a_number(host):  # IPv4, as `new URL` reads it
-                canonical = _whatwg_ipv4(host)
-                if canonical is None:
-                    notes.append(LIBRECHAT_INVALID.format(host=host))
-                elif canonical != (host[:-1] if host.endswith(".") else host):
-                    read = LIBRECHAT_READS.format(written=host, canonical=canonical)
-                    notes.append(read)
-            else:  # a name, as LibreChat's runtime matches it
-                canonical = host
-                if canonical.endswith("."):  # an exact match (allowedAddresses.ts :142)
-                    dotted, canonical = True, canonical[:-1]
-                if canonical.startswith("www."):  # domain.ts :245
-                    canonical = canonical[4:]
-            # no canonical form: `new URL` refuses the gateway URL, so no entry
-            allowed = _librechat_allows(canonical) if canonical else False
-            address = written
-            if canonical and bracketed:
-                address = f"[{canonical}]:{port}"
-            elif canonical:
-                address = f"{canonical}:{port}"
-            if allowed and address not in addresses:
-                addresses.append(address)
-            if allowed is None or (allowed and dotted):
-                shown = address
-                if address != written:
-                    shown = f"{address} (you wrote {written})"
-                notes.append(LIBRECHAT_BY_HAND.format(address=shown))
-            notes.append(LIBRECHAT_DOMAINS.format(address=address))
+            # the gateway: the server URL up to its path ("/mcp/<name>", "/mcp")
+            scheme, sep, rest = url.partition("://")
+            gateway = f"{scheme}{sep}{rest.partition('/')[0]}"
+            parts = _librechat_gateway(gateway)
+            if isinstance(parts, str):  # nothing is written for it
+                notes.append(LIBRECHAT_CANT.format(url=gateway, reason=parts))
+            else:
+                url = parts["gateway"] + url[len(gateway) :]
+                notes = _librechat_entry(parts, addresses)
             for note in notes:
                 if note not in said:
                     said.append(note)
                     print(note, file=sys.stderr)
+            if isinstance(parts, str):
+                continue
         lines.append(f"  {name}:")
         lines.append(f'    type: "{info["type"]}"')
-        lines.append(f'    url: "{info["url"]}"')
+        lines.append(f'    url: "{url}"')
         lines.append("    requiresOAuth: false")
         headers = info.get("headers")
         if headers:

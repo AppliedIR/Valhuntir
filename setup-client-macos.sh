@@ -526,29 +526,26 @@ case "$CLIENT" in
         CONFIG_FILE="$DEPLOY_DIR/librechat_mcp.yaml"
         # LibreChat blocks private addresses by default: allow the gateway's
         # host:port, as vhir setup client does (IPv6 bracketed, no port: the scheme's)
-        GW_SCHEME=$(printf '%s' "${GATEWAY_URL%%://*}" | tr '[:upper:]' '[:lower:]')
-        GW_HOSTPORT="${GATEWAY_URL#*://}"
-        GW_HOSTPORT="${GW_HOSTPORT%%/*}"
-        GW_HOSTPORT="${GW_HOSTPORT##*@}"
-        GW_BRACKETED=no
-        case "$GW_HOSTPORT" in
-            \[*) GW_BRACKETED=yes; GW_HOST="${GW_HOSTPORT%%]*}"; GW_HOST="${GW_HOST#\[}"
-                GW_PORT="${GW_HOSTPORT#*]}"; GW_PORT="${GW_PORT#:}" ;;
-            *:*) GW_HOST="${GW_HOSTPORT%:*}"; GW_PORT="${GW_HOSTPORT##*:}" ;;
-            *) GW_HOST="$GW_HOSTPORT"; GW_PORT="" ;;
-        esac
-        if [[ -z "$GW_HOST" && "$GW_BRACKETED" == no ]]; then GW_HOST=localhost; fi  # "[]": none
-        GW_HOST=$(printf '%s' "$GW_HOST" | tr '[:upper:]' '[:lower:]')
-        if [[ -z "$GW_PORT" ]]; then
-            if [[ "$GW_SCHEME" == "https" ]]; then GW_PORT=443; else GW_PORT=80; fi
-        fi
         # LibreChat's checks of an allowedAddresses entry, followed step for step: its
-        # schema, packages/data-provider/src/config.ts :312-:385 and :447-:456, and its
-        # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76,
-        # LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba. An entry is
-        # written when both call the address private, and none when the runtime does not;
-        # when only the runtime does, none is written and the examiner is told to allow
-        # it by hand.
+        # runtime, packages/api/src/auth/ip.ts :22-:161 and allowedAddresses.ts :55-:76
+        # at LibreChat-AI/LibreChat@bb99552a252732dc4f50f37eff037982c0a7e0ba, says
+        # whether an address is private; the schema of LibreChat v0.8.6, the oldest
+        # LibreChat supported (packages/data-provider/src/config.ts :86-:173 at
+        # LibreChat-AI/LibreChat@566e20b613389600a7975fd8f7c1bffbe54f06c8), whether it
+        # may be an entry: one it refuses stops LibreChat loading the whole file
+        # (loadCustomConfig.js :112, :153-:156). An entry is written when both allow it,
+        # none when the runtime calls the address public, and when only the runtime
+        # allows it none is written and the examiner is told why.
+        LC_FLOOR="LibreChat doesn't accept %s in mcpSettings.allowedAddresses, so it isn't added: use a hostname that resolves to it.\n"
+        # a gateway URL `new URL` refuses, or one no entry can be made from: nothing
+        # is written for it, and the examiner is told why
+        LC_CANT="LibreChat can't use %s as written: %s.\n"
+        LC_NOT_VALID="%s isn't a valid address"
+        LC_NO_HOST="there's no host"
+        LC_OPEN_BRACKET="the bracket isn't closed"
+        LC_PORT_RANGE="port %s is out of range"
+        LC_QUERY="the gateway address can't carry a query or fragment"
+        lc_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
         lc_private_ipv4() {  # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
             (( $1 == 0 || $1 == 10 || $1 == 127 || ($1 == 169 && $2 == 254) \
                 || ($1 == 172 && $2 >= 16 && $2 <= 31) || ($1 == 192 && $2 == 168) \
@@ -747,76 +744,209 @@ case "$CLIENT" in
             if (( runtime == 0 && schema != 0 )); then return 2; fi
             return $(( schema || runtime ))
         }
-        # the address as written, then as LibreChat reads it: an IPv4 host as `new URL`
-        # parses it; a name with "www." off (domain.ts :245) and a trailing dot off (an
-        # exact match, allowedAddresses.ts :142), which is listed without it and said
-        if [[ "$GW_BRACKETED" == yes ]]; then
-            GW_WRITTEN="[$GW_HOST]:$GW_PORT"
-        else
-            GW_WRITTEN="$GW_HOST:$GW_PORT"
-        fi
-        GW_ADDRESS="$GW_WRITTEN"
-        GW_DOTTED=no
-        GW_PARSED=yes
-        if [[ "$GW_BRACKETED" == yes ]]; then
-            # an IPv6 address by the URL Standard's parser (the zone cut off, as
-            # lc_private_ipv6 cuts it), or `new URL` refuses the gateway URL
-            if ! lc_whatwg_ipv6 "${GW_HOST%%\%*}"; then
-                GW_PARSED=no
-                echo "LibreChat can't use $GW_HOST as written (not a valid address)" >&2
+        # v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117 at 566e20b6):
+        # "::1", "::", fc00::/7 by its text and fe80::/10 by its first word. Its
+        # mapped form (:114-:115) is left out: `new URL` never gives a host in it.
+        lc_floor_ipv6() {
+            local first="${1%%:*}"
+            if [[ "$1" == "::1" || "$1" == "::" || "$1" == fc* || "$1" == fd* ]]; then
+                return 0
             fi
-        elif [[ "$GW_HOST" != *:* ]] && lc_ends_in_a_number "$GW_HOST"; then
-            if lc_whatwg_ipv4 "$GW_HOST"; then
-                if [[ "$GW_IPV4" != "${GW_HOST%.}" ]]; then
-                    echo "LibreChat reads $GW_HOST as $GW_IPV4" >&2
+            [[ "$first" =~ ^[0-9a-f]{1,4}$ ]] && (( (16#$first & 0xffc0) == 0xfe80 ))
+        }
+        # The gateway URL as LibreChat's `new URL` reads it, from the URL's own text
+        # as the Python writer reads it. GW_WHY says why it can't be used; else
+        # GW_HOST (lowercased, no brackets), GW_PORT (the scheme's when it has none)
+        # and GW_GATEWAY, the gateway to write, an IPv6 host bracketed (sift-gateway
+        # can give one without)
+        GW_SCHEME="${GATEWAY_URL%%://*}"
+        GW_AUTHORITY="${GATEWAY_URL#*://}"
+        GW_AUTHORITY="${GW_AUTHORITY%%/*}"
+        GW_ORIGIN="$GW_SCHEME://$GW_AUTHORITY"
+        GW_HOSTPORT="${GW_AUTHORITY##*@}"
+        GW_USER="${GW_AUTHORITY%"$GW_HOSTPORT"}"
+        GW_WHY=""
+        GW_BRACKETED=no
+        GW_IPV6_HOST=no
+        GW_HOST=""
+        GW_PORT_TEXT=""
+        case "$GW_AUTHORITY" in
+            *\?*|*#*) GW_WHY="$LC_QUERY" ;;
+            *)
+                case "$GW_HOSTPORT" in
+                    \[*)
+                        GW_BRACKETED=yes
+                        GW_IPV6_HOST=yes
+                        if [[ "$GW_HOSTPORT" != *"]"* ]]; then
+                            GW_WHY="$LC_OPEN_BRACKET"
+                        else
+                            GW_HOST="${GW_HOSTPORT#\[}"
+                            GW_HOST="${GW_HOST%%]*}"
+                            GW_PORT_TEXT="${GW_HOSTPORT#*]}"
+                            if [[ -n "$GW_PORT_TEXT" && "$GW_PORT_TEXT" != :* ]]; then
+                                printf -v GW_WHY "$LC_NOT_VALID" "$(lc_lower "$GW_HOSTPORT")"
+                            fi
+                            GW_PORT_TEXT="${GW_PORT_TEXT#:}"
+                        fi ;;
+                    *:*)
+                        GW_HOST="${GW_HOSTPORT%:*}"
+                        GW_PORT_TEXT="${GW_HOSTPORT##*:}"
+                        if [[ "$GW_HOST" == *:* ]]; then  # IPv6 without brackets
+                            if [[ "$GW_PORT_TEXT" =~ ^[0-9]+$ ]] \
+                                    && lc_whatwg_ipv6 "$(lc_lower "$GW_HOST")"; then
+                                GW_IPV6_HOST=yes
+                            elif lc_whatwg_ipv6 "$(lc_lower "$GW_HOSTPORT")"; then  # no port
+                                GW_HOST="$GW_HOSTPORT"
+                                GW_PORT_TEXT=""
+                                GW_IPV6_HOST=yes
+                            fi
+                        fi ;;
+                    *) GW_HOST="$GW_HOSTPORT" ;;
+                esac ;;
+        esac
+        if [[ -z "$GW_WHY" && -n "$GW_PORT_TEXT" && ! "$GW_PORT_TEXT" =~ ^[0-9]+$ ]]; then
+            printf -v GW_WHY "$LC_NOT_VALID" "$(lc_lower "$GW_HOSTPORT")"
+        fi
+        if [[ -z "$GW_WHY" ]]; then  # normalizePort, config.ts :125-:132
+            GW_PORT="$GW_PORT_TEXT"
+            if [[ -z "$GW_PORT" ]]; then
+                GW_PORT=80
+                if [[ "$(lc_lower "$GW_SCHEME")" == https ]]; then GW_PORT=443; fi
+            fi
+            while [[ "$GW_PORT" == 0?* ]]; do GW_PORT="${GW_PORT:1}"; done
+            if (( ${#GW_PORT} > 5 || 10#$GW_PORT < 1 || 10#$GW_PORT > 65535 )); then
+                printf -v GW_WHY "$LC_PORT_RANGE" "$GW_PORT_TEXT"
+            fi
+        fi
+        if [[ -z "$GW_WHY" ]]; then
+            GW_WRITTEN_HOST="$GW_HOST"
+            GW_HOST=$(lc_lower "$GW_HOST")
+            if [[ "$GW_IPV6_HOST" == yes ]]; then
+                # the URL Standard's IPv6 parser takes no zone ("%")
+                if [[ -z "$GW_HOST" ]]; then
+                    GW_WHY="$LC_NO_HOST"
+                elif [[ "$GW_HOST" == *%* ]] || ! lc_whatwg_ipv6 "$GW_HOST"; then
+                    printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
                 fi
-                GW_HOST="$GW_IPV4"
-                GW_ADDRESS="$GW_HOST:$GW_PORT"
+            elif lc_ends_in_a_number "$GW_HOST"; then
+                if ! lc_whatwg_ipv4 "$GW_HOST"; then
+                    printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
+                fi
+            elif [[ "$GW_HOST" == *:* ]]; then
+                printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
+            elif [[ -z "${GW_HOST%.}" ]]; then
+                GW_WHY="$LC_NO_HOST"
+            fi
+        fi
+        GW_GATEWAY="$GW_ORIGIN"
+        GW_ALLOWED=no
+        if [[ -n "$GW_WHY" ]]; then
+            # shellcheck disable=SC2059  # the format is LC_CANT's own text
+            printf "$LC_CANT" "$GW_ORIGIN" "$GW_WHY" >&2
+        else
+            if [[ "$GW_IPV6_HOST" == yes && "$GW_BRACKETED" == no ]]; then
+                GW_HOSTPORT="[$GW_WRITTEN_HOST]${GW_PORT_TEXT:+:$GW_PORT_TEXT}"
+            fi
+            GW_GATEWAY="$GW_SCHEME://$GW_USER$GW_HOSTPORT"
+            GW_WRITTEN=$(lc_lower "$GW_HOSTPORT")
+            # the address as LibreChat reads it: an IPv4 host as `new URL` parses it;
+            # a name with "www." off (domain.ts :245) and a trailing dot off (an exact
+            # match, allowedAddresses.ts :142), which is listed without it and said
+            GW_DOTTED=no
+            if [[ "$GW_IPV6_HOST" == yes ]]; then
+                GW_ADDRESS="[$GW_HOST]:$GW_PORT"  # the entry's text, as v0.8.6 checks it
+                GW_RESULT=0
+                lc_private_ipv6 "$GW_HOST" || GW_RESULT=$?
+                if (( GW_RESULT != 1 )); then  # the runtime calls it private
+                    if lc_floor_ipv6 "$GW_HOST"; then
+                        GW_ALLOWED=yes
+                    else
+                        GW_MAPPED='^::ffff:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
+                        if [[ "$GW_HOST" =~ $GW_MAPPED ]] && lc_whatwg_ipv6 "$GW_HOST"; then
+                            GW_ADDRESS="[$GW_IPV6]:$GW_PORT"  # as `new URL` gives it
+                        fi
+                        # shellcheck disable=SC2059  # the format is LC_FLOOR's own text
+                        printf "$LC_FLOOR" "$GW_ADDRESS" >&2
+                    fi
+                fi
             else
-                GW_PARSED=no
-                echo "LibreChat can't use $GW_HOST as written (not a valid address)" >&2
+                if lc_ends_in_a_number "$GW_HOST" && lc_whatwg_ipv4 "$GW_HOST"; then
+                    if [[ "$GW_IPV4" != "${GW_HOST%.}" ]]; then
+                        echo "LibreChat reads $GW_HOST as $GW_IPV4" >&2
+                    fi
+                    GW_HOST="$GW_IPV4"
+                else  # a name, as LibreChat's runtime matches it
+                    if [[ "$GW_HOST" == *. ]]; then
+                        GW_DOTTED=yes
+                        GW_HOST="${GW_HOST%.}"
+                    fi
+                    GW_HOST="${GW_HOST#www.}"
+                fi
+                GW_ADDRESS="$GW_HOST:$GW_PORT"
+                # the address lowercased as config.ts :407 and allowedAddresses.ts :67
+                # do: a hostname, or an IP literal LibreChat's checks call private
+                GW_ALLOWED=yes  # a hostname: LibreChat checks what it resolves to
+                GW_V4='^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$'
+                if [[ "$GW_HOST" =~ $GW_V4 ]]; then
+                    GW_ALLOWED=no
+                    if lc_private_ipv4 $(( 10#${BASH_REMATCH[1]} )) \
+                            $(( 10#${BASH_REMATCH[2]} )) $(( 10#${BASH_REMATCH[3]} )); then
+                        GW_ALLOWED=yes
+                    fi
+                fi
             fi
-        elif [[ "$GW_HOST" != *:* ]]; then
-            if [[ "$GW_HOST" == *. ]]; then
-                GW_DOTTED=yes
-                GW_HOST="${GW_HOST%.}"
+            if [[ "$GW_ALLOWED" == yes && "$GW_DOTTED" == yes ]]; then
+                GW_SHOWN="$GW_ADDRESS"
+                if [[ "$GW_ADDRESS" != "$GW_WRITTEN" ]]; then
+                    GW_SHOWN="$GW_ADDRESS (you wrote $GW_WRITTEN)"
+                fi
+                echo "LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $GW_SHOWN" >&2
             fi
-            GW_HOST="${GW_HOST#www.}"
-            GW_ADDRESS="$GW_HOST:$GW_PORT"
+            # allowedDomains is the examiner's own setting, never written here: when it
+            # is set, LibreChat checks a server against it alone (domain.ts :328-:365)
+            echo "If LibreChat's allowedDomains is set, add $GW_ADDRESS to it by hand" >&2
         fi
-        # the address lowercased as config.ts :407 and allowedAddresses.ts :67 do: a
-        # hostname, or an IP literal LibreChat's checks call private
-        GW_ALLOWED=yes  # a hostname: LibreChat checks what it resolves to
-        GW_BY_HAND=no
-        GW_V4='^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$'
-        if [[ "$GW_PARSED" == no ]]; then
-            GW_ALLOWED=no  # `new URL` refuses the gateway URL
-        elif [[ "$GW_HOST" =~ $GW_V4 ]]; then
-            GW_ALLOWED=no
-            if lc_private_ipv4 $(( 10#${BASH_REMATCH[1]} )) $(( 10#${BASH_REMATCH[2]} )) \
-                    $(( 10#${BASH_REMATCH[3]} )); then
-                GW_ALLOWED=yes
+        # The server entries, each gateway server's URL on GW_GATEWAY; none for a
+        # gateway LibreChat can't use. An entry is one of MCP_ENTRIES's items, split
+        # at the commas outside braces and strings.
+        GW_FROM="\"$GW_ORIGIN/"
+        GW_TO="\"$GW_GATEWAY/"
+        GW_ENTRIES=""
+        GW_ITEM=""
+        GW_DEPTH=0
+        GW_QUOTED=no
+        GW_I=0
+        while (( GW_I <= ${#MCP_ENTRIES} )); do
+            GW_C="${MCP_ENTRIES:GW_I:1}"
+            GW_I=$(( GW_I + 1 ))
+            if [[ -z "$GW_C" || ( "$GW_C" == , && $GW_DEPTH == 0 && "$GW_QUOTED" == no ) ]]
+            then
+                if [[ "$GW_ITEM" == *"$GW_FROM"* ]]; then  # a gateway server
+                    if [[ -n "$GW_WHY" ]]; then GW_ITEM=""; fi
+                    GW_ITEM=${GW_ITEM//"$GW_FROM"/"$GW_TO"}
+                fi
+                if [[ -n "${GW_ITEM//[[:space:]]/}" ]]; then
+                    GW_ENTRIES="${GW_ENTRIES:+$GW_ENTRIES,}$GW_ITEM"
+                fi
+                GW_ITEM=""
+                continue
             fi
-        elif [[ "$GW_HOST" == *:* ]]; then
-            GW_RESULT=0
-            lc_private_ipv6 "$GW_HOST" || GW_RESULT=$?
-            case "$GW_RESULT" in
-                0) GW_ALLOWED=yes ;;
-                2) GW_ALLOWED=no; GW_BY_HAND=yes ;;
-                *) GW_ALLOWED=no ;;
-            esac
-        fi
-        if [[ "$GW_ALLOWED" == yes && "$GW_DOTTED" == yes ]]; then GW_BY_HAND=yes; fi
-        if [[ "$GW_BY_HAND" == yes ]]; then
-            GW_SHOWN="$GW_ADDRESS"
-            if [[ "$GW_ADDRESS" != "$GW_WRITTEN" ]]; then
-                GW_SHOWN="$GW_ADDRESS (you wrote $GW_WRITTEN)"
+            GW_ITEM="$GW_ITEM$GW_C"
+            if [[ "$GW_QUOTED" == yes ]]; then
+                if [[ "$GW_C" == "\\" ]]; then
+                    GW_ITEM="$GW_ITEM${MCP_ENTRIES:GW_I:1}"
+                    GW_I=$(( GW_I + 1 ))
+                elif [[ "$GW_C" == '"' ]]; then
+                    GW_QUOTED=no
+                fi
+            elif [[ "$GW_C" == '"' ]]; then
+                GW_QUOTED=yes
+            elif [[ "$GW_C" == "{" ]]; then
+                GW_DEPTH=$(( GW_DEPTH + 1 ))
+            elif [[ "$GW_C" == "}" ]]; then
+                GW_DEPTH=$(( GW_DEPTH - 1 ))
             fi
-            echo "LibreChat can't be set to allow this gateway address automatically, so allow it by hand: $GW_SHOWN" >&2
-        fi
-        # allowedDomains is the examiner's own setting, never written here: when it is
-        # set, LibreChat checks a server against it alone (domain.ts :328-:365)
-        echo "If LibreChat's allowedDomains is set, add $GW_ADDRESS to it by hand" >&2
+        done
         GW_SETTINGS=""
         if [[ "$GW_ALLOWED" == yes ]]; then
             GW_SETTINGS=",
@@ -826,7 +956,7 @@ case "$CLIENT" in
         # users can't add their own MCP servers
         LIBRECHAT_JSON="{
   \"mcpServers\": {
-$MCP_ENTRIES
+$GW_ENTRIES
   },
   \"interface\": {\"mcpServers\": {\"create\": false}}$GW_SETTINGS
 }"
