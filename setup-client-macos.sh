@@ -746,7 +746,9 @@ case "$CLIENT" in
         }
         # v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117 at 566e20b6):
         # "::1", "::", fc00::/7 by its text and fe80::/10 by its first word. Its
-        # mapped form (:114-:115) is left out: `new URL` never gives a host in it.
+        # mapped form (:114-:115) is left out: whether v0.8.6's runtime matches a
+        # dotted one to the hex host `new URL` gives isn't read here, so no mapped
+        # address is listed, and the line names the hex form.
         lc_floor_ipv6() {
             local first="${1%%:*}"
             if [[ "$1" == "::1" || "$1" == "::" || "$1" == fc* || "$1" == fd* ]]; then
@@ -834,7 +836,7 @@ case "$CLIENT" in
                 fi
             elif [[ "$GW_HOST" == *:* ]]; then
                 printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
-            elif [[ -z "${GW_HOST%.}" ]]; then
+            elif GW_NAME="${GW_HOST%.}"; [[ -z "${GW_NAME#www.}" ]]; then  # the name LibreChat matches
                 GW_WHY="$LC_NO_HOST"
             fi
         fi

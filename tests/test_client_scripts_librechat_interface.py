@@ -171,6 +171,8 @@ SPELLINGS = {
     "port past 65535": ("https://sift.lab:99999", "dropped"),
     "unclosed bracket": ("https://[fd00::5:4508", "dropped"),
     "a lone dot": ("https://.:4508", "dropped"),
+    # the name LibreChat matches, without "www." and the trailing dot, is empty
+    "www. and a dot": ("https://www..:4508", "dropped"),
     "query": ("https://gw.local:4508?x", "dropped"),
     "fragment": ("https://gw.local:4508#x", "dropped"),
     # an IPv6 host without brackets, as sift-gateway's join reply can give it:
@@ -230,6 +232,7 @@ READ = {
         "https://[fd00::5:4508", "the bracket isn't closed"
     ),
     "https://.:4508": CANT.format("https://.:4508", "there's no host"),
+    "https://www..:4508": CANT.format("https://www..:4508", "there's no host"),
     "https://gw.local:4508?x": CANT.format(
         "https://gw.local:4508?x",
         "the gateway address can't carry a query or fragment",

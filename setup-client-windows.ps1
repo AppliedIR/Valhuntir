@@ -581,7 +581,9 @@ switch ($clientType) {
         }
         # v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117 at 566e20b6):
         # "::1", "::", fc00::/7 by its text and fe80::/10 by its first word. Its mapped
-        # form (:114-:115) is left out: `new URL` never gives a host in it.
+        # form (:114-:115) is left out: whether v0.8.6's runtime matches a dotted one
+        # to the hex host `new URL` gives isn't read here, so no mapped address is
+        # listed, and the line names the hex form.
         $lcFloorIPv6 = {
             param($value)
             if ($value -ceq '::1' -or $value -ceq '::' -or $value.StartsWith('fc', 'Ordinal') -or $value.StartsWith('fd', 'Ordinal')) { return $true }
@@ -664,7 +666,7 @@ switch ($clientType) {
                 if ($null -eq (& $lcIPv4 $gatewayHost)) { $gatewayWhy = $lcNotValid -f $gatewayHost }
             } elseif ($gatewayHost.Contains(':')) {
                 $gatewayWhy = $lcNotValid -f $gatewayHost
-            } elseif ($gatewayHost -ceq '' -or $gatewayHost -ceq '.') {
+            } elseif (($gatewayHost -creplace '\.\z', '' -creplace '\Awww\.', '') -ceq '') {  # the name LibreChat matches
                 $gatewayWhy = $lcNoHost
             }
         }

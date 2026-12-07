@@ -3709,8 +3709,10 @@ _LIBRECHAT_POST_INSTALL = """\
 # it none is written and the examiner is told why.
 _LC_IPV4 = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})", re.ASCII)
 _LC_EMBEDDED = re.compile(r"(?:::ffff:(?:0:)?|::)([0-9a-f]{1,4}):([0-9a-f]{1,4})")
-# v0.8.6's mapped form (config.ts :114): `new URL` gives a mapped host in hex, so
-# no entry can match it, and the line names that hex form
+# a mapped address written with a dotted end: v0.8.6's schema takes that text
+# (config.ts :114-:115), but whether v0.8.6's runtime matches it to the hex host
+# `new URL` gives isn't read here, so no mapped address is listed, and the line
+# names the hex form
 _LC_MAPPED_DOTTED = re.compile(r"::ffff:\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", re.ASCII)
 LIBRECHAT_BY_HAND = (
     "LibreChat can't be set to allow this gateway address automatically,"
@@ -3903,7 +3905,7 @@ def _librechat_allows(host: str) -> bool | None:
 def _lc_floor_ipv6(value: str) -> bool:
     """v0.8.6's schema on an IPv6 entry's text (config.ts :103-:117): "::1", "::",
     fc00::/7 by its text and fe80::/10 by its first word. Its mapped form
-    (:114-:115) is left out: `new URL` never gives a host in it."""
+    (:114-:115) is left out: no mapped address is listed (_LC_MAPPED_DOTTED)."""
     if value in ("::1", "::") or value.startswith(("fc", "fd")):
         return True
     first = value.split(":", 1)[0]
@@ -3959,7 +3961,7 @@ def _librechat_gateway(gateway: str) -> dict | str:
             return LIBRECHAT_NOT_VALID.format(host=host)
     elif ":" in host:
         return LIBRECHAT_NOT_VALID.format(host=host)
-    elif not host.removesuffix("."):
+    elif not host.removesuffix(".").removeprefix("www."):  # the name LibreChat matches
         return LIBRECHAT_NO_HOST
     if ipv6 and not bracketed:
         hostport = f"[{written}]:{port}" if port else f"[{written}]"
