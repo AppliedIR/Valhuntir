@@ -13,8 +13,9 @@ read from its text. No other client's file gets either.
 
 One table of gateways, each as written, runs through every writer that can
 run here (Python, the Linux and macOS blocks, and the Windows block under
-pwsh) and expects the same thing of each: an allowedAddresses entry, none, or
-none and one line telling the examiner to allow the address by hand.
+pwsh) and expects the same thing of each: an allowedAddresses entry; none; none
+and one line saying why; or, for a gateway URL LibreChat can't use, no server
+URL and no entry, only the line saying why.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ PUBLIC = {
     "IPv4-mapped public": "https://[::ffff:8.8.8.8]:4508",
     "IPv4 below 224": "https://223.255.255.254:4508",
 }
-# LibreChat's accepted address ranges (packages/data-provider/src/config.ts):
+# LibreChat's accepted address ranges (packages/data-provider/src/config.ts at
+# LibreChat v0.8.6, LibreChat-AI/LibreChat@566e20b613389600a7975fd8f7c1bffbe54f06c8):
 # one address inside each, the public ones as controls
 ALLOWED = {
     "private IPv4": GATEWAY,
@@ -58,7 +60,6 @@ ALLOWED = {
     "IPv4 192.0.0/24": "https://192.0.0.8:4508",
     "IPv4 0/8": "https://0.0.0.5:4508",
     "IPv4 224 and above": "https://224.0.0.5:4508",
-    "IPv4-mapped private": "https://[::ffff:10.0.0.5]:4508",
     "ULA IPv6": "https://[FD00::5]:4508",
     "loopback IPv6": "https://[::1]:4508",
     "unspecified IPv6": "https://[::]:4508",
@@ -75,44 +76,60 @@ BY_HAND = (
     " so allow it by hand: "
 )
 DOMAINS = "If LibreChat's allowedDomains is set, add "  # domain.ts :328-:365
-# Each gateway as written, and what every writer does with it, by LibreChat's
-# schema (packages/data-provider/src/config.ts) and runtime (packages/api/src/
-# auth/ip.ts) at LibreChat-AI/LibreChat@bb99552a: "entry" when both call the
-# address private, "none" when the runtime doesn't, "by hand" (no entry, and the
-# line) when only the runtime does.
+# an address LibreChat v0.8.6's schema refuses: an entry for it would stop
+# LibreChat loading the file (loadCustomConfig.js :112, :153-:156)
+FLOOR = (
+    "LibreChat doesn't accept {} in mcpSettings.allowedAddresses, so it isn't"
+    " added: use a hostname that resolves to it."
+)
+# a gateway URL nothing can be written from: the URL as given, and why
+CANT = "LibreChat can't use {} as written: {}."
+# Each gateway as written, and what every writer does with it. LibreChat's
+# runtime (packages/api/src/auth/ip.ts at LibreChat-AI/LibreChat@bb99552a)
+# decides whether the address is private, and the schema of LibreChat v0.8.6,
+# the oldest LibreChat supported (config.ts :86-:173 at 566e20b6), whether it
+# may be an entry. "entry" when both allow it; "none" when the runtime calls it
+# public; "refused" (no entry, and the FLOOR line) when only the runtime allows
+# it; "dropped" when the gateway URL can't be used as written: no server URL,
+# no entry, only the CANT line. "by hand": no entry, and the line.
 SPELLINGS = {
-    "::1": ("https://[::1]:4508", "entry"),  # config.ts :371, ip.ts :152
-    "loopback written out": ("https://[0:0:0:0:0:0:0:1]:4508", "entry"),
-    "::": ("https://[::]:4508", "entry"),
-    "mapped, dotted": ("https://[::ffff:10.0.0.5]:4508", "entry"),  # :380, :138
-    "mapped, hex": ("https://[::ffff:a00:5]:4508", "entry"),
+    "::1": ("https://[::1]:4508", "entry"),  # v0.8.6 config.ts :105
+    # v0.8.6 reads the address's text: only "::1" is loopback (:105, :116)
+    "loopback written out": ("https://[0:0:0:0:0:0:0:1]:4508", "refused"),
+    "::": ("https://[::]:4508", "entry"),  # :105
+    # mapped: v0.8.6 takes only the dotted text (:114-:115), and `new URL` gives
+    # the host in hex: no mapped address gets an entry
+    "mapped, dotted": ("https://[::ffff:10.0.0.5]:4508", "refused"),
+    "mapped, hex": ("https://[::ffff:a00:5]:4508", "refused"),
     "mapped public": ("https://[::ffff:8.8.8.8]:4508", "none"),
-    "translated": ("https://[::ffff:0:10.0.0.5]:4508", "entry"),
-    "compatible": ("https://[::a00:5]:4508", "entry"),
+    # v0.8.6 has no translated, compatible, 6to4, NAT64, Teredo or ISATAP form
+    # (:116): each one the runtime calls private gets the FLOOR line
+    "translated": ("https://[::ffff:0:10.0.0.5]:4508", "refused"),
+    "compatible": ("https://[::a00:5]:4508", "refused"),
     "compatible public": ("https://[::808:808]:4508", "none"),
-    # ::1:2 is 0.1.0.2 to both: 0/8
-    "compatible, first word under 0x100": ("https://[::1:2]:4508", "entry"),
-    "link-local": ("https://[fe80::1]:4508", "entry"),  # :374-:377, ip.ts :57-:67
+    # ::1:2 is 0.1.0.2 to the runtime: 0/8
+    "compatible, first word under 0x100": ("https://[::1:2]:4508", "refused"),
+    "link-local": ("https://[fe80::1]:4508", "entry"),  # :107-:112, ip.ts :57-:67
     # both read fc00::/7 from the text: fc::1's first word is 0x00fc
-    "fc by its text": ("https://[fc::1]:4508", "entry"),  # :372, ip.ts :154
+    "fc by its text": ("https://[fc::1]:4508", "entry"),  # :106, ip.ts :154
     "public IPv6": ("https://[2001:db8::5]:4508", "none"),
-    # 6to4: config.ts :335/:343 words 2-3 of the text; ip.ts :88-:89 words 2-3
-    "6to4 private": ("https://[2002:a00:5::1]:4508", "entry"),
+    # 6to4: ip.ts :88-:89 words 2-3
+    "6to4 private": ("https://[2002:a00:5::1]:4508", "refused"),
     "6to4 public": ("https://[2002:808:808::1]:4508", "none"),
-    "6to4, words 2-3 zero": ("https://[2002::808:808]:4508", "by hand"),
-    "6to4, words 3-8 zero": ("https://[2002:a00::]:4508", "by hand"),
-    # NAT64: config.ts :336 by its text; ip.ts :91-:98 by its words
-    "NAT64 private": ("https://[64:ff9b::a00:5]:4508", "entry"),
+    "6to4, words 2-3 zero": ("https://[2002::808:808]:4508", "refused"),
+    "6to4, words 3-8 zero": ("https://[2002:a00::]:4508", "refused"),
+    # NAT64: ip.ts :91-:98 by its words
+    "NAT64 private": ("https://[64:ff9b::a00:5]:4508", "refused"),
     "NAT64 public": ("https://[64:ff9b::808:808]:4508", "none"),
-    "NAT64 local-use /48": ("https://[64:ff9b:1::a00:5]:4508", "by hand"),
+    "NAT64 local-use /48": ("https://[64:ff9b:1::a00:5]:4508", "refused"),
     "NAT64, word 6 set": ("https://[64:ff9b::1:a00:5]:4508", "none"),
-    # Teredo: config.ts :337 by its text; ip.ts :100-:102 by its words
-    "Teredo, no server": ("https://[2001::f5ff:fffa]:4508", "entry"),
+    # Teredo: ip.ts :100-:102 by its words
+    "Teredo, no server": ("https://[2001::f5ff:fffa]:4508", "refused"),
     "Teredo with a server": (
         "https://[2001:0:4136:e378:8000:63bf:f5ff:fffa]:4508",
-        "by hand",
+        "refused",
     ),
-    "ISATAP": ("https://[2001:db8::5efe:a00:5]:4508", "by hand"),  # ip.ts :81-:86
+    "ISATAP": ("https://[2001:db8::5efe:a00:5]:4508", "refused"),  # ip.ts :81-:86
     # a name is taken as written and lifts LibreChat's checks of it, by name and
     # by what it resolves to: config.ts :451-:453, allowedAddresses.ts :77/:103,
     # domain.ts :75/:119, agent.ts :64
@@ -146,12 +163,20 @@ SPELLINGS = {
     "colons without brackets": ("https://a:b:4508", "none"),
     # brackets with nothing in them: no IPv6 address, and never localhost
     "empty brackets": ("https://[]:4508", "none"),
-    # no entry can be made from these: LibreChat v0.8.6 refuses a port outside
-    # 1-65535 (normalizePort, config.ts :125-:132), an address left open at "["
-    # has no IPv6 address, and "." has no name
-    "port past 65535": ("https://sift.lab:99999", "none"),
-    "unclosed bracket": ("https://[fd00::5:4508", "none"),
-    "a lone dot": ("https://.:4508", "none"),
+    # nothing can be written from these: LibreChat v0.8.6 refuses a port outside
+    # 1-65535 (normalizePort, config.ts :125-:132), a bracket left open holds no
+    # address, "." has no host, and a query or fragment would land inside every
+    # server's URL
+    "port past 65535": ("https://sift.lab:99999", "dropped"),
+    "unclosed bracket": ("https://[fd00::5:4508", "dropped"),
+    "a lone dot": ("https://.:4508", "dropped"),
+    "query": ("https://gw.local:4508?x", "dropped"),
+    "fragment": ("https://gw.local:4508#x", "dropped"),
+    # an IPv6 host without brackets, as sift-gateway's join reply can give it:
+    # every writer brackets it, in the server URLs and in the entry
+    "IPv6 without brackets": ("https://fd00::5:4508", "entry"),
+    "public IPv6 without brackets": ("https://2001:db8::5:4508", "none"),
+    "mapped without brackets": ("https://::ffff:10.0.0.5:4508", "refused"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
@@ -160,8 +185,17 @@ SPELLINGS = {
     "www.": ("https://WWW.Sift.Lab:4508", "entry"),
     "trailing dot": ("https://gw.local.:4508", "entry, by hand"),
 }
-# the entry, where it isn't the host as written
+# the server URL's gateway, where it isn't the gateway as written
+URLS = {
+    "https://fd00::5:4508": "https://[fd00::5]:4508",
+    "https://2001:db8::5:4508": "https://[2001:db8::5]:4508",
+    "https://::ffff:10.0.0.5:4508": "https://[::ffff:10.0.0.5]:4508",
+}
+# the entry, or the address the FLOOR line names, where it isn't the host as
+# written
 LISTED = {
+    "https://fd00::5:4508": "[fd00::5]:4508",
+    "https://::ffff:10.0.0.5:4508": "[::ffff:10.0.0.5]:4508",
     "https://10:4508": "0.0.0.10:4508",
     "https://10.5:4508": "10.0.0.5:4508",
     "https://0x0a000005:4508": "10.0.0.5:4508",
@@ -206,6 +240,21 @@ READ = {
         "LibreChat can't use ::ffff:10.0.0.01 as written (not a valid address)"
     ),
     "https://[]:4508": "LibreChat can't use  as written (not a valid address)",
+    "https://sift.lab:99999": CANT.format(
+        "https://sift.lab:99999", "port 99999 is out of range"
+    ),
+    "https://[fd00::5:4508": CANT.format(
+        "https://[fd00::5:4508", "the bracket isn't closed"
+    ),
+    "https://.:4508": CANT.format("https://.:4508", "there's no host"),
+    "https://gw.local:4508?x": CANT.format(
+        "https://gw.local:4508?x",
+        "the gateway address can't carry a query or fragment",
+    ),
+    "https://gw.local:4508#x": CANT.format(
+        "https://gw.local:4508#x",
+        "the gateway address can't carry a query or fragment",
+    ),
 }
 
 
@@ -438,11 +487,14 @@ def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
     start = "$gatewayUri = [System.Uri]$gatewayUrl"
     block = _between(text, start, "$librechatConfig | ConvertTo-Json")
     script = tmp_path / "librechat.ps1"
-    script.write_text(
+    head = (
         "$ErrorActionPreference = 'Stop'\n"
         f"$gatewayUrl = '{gateway}'\n"
-        "$mcpServers = @{}\n" + block + "\n$librechatConfig | ConvertTo-Json -Depth 5\n"
+        # as the script sets it before the block: each server under the gateway
+        "$mcpServers = @{ 'forensic-mcp' = @{ type = 'streamable-http';"
+        ' url = "$gatewayUrl/mcp/forensic-mcp" } }\n'
     )
+    script.write_text(head + block + "\n$librechatConfig | ConvertTo-Json -Depth 5\n")
     r = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
         env={
@@ -497,6 +549,12 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
 ):
     doc, err = _run(tmp_path, writer, gateway)
     settings = doc.get("mcpSettings")
+    server = doc["mcpServers"].get("forensic-mcp")
+    if want == "dropped":  # a URL LibreChat can't use is never written
+        assert server is None, doc
+    else:
+        url = URLS.get(gateway, gateway) + "/mcp/forensic-mcp"
+        assert server is not None and server["url"] == url, doc
     if want.startswith("entry"):
         assert settings is not None and list(settings) == ["allowedAddresses"], doc
         entries = settings["allowedAddresses"]
@@ -519,9 +577,16 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
         if line.startswith(("LibreChat reads ", "LibreChat can't use "))
     ]
     assert read == ([READ[gateway]] if gateway in READ else []), err
-    # one more line on every run, whatever the address: allowedDomains, which
-    # the writers never touch, is LibreChat's only check when it is set
+    floor = [ln for ln in err.splitlines() if ln.startswith("LibreChat doesn't ")]
+    named = LISTED.get(gateway, written)
+    assert floor == ([FLOOR.format(named)] if want == "refused" else []), err
+    # one more line on every run with a server URL written: allowedDomains,
+    # which the writers never touch, is LibreChat's only check when it is set;
+    # a dropped gateway has nothing to add to it
     domains = [line for line in err.splitlines() if line.startswith(DOMAINS)]
+    if want == "dropped":
+        assert domains == [], err
+        return
     assert len(domains) == 1 and domains[0].endswith(":4508 to it by hand"), err
     if settings is not None:
         address = settings["allowedAddresses"][0]
