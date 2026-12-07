@@ -1185,14 +1185,24 @@ def test_the_python_installer_writes_the_servers_for_any_backends(
     assert set(servers) == INTERNET | set(backends), (said, servers)
 
 
+SKIPPED_SHOWN = "forensic\\x1b-mcp"  # a listed name that isn't a backend's, shown
+
+
 def test_the_python_installer_shows_the_gateway_s_text_escaped(laptop, monkeypatch):
-    services = [{"name": "forensic\x1b-mcp", "started": True}]
+    """The gateway's status shown escaped; a listed name that isn't a backend's
+    is skipped, and the warning shows it escaped."""
+    services = [
+        {"name": "forensic\x1b-mcp", "started": True},
+        {"name": "forensic-mcp", "started": True},
+    ]
     health = {"status": "ok\x1b[2J"}
-    said, _ = _remote_until_written(monkeypatch, health, services)
+    said, servers = _remote_until_written(monkeypatch, health, services)
     assert "\x1b" not in said, said
     lines = said.splitlines()
-    shown = ["  Gateway status: ok\\x1b[2J", "    forensic\\x1b-mcp"]
+    skipped = f"Warning: {cs.BACKEND_SKIPPED.format(SKIPPED_SHOWN)}"
+    shown = ["  Gateway status: ok\\x1b[2J", "    forensic-mcp", skipped]
     assert all(s in lines for s in shown), said
+    assert "forensic\x1b-mcp" not in servers and "forensic-mcp" in servers, servers
 
 
 # a value a profile's diff can show: an escape, and a C1 CSI (U+009B), each
@@ -1283,8 +1293,14 @@ def test_the_windows_installer_shows_a_profile_s_diff_escaped(tmp_path):
 
 
 def test_the_python_installer_names_backends_not_started_escaped(laptop, monkeypatch):
+    """Backends not started are named, with the gateway's status text beside
+    them never shown raw; a listed name that isn't a backend's is skipped,
+    and the warning shows it escaped. No raw escape reaches the terminal."""
+    stopped = {"status": "stopped\x1b[2J"}
     services = [
         {"name": "forensic-mcp", "started": True},
+        {"name": "case-mcp", "started": False, "health": stopped},
+        {"name": "sift-mcp", "started": False, "health": stopped},
         {"name": "evil\x1b[2J", "started": False},
         {"name": "c1\x9b2J", "started": False},
     ]
@@ -1316,7 +1332,9 @@ def test_the_python_installer_names_backends_not_started_escaped(laptop, monkeyp
 
     out, err = _printed(run)
     assert not _raw(out + err), (out, err)
-    assert "excluded from config: evil\\x1b[2J, c1\\x9b2J" in err, err
+    assert "excluded from config: case-mcp, sift-mcp" in err, err
+    for shown in ("evil\\x1b[2J", "c1\\x9b2J"):
+        assert f"Warning: {cs.BACKEND_SKIPPED.format(shown)}" in err.splitlines(), err
 
 
 # a 200 join reply with no JSON in it: empty, or only whitespace
