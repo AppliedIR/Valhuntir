@@ -27,13 +27,18 @@ def _open_url(args, identity: dict, path: str, label: str) -> None:
         sys.exit(1)
 
     gw = config.get("gateway", {})
-    host = gw.get("host", "127.0.0.1")
+    host = str(gw.get("host", "127.0.0.1"))
     port = gw.get("port", 4508)
     tls = gw.get("tls", {})
     scheme = "https" if tls.get("certfile") else "http"
 
     if host == "0.0.0.0":
         host = "127.0.0.1"
+    elif host == "::":  # the gateway listens on "::" for IPv6 only
+        host = "::1"
+    # an IPv6 address in brackets (RFC 3986), so its colons aren't read as the port's
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
 
     url = f"{scheme}://{host}:{port}{path}"
 
