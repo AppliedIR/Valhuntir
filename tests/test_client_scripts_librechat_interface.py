@@ -198,6 +198,9 @@ SPELLINGS = {
     "a backslash, capitals": ("https://U\\p@Sift.Lab:4508", "dropped"),
     # only A-Z lowercased, the same in every writer
     "a backslash, a capital past ASCII": ("https://U\\p@\xc4.Lab:4508", "dropped"),
+    "a capital past ASCII": ("https://\xc4.Lab:4508", "dropped"),
+    "a capital past ASCII, a port not a number": ("https://\xc4.Lab:4x08", "dropped"),
+    "a capital past ASCII, after a bracket": ("https://[\xc4]X:4508", "dropped"),
     # a control character in the userinfo or the path can't be held in the file
     "a control character in the path": ("https://sift.lab:4508/a\x01b", "dropped"),
     "an escape in the userinfo": ("https://u\x1b@sift.lab:4508", "dropped"),
@@ -324,6 +327,9 @@ NOT_VALID = {
     "https://sift\\lab:4508": "sift\\lab:4508",
     "https://U\\p@Sift.Lab:4508": "U\\p@sift.lab:4508",
     "https://U\\p@\xc4.Lab:4508": "U\\p@\xc4.lab:4508",
+    "https://\xc4.Lab:4508": "\xc4.lab",
+    "https://\xc4.Lab:4x08": "\xc4.lab:4x08",
+    "https://[\xc4]X:4508": "[\xc4]x:4508",
 }
 
 

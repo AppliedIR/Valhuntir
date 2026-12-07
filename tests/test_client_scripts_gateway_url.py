@@ -112,8 +112,10 @@ UNREADABLE = {
     # what a JSON parser can give for a lone surrogate
     "a replacement character": '"https://other.invalid:4508/a\U0000fffdb"',
     "a number": "123",
+    # an object, which holds an address of its own
+    "a nested address": '{"gateway_url": "https://other.invalid:4508"}',
 }
-WRITERS = [*SCRIPTS, "pwsh", "python"]
+WRITERS =[*SCRIPTS, "pwsh", "python"]
 WARN = {"python": "WARNING: "}  # each other writer's is "[WARN] "
 # a '"' in the userinfo and a "\" in the path: config.yaml gives each back
 GATEWAYS = {
@@ -148,12 +150,14 @@ def _body(address: str) -> str:
     )
 
 
-def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=None):
+def _sh_join(
+    tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=None, fail=""
+):
     """The script's lines from its gateway URL's last "/" stripped to "Joined
     gateway", run with curl a stand-in that answers the join with `reply` as the
-    gateway's address (or with `body`): what they printed, the exit status, the
-    gateway URL they chose ("" if they stopped first), and whether curl was
-    called, and the home folder."""
+    gateway's address (or with `body`), or fails saying `fail`: what they
+    printed, the exit status, the gateway URL they chose ("" if they stopped
+    first), and whether curl was called, and the home folder."""
     text = (REPO / script).read_text()
     helpers = "".join(
         m[0] + "\n" for m in re.finditer(r"^(?:info|ok|warn|err)\(\)\s.*$", text, re.M)
@@ -164,6 +168,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=Non
         + _function(text, "vhir_shown")
         + _function(text, "refuse_control_url")
         + 'curl() {\n    : > "$CALLED"\n'
+        + '    if [[ -n "$FAIL" ]]; then printf "%s" "$FAIL"; return 7; fi\n'
         + '    case "$*" in *setup/join*) printf "%s" "$BODY" ;; esac\n}\n'
         + _segment(text, 'SIFT_URL="${SIFT_URL%/}"\n', 'ok "Joined gateway"\n')
         + 'printf "%s" "$GATEWAY_URL" > "$OUT"\n'
@@ -181,6 +186,7 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=Non
             "JOIN_CODE": "ABCD-1234",
             "CA_CERT": "",
             "BODY": body,
+            "FAIL": fail,
             "OUT": str(out),
             "CALLED": str(called),
         },
@@ -211,10 +217,10 @@ def _pwsh_own(tmp_path: Path) -> dict:
     }
 
 
-def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
+def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None, fail=""):
     """The Windows installer's lines from its gateway URL's last "/" trimmed to
     "Joined gateway", run under pwsh with Invoke-WebRequest a stand-in that
-    answers the join: as _sh_join gives them."""
+    answers the join, or throws `fail`: as _sh_join gives them."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     helpers = "".join(
         m[0] + "\n"
@@ -230,6 +236,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
         + _function(text, "Show-Text", word="function ")
         + "function Invoke-WebRequest {\n"
         + "    Set-Content -Path $env:CALLED -Value 'called'\n"
+        + "    if ($env:FAIL) { throw $env:FAIL }\n"
         + "    [pscustomobject]@{ Content = $env:BODY }\n}\n"
         + "$Sift = $env:SIFT_URL\n$Code = 'ABCD-1234'\n"
         + _segment(text, "$Sift = $Sift.TrimEnd('/')\n", 'Write-Ok "Joined gateway"\n')
@@ -246,6 +253,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
             **_pwsh_own(tmp_path),
             "SIFT_URL": sift,
             "BODY": body,
+            "FAIL": fail,
             "OUT": str(out),
             "CALLED": str(called),
         },
@@ -316,12 +324,57 @@ def _printed(run) -> tuple[str, str]:
 
 
 def _python_join(
-    tmp_path: Path, monkeypatch, body: str, status: int = 200, sift: str = SIFT
+    tmp_path: Path,
+    monkeypatch,
+    body: str,
+    status: int = 200,
+    sift: str = SIFT,
+    fail: tuple[str, str] | None = None,
 ):
     """`vhir join --sift sift`, its POST a stand-in that answers `status` with
-    `body` (decoded as requests decodes it), in an empty home: as _sh_join
-    gives them, the gateway URL the one config.yaml holds. An exception it
-    raises is its exit status, as text, with nothing said of it."""
+    `body` (decoded as requests decodes it), or raises `fail` (the name of one
+    of requests' exceptions, and its text): as _vhir_join gives them."""
+    answer = types.SimpleNamespace(
+        status_code=status, json=lambda: json.loads(body), text=body
+    )
+    errors = types.SimpleNamespace(
+        SSLError=type("SSLError", (Exception,), {}),
+        ConnectionError=type("ConnectionError", (Exception,), {}),
+    )
+    posted = []
+
+    def post(*a, **k):
+        posted.append(a)
+        if fail:
+            raise getattr(errors, fail[0])(fail[1])
+        return answer
+
+    requests = types.SimpleNamespace(post=post, exceptions=errors)
+    monkeypatch.setitem(sys.modules, "requests", requests)
+    return _vhir_join(tmp_path, monkeypatch, sift, posted)
+
+
+def _python_join_urllib(tmp_path: Path, monkeypatch, failure: Exception):
+    """`vhir join` with no requests module, so through urllib, its urlopen a
+    stand-in that raises `failure`: as _vhir_join gives them."""
+    import urllib.request
+
+    posted = []
+
+    def urlopen(*a, **k):
+        posted.append(a)
+        raise failure
+
+    monkeypatch.setitem(sys.modules, "requests", None)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return _vhir_join(tmp_path, monkeypatch, SIFT, posted)
+
+
+def _vhir_join(tmp_path: Path, monkeypatch, sift: str, posted: list):
+    """`vhir join --sift sift` in an empty home, its request stood in for
+    already (`posted` gets each call): as _sh_join gives them, the gateway URL
+    the one config.yaml holds. An exception it raises is its exit status, as
+    text, with nothing said of it."""
     from vhir_cli.commands import join
 
     home = tmp_path / "home"
@@ -329,16 +382,6 @@ def _python_join(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(join.Path, "home", staticmethod(lambda: home))
     monkeypatch.setattr(join, "_find_ca_cert", lambda: None)
-    answer = types.SimpleNamespace(
-        status_code=status, json=lambda: json.loads(body), text=body
-    )
-    never = type("Never", (Exception,), {})
-    posted = []
-    requests = types.SimpleNamespace(
-        post=lambda *a, **k: posted.append(a) or answer,
-        exceptions=types.SimpleNamespace(SSLError=never, ConnectionError=never),
-    )
-    monkeypatch.setitem(sys.modules, "requests", requests)
     args = argparse.Namespace(
         sift=sift, code="ABCD-1234", wintools=False, ca_cert=None, skip_setup=True
     )
@@ -361,16 +404,20 @@ def _python_join(
     )
 
 
-def _join(tmp_path: Path, writer: str, body: str, monkeypatch, status: int = 200):
+def _join(
+    tmp_path: Path, writer: str, body: str, monkeypatch, status: int = 200, fail=""
+):
     """The writer's join, answered with `body` (the Python installer's with
-    `status`: the others read an error from the body alone)."""
+    `status`: the others read an error from the body alone), or failing to
+    connect, saying `fail`."""
     if writer == "python":
-        return _python_join(tmp_path, monkeypatch, body, status)
+        failed = ("ConnectionError", fail) if fail else None
+        return _python_join(tmp_path, monkeypatch, body, status, fail=failed)
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
-        return _ps1_join(tmp_path, SIFT, body=body)
-    return _sh_join(tmp_path, writer, SIFT, body=body)
+        return _ps1_join(tmp_path, SIFT, body=body, fail=fail)
+    return _sh_join(tmp_path, writer, SIFT, body=body, fail=fail)
 
 
 @pytest.fixture
@@ -434,8 +481,15 @@ def test_every_installer_takes_a_null_address_as_none(tmp_path, monkeypatch, wri
     assert run.code == 0 and run.url == SIFT, run
 
 
-# join replies that are JSON but not an object: no installer reads one
-NOT_OBJECTS = {"a list": "[]", "a string": '"x"', "a number": "123"}
+# join replies that are JSON but not an object: no installer reads one, not even
+# one naming "error" or "gateway_token" as text, or a list around a whole reply
+NOT_OBJECTS = {
+    "a list": "[]",
+    "a string": '"x"',
+    "a number": "123",
+    "a list of the names": '["error", "gateway_token"]',
+    "a list around a reply": f"[{_body(json.dumps(SIFT))}]",
+}
 
 
 @pytest.mark.parametrize("body", list(NOT_OBJECTS.values()), ids=list(NOT_OBJECTS))
@@ -504,6 +558,100 @@ def test_every_installer_shows_a_join_error_s_text_escaped(
     assert run.code not in (0, None) and run.url == "", run
 
 
+FAILED = "evil\x1b[2J"  # what a connection that fails says, an escape in it
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_shows_a_failed_connection_s_text_escaped(
+    tmp_path, monkeypatch, writer
+):
+    """The shell installers print none of curl's text; the others print it."""
+    run = _join(tmp_path, writer, _body(json.dumps(SIFT)), monkeypatch, fail=FAILED)
+    assert "\x1b" not in run.said, run.said
+    if writer in ("pwsh", "python"):
+        assert "evil\\x1b[2J" in run.said, run.said
+    assert run.code not in (0, None) and run.url == "", run
+
+
+@pytest.mark.parametrize(
+    ("kind", "said"),
+    [("SSLError", "TLS error: "), ("ConnectionError", "Connection failed: ")],
+    ids=["tls", "connection"],
+)
+def test_vhir_join_shows_a_failed_request_s_text_escaped(
+    tmp_path, monkeypatch, kind, said
+):
+    body = _body(json.dumps(SIFT))
+    run = _python_join(tmp_path, monkeypatch, body, fail=(kind, FAILED))
+    assert f"{said}evil\\x1b[2J" in run.said.splitlines(), run.said
+    assert "\x1b" not in run.said and run.code == 1, run
+
+
+def test_vhir_join_through_urllib_shows_a_failed_connection_s_text_escaped(
+    tmp_path, monkeypatch
+):
+    import urllib.error
+
+    run = _python_join_urllib(tmp_path, monkeypatch, urllib.error.URLError(FAILED))
+    lines = run.said.splitlines()
+    assert "Connection failed: <urlopen error evil\\x1b[2J>" in lines, run.said
+    assert "\x1b" not in run.said and run.code == 1, run
+
+
+@pytest.mark.parametrize("body", list(NOT_OBJECTS.values()), ids=list(NOT_OBJECTS))
+def test_vhir_join_through_urllib_shows_a_refusal_that_is_not_an_object_whole(
+    tmp_path, monkeypatch, body
+):
+    import urllib.error
+
+    page = io.BytesIO(body.encode())
+    refused = urllib.error.HTTPError(SIFT, 400, "Bad Request", None, page)
+    run = _python_join_urllib(tmp_path, monkeypatch, refused)
+    assert f"Join failed: {body}" in run.said.splitlines(), run.said
+    assert run.code == 1 and run.url == "", run
+
+
+def _linux_lines(start: str, end: str, **env) -> str:
+    """The Linux installer's lines from `start` to the end of `end`, with its
+    own vhir_shown and info and err: what they printed."""
+    text = (REPO / "setup-client-linux.sh").read_text()
+    helpers = "".join(
+        m[0] + "\n" for m in re.finditer(r"^(?:info|err)\(\)\s.*$", text, re.M)
+    )
+    run = (
+        "RED= GREEN= YELLOW= BLUE= BOLD= NC=\n"
+        + helpers
+        + _function(text, "vhir_shown")
+        + _segment(text, start, end)
+    )
+    r = subprocess.run(
+        ["/bin/bash", "-c", "set -euo pipefail\n" + run],
+        env={"PATH": "/usr/bin:/bin", **env},
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=60,
+    )
+    return r.stdout + r.stderr
+
+
+def test_the_linux_installer_shows_the_token_s_head_escaped():
+    said = _linux_lines(
+        'vhir_shown "${GATEWAY_TOKEN:0:12}"\n',
+        'info "Token: $VHIR_SHOWN..."\n',
+        GATEWAY_TOKEN="vhir\x1b[2J" + "ab" * 12,
+    )
+    assert "\x1b" not in said, said
+    assert said.splitlines() == ["[INFO] Token: vhir\\x1b[2Jabab..."], said
+
+
+def test_the_linux_installer_shows_an_unexpected_reply_escaped(tmp_path):
+    run = _sh_join(tmp_path, "setup-client-linux.sh", SIFT, body='{"x": "\x1b[2J"}')
+    assert "\x1b" not in run.said, run.said
+    assert '  Response: {"x": "\\x1b[2J"}' in run.said.splitlines(), run.said
+    assert run.code == 1 and run.url == "", run
+
+
 def test_vhir_join_shows_the_reply_s_text_escaped(tmp_path, monkeypatch):
     """The names the reply gives (its backends, the examiner joined as) and the
     enrol command it gives: the shell and Windows installers print none."""
@@ -525,7 +673,17 @@ def test_vhir_join_shows_the_reply_s_text_escaped(tmp_path, monkeypatch):
 
 
 NO_BACKENDS = {"no backends": [], "one backend": ["forensic-mcp"]}
+# a join reply's backends, and one with no "backends" at all (None)
+REPLY_BACKENDS = {**NO_BACKENDS, "no backends key": None}
 INTERNET = {"zeltser-ir-writing", "microsoft-learn"}
+
+
+def _reply(backends) -> dict:
+    """A join reply listing `backends`, or with no "backends" if None."""
+    reply = {"gateway_token": TOKEN, "gateway_url": SIFT}
+    if backends is not None:
+        reply["backends"] = backends
+    return reply
 
 
 def _parsed(text: str):
@@ -536,7 +694,9 @@ def _parsed(text: str):
         return None
 
 
-@pytest.mark.parametrize("backends", list(NO_BACKENDS.values()), ids=list(NO_BACKENDS))
+@pytest.mark.parametrize(
+    "backends", list(REPLY_BACKENDS.values()), ids=list(REPLY_BACKENDS)
+)
 @pytest.mark.parametrize("script", SCRIPTS)
 def test_the_shell_installers_write_json_for_any_backends(tmp_path, script, backends):
     text = (REPO / script).read_text()
@@ -548,12 +708,11 @@ def test_the_shell_installers_write_json_for_any_backends(tmp_path, script, back
         + _segment(text, 'MCP_ENTRIES=""\n', '\n  }\n}"\n')
         + 'printf "%s" "$MCP_JSON" > "$OUT"\n'
     )
-    reply = {"gateway_token": TOKEN, "gateway_url": SIFT, "backends": backends}
     r = subprocess.run(
         ["/bin/bash", "-c", "set -euo pipefail\n" + run],
         env={
             "PATH": "/usr/bin:/bin",
-            "JOIN_RESPONSE": json.dumps(reply),
+            "JOIN_RESPONSE": json.dumps(_reply(backends)),
             "GATEWAY_URL": SIFT,
             "GATEWAY_TOKEN": TOKEN,
             "OUT": str(out),
@@ -565,11 +724,13 @@ def test_the_shell_installers_write_json_for_any_backends(tmp_path, script, back
     assert r.returncode == 0, r.stderr
     written = _parsed(out.read_text())
     assert written is not None, out.read_text()
-    assert set(written["mcpServers"]) == INTERNET | set(backends), written
+    assert set(written["mcpServers"]) == INTERNET | set(backends or []), written
 
 
 @needs_pwsh
-@pytest.mark.parametrize("backends", list(NO_BACKENDS.values()), ids=list(NO_BACKENDS))
+@pytest.mark.parametrize(
+    "backends", list(REPLY_BACKENDS.values()), ids=list(REPLY_BACKENDS)
+)
 def test_the_windows_installer_writes_json_for_any_backends(tmp_path, backends):
     text = (REPO / "setup-client-windows.ps1").read_text()
     out = tmp_path / "mcp.json"
@@ -587,14 +748,13 @@ def test_the_windows_installer_writes_json_for_any_backends(tmp_path, backends):
         + "[IO.File]::WriteAllText($env:OUT, ($mcpConfig | ConvertTo-Json -Depth 6))\n",
         encoding="utf-8",
     )
-    reply = {"gateway_token": TOKEN, "gateway_url": SIFT, "backends": backends}
     r = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
         env={
             "HOME": str(tmp_path),
             "PATH": "/usr/bin:/bin",
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
-            "BODY": json.dumps(reply),
+            "BODY": json.dumps(_reply(backends)),
             "OUT": str(out),
         },
         capture_output=True,
@@ -604,7 +764,17 @@ def test_the_windows_installer_writes_json_for_any_backends(tmp_path, backends):
     assert r.returncode == 0, r.stdout + r.stderr
     written = _parsed(out.read_text(encoding="utf-8-sig"))
     assert written is not None, out.read_text()
-    assert set(written["mcpServers"]) == INTERNET | set(backends), written
+    assert set(written["mcpServers"]) == INTERNET | set(backends or []), written
+
+
+@pytest.mark.parametrize(
+    "backends", list(REPLY_BACKENDS.values()), ids=list(REPLY_BACKENDS)
+)
+def test_vhir_join_lists_the_backends_a_reply_gives(tmp_path, monkeypatch, backends):
+    run = _python_join(tmp_path, monkeypatch, json.dumps(_reply(backends)))
+    listed = ", ".join(backends or [])
+    assert f"Backends available: {listed}" in run.said.splitlines(), run.said
+    assert run.code == 0 and run.url == SIFT, run
 
 
 def _setup(tmp_path: Path, writer: str, gateway: str, laptop):
@@ -831,11 +1001,25 @@ def test_the_python_installer_shows_a_detected_address_escaped(monkeypatch):
 
     monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: f"{SIFT}/\x1b[2J")
     monkeypatch.setattr(cs, "_probe_health", lambda *a, **k: None)
-    monkeypatch.setattr(cs, "_prompt", lambda *a, **k: "skip")
+    asked = []  # the prompts, as input() would print them
+
+    def answer(prompt=""):
+        asked.append(prompt)
+        return "skip"
+
+    monkeypatch.setattr("builtins.input", answer)
     args = argparse.Namespace(sift=None)
     out, err = _printed(lambda: cs._resolve_sift(args, False))
     assert f"  Default:  {SIFT}/\\x1b[2J  (" in out, (out, err)
+    assert asked == [f"\nSIFT gateway URL [{SIFT}/\\x1b[2J]: "], asked
+    assert "\x1b" not in out + err + "".join(asked), (out, err, asked)
+
+
+def test_codex_s_not_started_line_shows_the_gateway_s_names_escaped():
+    services = [{"name": "evil\x1b[2J", "started": False}]
+    out, err = _printed(lambda: cs._codex_listed(services))
     assert "\x1b" not in out + err, (out, err)
+    assert out.startswith("  Not started now: evil\\x1b[2J. "), out
 
 
 def test_a_refused_address_leaves_codex_s_stored_server_as_it_was(monkeypatch, laptop):
