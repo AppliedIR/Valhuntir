@@ -8,6 +8,8 @@ synthetic."""
 from __future__ import annotations
 
 import argparse
+import contextlib
+import http.client
 import io
 import json
 import urllib.request
@@ -123,3 +125,46 @@ def test_a_start_of_every_service_names_each_escaped(capsys, name, shown):
     assert not _raw(out + err), (out, err)
     assert f"{shown}: started\\x1b" in out.splitlines(), out
     assert f"zz-mcp: FAILED ({ERROR_SHOWN})" in err.splitlines(), err
+
+
+def test_service_status_shows_the_gateway_s_error_escaped(capsys):
+    with (
+        patch("vhir_cli.commands.service._resolve_gateway", return_value=GATEWAY),
+        patch("vhir_cli.commands.service._api_request", return_value={"error": ERROR}),
+        pytest.raises(SystemExit),
+    ):
+        _service_status(argparse.Namespace(gateway=None, token=None))
+    out, err = capsys.readouterr()
+    assert not _raw(out + err), (out, err)
+    assert f"ERROR: {ERROR_SHOWN}" in err.splitlines(), err
+
+
+@pytest.mark.parametrize("reply", [{"error": ERROR}, {"status": "started\x1b"}])
+def test_a_start_of_one_service_shows_the_gateway_s_text_escaped(capsys, reply):
+    args = argparse.Namespace(gateway=None, token=None, backend_name="forensic-mcp")
+    with (
+        patch("vhir_cli.commands.service._resolve_gateway", return_value=GATEWAY),
+        patch("vhir_cli.commands.service._api_request", return_value=reply),
+        contextlib.suppress(SystemExit),  # a refusal exits 1
+    ):
+        _service_action(args, "start")
+    out, err = capsys.readouterr()
+    assert not _raw(out + err), (out, err)
+    want = f"ERROR: {ERROR_SHOWN}" if "error" in reply else "forensic-mcp: started\\x1b"
+    assert want in (out + err).splitlines(), (out, err)
+
+
+def test_setup_test_shows_a_gateway_error_escaped(monkeypatch, capsys):
+    """An answer whose status line isn't HTTP: http.client raises it with the
+    line the server sent, not wrapped by urllib."""
+
+    def answer(*a, **k):
+        raise http.client.BadStatusLine("\x1b[2Jbad")
+
+    monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: "http://gw:4508")
+    monkeypatch.setattr(gateway, "get_local_ssl_context", lambda: None)
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    _run_connectivity_test()
+    out = capsys.readouterr().out
+    assert not _raw(out), out
+    assert "  Gateway: ERROR (\\x1b[2Jbad)" in out.splitlines(), out
