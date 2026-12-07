@@ -24,6 +24,20 @@ def _names_a_port(host: str) -> bool:
     return ":" in host
 
 
+def _dump_owner_only(path: Path, doc: dict, **dump_args) -> None:
+    """Write doc to path as YAML at 0600: a new file, or an existing one at any
+    mode, set to 0600 on the open file before its content is changed."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "w") as f:
+        yaml.dump(doc, f, **dump_args)
+
+
 def cmd_join(args, identity: dict) -> None:
     """Join a SIFT gateway from a remote machine."""
     sift_url = args.sift
@@ -442,9 +456,7 @@ def _write_config(gateway_url: str, gateway_token: str) -> None:
     config["gateway_url"] = gateway_url
     config["gateway_token"] = gateway_token
 
-    fd = os.open(str(config_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        yaml.dump(config, f, default_flow_style=False)
+    _dump_owner_only(config_path, config, default_flow_style=False)
 
 
 def _get_local_gateway_url() -> str:
@@ -637,10 +649,10 @@ def _ensure_remote_binding() -> None:
     # Update gateway.yaml
     gw["host"] = "0.0.0.0"
     try:
-        fd = os.open(str(gateway_config), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            # Owner's key first: local readers take the first api_key.
-            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+        # Owner's key first: local readers take the first api_key.
+        _dump_owner_only(
+            gateway_config, config, default_flow_style=False, sort_keys=False
+        )
     except OSError as e:
         print(f"Failed to update gateway.yaml: {e}", file=sys.stderr)
         return
