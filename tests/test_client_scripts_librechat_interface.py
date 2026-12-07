@@ -511,7 +511,7 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
         "if ($lcSchema -and $lcRuntime) { return 'both' }",
         "if ($lcRuntime) { return 'runtime' }",
         "[Console]::Error.WriteLine(($lcFloor -f $gatewayAddress))",
-        "[Console]::Error.WriteLine(($lcCant -f $gatewayOrigin, $gatewayWhy))",
+        "[Console]::Error.WriteLine(($lcCant -f $gatewayShown, $gatewayWhy))",
         "$gatewayByHand = $gatewayAllowed -and $gatewayDotted",
         'if ($gatewayByHand) { [Console]::Error.WriteLine("'
         + BY_HAND
