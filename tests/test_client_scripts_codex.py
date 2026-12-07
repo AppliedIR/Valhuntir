@@ -52,7 +52,7 @@ if [ -n "$out" ]; then cat "$src" > "$out"; else cat "$src"; fi
 """
 TOOLS = ["cat", "mkdir", "dirname", "mktemp", "rm", "cmp", "diff", "sed", "chmod",
          "grep", "date", "cp", "printf", "readlink", "tail", "awk", "tr", "head",
-         "whoami", "mv", "ln", "bash"]  # fmt: skip
+         "whoami", "mv", "ln", "bash", "od"]  # fmt: skip
 PROLOGUE = (
     "set -euo pipefail\nRED=; GREEN=; YELLOW=; BLUE=; BOLD=; NC=\n"
     'info() { echo "INFO $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }\n'
@@ -64,7 +64,9 @@ def _helpers(text):
     start = text.index("# A user's file is backed up")
     end = text.index("\n}\n", text.index("replace_file() {")) + 3
     parts = [text[start:end]]
-    for fn in ("fetch_skills() {", "set_gateway_ca() {", "vhir_block() {"):
+    for fn in (
+        "fetch_skills() {", "set_gateway_ca() {", "vhir_block() {", "vhir_shown() {"
+    ):
         if fn not in text:  # vhir_block: the shell block writer
             continue
         f = text.rindex("\n", 0, text.index(fn)) + 1
@@ -502,8 +504,9 @@ def _win_run(tmp_path, body, serve):
     )
     helpers = _win_part("function Backup-UserFile {", "# Write new text over a file")
     fetch = _win_part("function Fetch-Skills {", "\n}\n") + "\n}\n"
+    show = _win_part("function Show-Text {", "\n}\n") + "\n}\n"
     script = tmp_path / f"run-{len(list(tmp_path.glob('run-*')))}.ps1"
-    script.write_text(stub + helpers + fetch + body)
+    script.write_text(stub + helpers + fetch + show + body)
     p = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
         env={"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"},

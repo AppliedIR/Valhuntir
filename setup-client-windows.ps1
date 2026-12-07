@@ -915,7 +915,9 @@ if ($clientType -eq "codex") {
                 $before = [IO.File]::ReadAllText($profilePath) -split "`n"
                 Compare-Object $before ($text -split "`n") | ForEach-Object {
                     $mark = if ($_.SideIndicator -eq "=>") { "+" } else { "-" }
-                    Write-Host ("    " + $mark + ($_.InputObject -replace '(vhir_[a-z]{2}_)[0-9A-Za-z]+', '$1...'))
+                    # each line shown escaped: a value can come from a gateway
+                    $line = $_.InputObject.TrimEnd("`r") -replace '(vhir_[a-z]{2}_)[0-9A-Za-z]+', '$1...'
+                    Write-Host ("    " + $mark + (Show-Text $line))
                 }
                 try { Backup-UserFile $profilePath } catch {
                     Write-Warn "Could not back up ${profilePath}: $($_.Exception.Message). NOT changed."

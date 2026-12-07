@@ -295,7 +295,7 @@ def _setup_client(args, identity: dict) -> None:
             elif not_started:
                 print(
                     f"Warning: {len(not_started)} backend(s) not started and excluded "
-                    f"from config: {', '.join(not_started)}",
+                    f"from config: {', '.join(_lc_shown(str(n)) for n in not_started)}",
                     file=sys.stderr,
                 )
                 print(
@@ -1572,8 +1572,8 @@ def _write_user_file(
     diff = difflib.unified_diff(
         old.splitlines(), new_view.splitlines(), "current", "proposed", lineterm=""
     )
-    for line in diff:
-        print(f"    {redact(line) if redact else line}")
+    for line in diff:  # escaped: a value can come from a gateway
+        print(f"    {_lc_shown(redact(line) if redact else line)}")
     if _APPLIED is None and not sys.stdin.isatty():
         human_steps.add(
             f"  Not changed: {path}. To review and apply, re-run `vhir update` "

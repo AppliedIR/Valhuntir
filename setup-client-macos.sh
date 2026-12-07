@@ -1248,7 +1248,14 @@ if [[ "$CLIENT" == "codex" ]]; then
         )
         if [[ -f "$PROFILE" ]] && ! cmp -s "$PROFILE.vhir-new" "$PROFILE"; then
             echo "  Changes to $PROFILE:"
-            { diff -u "$PROFILE" "$PROFILE.vhir-new" || true; } | sed -E 's/(vhir_[a-z]{2}_)[0-9A-Za-z]+/\1…/g; s/^/    /'
+            # each line shown escaped (a value can come from a gateway); a tab, as
+            # in diff's two headers, as a space
+            { diff -u "$PROFILE" "$PROFILE.vhir-new" || true; } \
+                | sed -E 's/(vhir_[a-z]{2}_)[0-9A-Za-z]+/\1…/g' | tr '\t' ' ' \
+                | while IFS= read -r line || [[ -n "$line" ]]; do
+                    vhir_shown "$line"
+                    printf '    %s\n' "$VHIR_SHOWN"
+                done
         fi
         replace_file "$PROFILE.vhir-new" "$PROFILE"
         chmod 600 "$PROFILE"

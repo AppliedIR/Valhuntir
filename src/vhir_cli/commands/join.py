@@ -8,6 +8,7 @@ import os
 import socket
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import yaml
 
@@ -111,7 +112,11 @@ def cmd_join(args, identity: dict) -> None:
         print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
         sys.exit(1)
 
-    _joined(resp.json(), args, sift_url)
+    try:
+        data = resp.json()
+    except ValueError:  # no JSON in it: empty, say
+        _unexpected(resp.text)
+    _joined(data, args, sift_url)
 
 
 def _join_body(code, wintools_url, wintools_token, args) -> dict:
@@ -142,6 +147,14 @@ def _shown(text) -> str:
     return _lc_shown(str(text))
 
 
+def _unexpected(text: str) -> NoReturn:
+    """Stop at a join reply that isn't a JSON object, showing it escaped (or
+    "(empty)"): as the installers stop, nothing is written."""
+    print("Unexpected response from gateway", file=sys.stderr)
+    print(f"  Response: {_shown(text) if text.strip() else '(empty)'}", file=sys.stderr)
+    sys.exit(1)
+
+
 def _joined(data: dict, args, sift_url: str) -> None:
     """Save the token and say what the join did: the name joined as, and the
     command that enrols that name for approvals. The gateway's address is the
@@ -153,10 +166,8 @@ def _joined(data: dict, args, sift_url: str) -> None:
     escaped."""
     from vhir_cli.commands.client_setup import _LC_CONTROL
 
-    if not isinstance(data, dict):  # as the installers stop: nothing is written
-        print("Unexpected response from gateway", file=sys.stderr)
-        print(f"  Response: {_shown(json.dumps(data))}", file=sys.stderr)
-        sys.exit(1)
+    if not isinstance(data, dict):
+        _unexpected(json.dumps(data))
     gateway_url = data.get("gateway_url")
     if gateway_url is None or gateway_url == "":
         gateway_url = sift_url
@@ -306,7 +317,7 @@ def _join_urllib(sift_url, join_body, verify, args):
 
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
-            data = json.loads(resp.read())
+            body = resp.read()
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")
         try:
@@ -319,6 +330,10 @@ def _join_urllib(sift_url, join_body, verify, args):
         print(f"Connection failed: {_shown(e)}", file=sys.stderr)
         sys.exit(1)
 
+    try:
+        data = json.loads(body)
+    except ValueError:  # no JSON in it: empty, say
+        _unexpected(body.decode("utf-8", errors="replace"))
     _joined(data, args, sift_url)
 
 
