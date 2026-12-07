@@ -3914,6 +3914,30 @@ def _lc_floor_ipv6(value: str) -> bool:
     )
 
 
+# JavaScript's \s, which v0.8.6's schema refuses in an entry (config.ts :149)
+_LC_JS_SPACE = re.compile(
+    "[\t\n\v\f\r    -     　﻿]"
+)
+
+
+def _lc_v086_entry_form(entry: str) -> bool:
+    """v0.8.6's schema on an entry's form (config.ts :144-:154 at 566e20b6, with
+    parseAllowedAddressEntry :134-:142 and normalizePort :125-:132): not empty;
+    no "://", "/" or whitespace; [address]:port or host:port, lowercased; the
+    address not empty once a leading "[" and a trailing "]" are off; the port
+    1-65535. One it refuses stops LibreChat loading the whole file."""
+    if not entry or "/" in entry or _LC_JS_SPACE.search(entry):
+        return False
+    entry = entry.lower()
+    parsed = re.fullmatch(r"\[([^\]]+)\]:(\d+)", entry, re.ASCII) or re.fullmatch(
+        r"([^:]+):(\d+)", entry, re.ASCII
+    )
+    if not parsed:
+        return False
+    address = re.sub(r"^\[|\]\Z", "", parsed[1])
+    return bool(address) and 1 <= int(parsed[2]) <= 65535
+
+
 def _librechat_gateway(gateway: str) -> dict | str:
     """A gateway URL as LibreChat's `new URL` reads it, from the URL's own text
     as the Linux, macOS and Windows writers read it: its host, lowercased and
@@ -3956,13 +3980,19 @@ def _librechat_gateway(gateway: str) -> dict | str:
         # the URL Standard's IPv6 parser takes no zone ("%")
         if "%" in host or _whatwg_ipv6(host) is None:
             return LIBRECHAT_NOT_VALID.format(host=host)
+        listed = f"[{host}]"
     elif _whatwg_ends_in_a_number(host):
-        if _whatwg_ipv4(host) is None:
+        listed = _whatwg_ipv4(host) or ""
+        if not listed:
             return LIBRECHAT_NOT_VALID.format(host=host)
     elif ":" in host:
         return LIBRECHAT_NOT_VALID.format(host=host)
-    elif not host.removesuffix(".").removeprefix("www."):  # the name LibreChat matches
-        return LIBRECHAT_NO_HOST
+    else:  # a name, as LibreChat matches it: no trailing dot, no "www."
+        listed = host.removesuffix(".").removeprefix("www.")
+        if not listed:
+            return LIBRECHAT_NO_HOST
+    if not _lc_v086_entry_form(f"{listed}:{number}"):  # its entry, as it'd be listed
+        return LIBRECHAT_NOT_VALID.format(host=host)
     if ipv6 and not bracketed:
         hostport = f"[{written}]:{port}" if port else f"[{written}]"
     out = f"{scheme}{sep}{user}{at}{hostport}{slash}{path}"

@@ -652,22 +652,49 @@ switch ($clientType) {
                 $gatewayPort = [int]$gatewayPort
             }
         }
+        # v0.8.6's schema on an entry's form (config.ts :144-:154 at 566e20b6, with
+        # parseAllowedAddressEntry :134-:142 and normalizePort :125-:132): not empty;
+        # no "://", "/" or whitespace (JavaScript's \s); [address]:port or host:port,
+        # lowercased; the address not empty once a leading "[" and a trailing "]" are
+        # off; the port 1-65535. One it refuses stops LibreChat loading the whole file.
+        $lcV086EntryForm = {
+            param($entry)
+            if (-not $entry -or $entry.Contains('/') -or $entry -cmatch '[\t\n\v\f\r    -     　﻿]') { return $false }
+            $entry = $entry.ToLowerInvariant()
+            if ($entry -cmatch '\A\[([^\]]+)\]:([0-9]+)\z' -or $entry -cmatch '\A([^:]+):([0-9]+)\z') {
+                $address = $Matches[1]; $port = $Matches[2]
+            } else {
+                return $false
+            }
+            $address = $address -creplace '\A\[|\]\z', ''
+            $port = $port.TrimStart('0')
+            ($address -cne '') -and $port.Length -ge 1 -and $port.Length -le 5 -and [int]$port -le 65535
+        }
         if (-not $gatewayWhy) {
             $gatewayWrittenHost = $gatewayHost
             $gatewayHost = $gatewayHost.ToLowerInvariant()
+            $gatewayListed = ''
             if ($gatewayIPv6) {
                 # the URL Standard's IPv6 parser takes no zone ("%")
                 if (-not $gatewayHost) {
                     $gatewayWhy = $lcNoHost
                 } elseif ($gatewayHost.Contains('%') -or $null -eq (& $lcIPv6 $gatewayHost)) {
                     $gatewayWhy = $lcNotValid -f $gatewayHost
+                } else {
+                    $gatewayListed = "[$($gatewayHost)]"
                 }
             } elseif (& $lcEndsInNumber $gatewayHost) {
-                if ($null -eq (& $lcIPv4 $gatewayHost)) { $gatewayWhy = $lcNotValid -f $gatewayHost }
+                $gatewayListed = & $lcIPv4 $gatewayHost
+                if ($null -eq $gatewayListed) { $gatewayWhy = $lcNotValid -f $gatewayHost }
             } elseif ($gatewayHost.Contains(':')) {
                 $gatewayWhy = $lcNotValid -f $gatewayHost
-            } elseif (($gatewayHost -creplace '\.\z', '' -creplace '\Awww\.', '') -ceq '') {  # the name LibreChat matches
-                $gatewayWhy = $lcNoHost
+            } else {  # a name, as LibreChat matches it: no trailing dot, no "www."
+                $gatewayListed = $gatewayHost -creplace '\.\z', '' -creplace '\Awww\.', ''
+                if ($gatewayListed -ceq '') { $gatewayWhy = $lcNoHost }
+            }
+            # its entry, as it would be listed
+            if (-not $gatewayWhy -and -not (& $lcV086EntryForm "$($gatewayListed):$gatewayPort")) {
+                $gatewayWhy = $lcNotValid -f $gatewayHost
             }
         }
         $gatewayGateway = $gatewayOrigin

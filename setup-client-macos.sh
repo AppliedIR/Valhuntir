@@ -820,24 +820,65 @@ case "$CLIENT" in
                 printf -v GW_WHY "$LC_PORT_RANGE" "$GW_PORT_TEXT"
             fi
         fi
+        # v0.8.6's schema on an entry's form (config.ts :144-:154 at 566e20b6, with
+        # parseAllowedAddressEntry :134-:142 and normalizePort :125-:132): not empty;
+        # no "://", "/" or whitespace (JavaScript's \s, each one's UTF-8 bytes here);
+        # [address]:port or host:port, lowercased; the address not empty once a
+        # leading "[" and a trailing "]" are off; the port 1-65535. One it refuses
+        # stops LibreChat loading the whole file.
+        lc_v086_entry_form() {
+            local entry=$1 space address port
+            local bracketed='^\[([^]]+)]:([0-9]+)$' hostport='^([^:]+):([0-9]+)$'
+            [[ -n "$entry" && "$entry" != */* ]] || return 1
+            for space in $'\t' $'\n' $'\v' $'\f' $'\r' ' ' $'\302\240' $'\341\232\200' \
+                    $'\342\200\200' $'\342\200\201' $'\342\200\202' $'\342\200\203' \
+                    $'\342\200\204' $'\342\200\205' $'\342\200\206' $'\342\200\207' \
+                    $'\342\200\210' $'\342\200\211' $'\342\200\212' $'\342\200\250' \
+                    $'\342\200\251' $'\342\200\257' $'\342\201\237' $'\343\200\200' \
+                    $'\357\273\277'; do
+                [[ "$entry" != *"$space"* ]] || return 1
+            done
+            entry=$(lc_lower "$entry")
+            if [[ "$entry" =~ $bracketed || "$entry" =~ $hostport ]]; then
+                address="${BASH_REMATCH[1]}"
+                port="${BASH_REMATCH[2]}"
+            else
+                return 1
+            fi
+            address="${address#\[}"
+            address="${address%]}"
+            while [[ "$port" == 0?* ]]; do port="${port:1}"; done
+            [[ -n "$address" ]] && (( ${#port} <= 5 && 10#$port >= 1 && 10#$port <= 65535 ))
+        }
         if [[ -z "$GW_WHY" ]]; then
             GW_WRITTEN_HOST="$GW_HOST"
             GW_HOST=$(lc_lower "$GW_HOST")
+            GW_LISTED=""
             if [[ "$GW_IPV6_HOST" == yes ]]; then
                 # the URL Standard's IPv6 parser takes no zone ("%")
                 if [[ -z "$GW_HOST" ]]; then
                     GW_WHY="$LC_NO_HOST"
                 elif [[ "$GW_HOST" == *%* ]] || ! lc_whatwg_ipv6 "$GW_HOST"; then
                     printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
+                else
+                    GW_LISTED="[$GW_HOST]"
                 fi
             elif lc_ends_in_a_number "$GW_HOST"; then
-                if ! lc_whatwg_ipv4 "$GW_HOST"; then
+                if lc_whatwg_ipv4 "$GW_HOST"; then
+                    GW_LISTED="$GW_IPV4"
+                else
                     printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
                 fi
             elif [[ "$GW_HOST" == *:* ]]; then
                 printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
-            elif GW_NAME="${GW_HOST%.}"; [[ -z "${GW_NAME#www.}" ]]; then  # the name LibreChat matches
-                GW_WHY="$LC_NO_HOST"
+            else  # a name, as LibreChat matches it: no trailing dot, no "www."
+                GW_LISTED="${GW_HOST%.}"
+                GW_LISTED="${GW_LISTED#www.}"
+                if [[ -z "$GW_LISTED" ]]; then GW_WHY="$LC_NO_HOST"; fi
+            fi
+            # its entry, as it would be listed
+            if [[ -z "$GW_WHY" ]] && ! lc_v086_entry_form "$GW_LISTED:$GW_PORT"; then
+                printf -v GW_WHY "$LC_NOT_VALID" "$GW_HOST"
             fi
         fi
         GW_GATEWAY="$GW_ORIGIN"

@@ -173,6 +173,16 @@ SPELLINGS = {
     "a lone dot": ("https://.:4508", "dropped"),
     # the name LibreChat matches, without "www." and the trailing dot, is empty
     "www. and a dot": ("https://www..:4508", "dropped"),
+    # an entry LibreChat v0.8.6's schema refuses (config.ts :144-:154): whitespace,
+    # JavaScript's \s (:149), and an address empty once its "]" is off (:140)
+    "a space": ("https://a b:4508", "dropped"),
+    "a tab": ("https://a\tb:4508", "dropped"),
+    "a no-break space": ("https://a b:4508", "dropped"),
+    "an ogham space mark": ("https://a b:4508", "dropped"),
+    "an ideographic space": ("https://a　b:4508", "dropped"),
+    "a byte order mark": ("https://a﻿b:4508", "dropped"),
+    "a lone ]": ("https://]:4508", "dropped"),
+    "] after www.": ("https://www.]:4508", "dropped"),
     "query": ("https://gw.local:4508?x", "dropped"),
     "fragment": ("https://gw.local:4508#x", "dropped"),
     # an IPv6 host without brackets, as sift-gateway's join reply can give it:
@@ -253,6 +263,14 @@ NOT_VALID = {
     "https://foo.0x:4508": "foo.0x",
     "https://[::ffff:10.0.0.01]:4508": "::ffff:10.0.0.01",
     "https://a:b:4508": "a:b",
+    "https://a b:4508": "a b",
+    "https://a\tb:4508": "a\tb",
+    "https://a b:4508": "a b",
+    "https://a b:4508": "a b",
+    "https://a　b:4508": "a　b",
+    "https://a﻿b:4508": "a﻿b",
+    "https://]:4508": "]",
+    "https://www.]:4508": "www.]",
 }
 READ.update(
     {
