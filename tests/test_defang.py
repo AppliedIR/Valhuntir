@@ -291,16 +291,24 @@ def test_an_overlapping_occurrence_of_a_url_ioc_is_defanged_too(text, ioc, writt
     assert "http" not in got
 
 
-def test_a_long_chain_of_overlapping_occurrences_is_defanged_in_linear_time():
+@pytest.mark.parametrize(
+    "ioc",
+    [
+        pytest.param("http://a/http://a", id="a-short-ioc"),
+        pytest.param(("http://a/" * 4000)[:-1], id="an-ioc-half-the-text"),
+    ],
+)
+def test_a_long_chain_of_overlapping_occurrences_is_defanged_in_linear_time(ioc):
     """72 KB of a URL nested in its own path, each occurrence inside the one
-    before, is one span defanged once, not once per occurrence."""
+    before, is one span defanged once, not once per occurrence, however long
+    the IOC is. A wall-clock bound: the quadratic forms take 17 s and more."""
     import time
 
     from vhir_cli.defang import defang_iocs
 
     text = "http://a/" * 8000
     began = time.perf_counter()
-    got = defang_iocs(text, ["http://a/http://a"])
+    got = defang_iocs(text, [ioc])
     took = time.perf_counter() - began
     assert got == "hxxp://a/" * 8000
     assert took < 1.0, f"{took:.2f} s"
