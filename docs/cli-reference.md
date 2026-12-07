@@ -1,6 +1,6 @@
 # CLI Reference
 
-The `vhir` CLI is the examiner's tool for case management, approval, reporting, evidence handling, and configuration. `vhir approve` and `vhir reject` need the examiner at a terminal, and the Claude Code deny rules block them from the AI's shell; the other commands are not blocked.
+The `vhir` CLI is the examiner's tool for case management, approval, reporting, evidence handling, and configuration. `vhir approve` and `vhir reject` need the examiner at a terminal, and the Claude Code deny rules block them from the AI's shell.
 
 ## Global Options
 

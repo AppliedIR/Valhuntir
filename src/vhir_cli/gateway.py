@@ -144,8 +144,7 @@ def remote_ca_cert() -> str | None:
 
 def remote_ssl_context() -> ssl.SSLContext:
     """A verifying context for a remote gateway: remote_ca_cert() when there is
-    one, else the system store. Never unverified, unlike the local context:
-    a CA that won't load raises GatewayCertError."""
+    one, else the system store. A CA that won't load raises GatewayCertError."""
     ctx = ssl.create_default_context()
     ca = remote_ca_cert()
     if ca:
