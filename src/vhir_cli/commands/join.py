@@ -73,7 +73,7 @@ def cmd_join(args, identity: dict) -> None:
             timeout=30,
         )
     except requests.exceptions.SSLError as e:
-        print(f"TLS error: {e}", file=sys.stderr)
+        print(f"TLS error: {_shown(e)}", file=sys.stderr)
         if auto_https:
             print(
                 "If the gateway uses plain HTTP, specify the URL explicitly: "
@@ -88,7 +88,7 @@ def cmd_join(args, identity: dict) -> None:
             )
         sys.exit(1)
     except requests.exceptions.ConnectionError as e:
-        print(f"Connection failed: {e}", file=sys.stderr)
+        print(f"Connection failed: {_shown(e)}", file=sys.stderr)
         if auto_https:
             print(
                 f"Verify that the gateway is running at {sift_url}. "
@@ -316,7 +316,7 @@ def _join_urllib(sift_url, join_body, verify, args):
         print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
         sys.exit(1)
     except urllib.error.URLError as e:
-        print(f"Connection failed: {e}", file=sys.stderr)
+        print(f"Connection failed: {_shown(e)}", file=sys.stderr)
         sys.exit(1)
 
     _joined(data, args, sift_url)

@@ -610,8 +610,8 @@ def _wizard_client() -> str:
 
 def _prompt(message: str, default: str = "") -> str:
     try:
-        if default:
-            answer = input(f"{message} [{default}]: ").strip()
+        if default:  # shown escaped: it can be a gateway's text
+            answer = input(f"{message} [{_lc_shown(default)}]: ").strip()
             return answer or default
         return input(f"{message}: ").strip()
     except EOFError:
@@ -2736,7 +2736,7 @@ def _codex_listed(services: list) -> list[str]:
     named = [
         s for s in services if isinstance(s, dict) and isinstance(s.get("name"), str)
     ]
-    down = [s["name"] for s in named if not _serving(s)]
+    down = [_lc_shown(s["name"]) for s in named if not _serving(s)]  # escaped
     if down:
         print(
             f"  Not started now: {', '.join(down)}. Kept in Codex's profile; "
@@ -4007,7 +4007,7 @@ def _librechat_gateway(gateway: str) -> dict | str:
         if not closed:
             return LIBRECHAT_OPEN_BRACKET
         if after and not after.startswith(":"):
-            return LIBRECHAT_NOT_VALID.format(host=hostport.lower())
+            return LIBRECHAT_NOT_VALID.format(host=hostport.translate(_ASCII_LOWER))
         port = after[1:]
     else:
         host, colon, port = hostport.rpartition(":")
@@ -4019,12 +4019,12 @@ def _librechat_gateway(gateway: str) -> dict | str:
             elif _whatwg_ipv6(hostport):  # no port
                 host, port, ipv6 = hostport, "", True
     if port and not (port.isascii() and port.isdigit()):
-        return LIBRECHAT_NOT_VALID.format(host=hostport.lower())
+        return LIBRECHAT_NOT_VALID.format(host=hostport.translate(_ASCII_LOWER))
     number = int(port) if port else default
     if not 1 <= number <= 65535:  # normalizePort, config.ts :125-:132
         return LIBRECHAT_PORT_RANGE.format(port=port)
     written = host
-    host = host.lower()
+    host = host.translate(_ASCII_LOWER)  # A-Z only, as every writer lowercases
     if ipv6:
         if not host:
             return LIBRECHAT_NO_HOST

@@ -316,12 +316,18 @@ try {
     }
 } catch {
     Write-Err "Failed to connect to gateway at $Sift"
-    Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "  $(Show-Text $_.Exception.Message)" -ForegroundColor Red  # escaped
     exit 1
 } finally {
     [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $null
 }
 
+# the reply must be a JSON object, as vhir join and the Linux and macOS installers
+# read it: ConvertFrom-Json would take a list around one as the object itself
+if (-not "$($response.Content)".TrimStart().StartsWith('{')) {
+    Write-Err "Unexpected response from gateway"
+    exit 1
+}
 $json = $response.Content | ConvertFrom-Json
 
 if ($json.error) {
@@ -648,14 +654,14 @@ switch ($clientType) {
         $gatewayHost = ''
         $gatewayPortText = ''
         $gatewayShown = $gatewayOrigin
+        # A-Z lowercased (no letter past ASCII), as every writer lowercases a host
+        $lcAsciiLower = { param($text) [regex]::Replace($text, '[A-Z]', { param($m) $m.Value.ToLowerInvariant() }) }
         if ($gatewayUrl.Contains('?') -or $gatewayUrl.Contains('#')) {  # anywhere: it would be in every server's URL
             $gatewayWhy = $lcQuery
             $gatewayShown = $gatewayUrl
         } elseif ($gatewayAuthority.Contains('\')) {  # `new URL` reads it as "/", ending the host early
-            # the userinfo as written, the host's A-Z lowercased (no letter past
-            # ASCII, as every writer gives it)
-            $gatewayAscii = [regex]::Replace($gatewayHostPort, '[A-Z]', { param($m) $m.Value.ToLowerInvariant() })
-            $gatewayWhy = $lcNotValid -f ($gatewayUser + $gatewayAscii)
+            # the userinfo as written, the host's A-Z lowercased
+            $gatewayWhy = $lcNotValid -f ($gatewayUser + (& $lcAsciiLower $gatewayHostPort))
         } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
             $gatewayBracketed = $true
             $gatewayIPv6 = $true
@@ -666,7 +672,7 @@ switch ($clientType) {
                 $gatewayHost = $gatewayHostPort.Substring(1, $lcClose - 1)
                 $gatewayPortText = $gatewayHostPort.Substring($lcClose + 1)
                 if ($gatewayPortText -and -not $gatewayPortText.StartsWith(':', 'Ordinal')) {
-                    $gatewayWhy = $lcNotValid -f $gatewayHostPort.ToLowerInvariant()
+                    $gatewayWhy = $lcNotValid -f (& $lcAsciiLower $gatewayHostPort)
                 } elseif ($gatewayPortText) {
                     $gatewayPortText = $gatewayPortText.Substring(1)
                 }
@@ -688,7 +694,7 @@ switch ($clientType) {
             $gatewayHost = $gatewayHostPort
         }
         if (-not $gatewayWhy -and $gatewayPortText -and $gatewayPortText -notmatch '^[0-9]+\z') {
-            $gatewayWhy = $lcNotValid -f $gatewayHostPort.ToLowerInvariant()
+            $gatewayWhy = $lcNotValid -f (& $lcAsciiLower $gatewayHostPort)
         }
         if (-not $gatewayWhy) {  # normalizePort, config.ts :125-:132
             $gatewayPort = if ($gatewayPortText) { $gatewayPortText.TrimStart('0') } elseif ($gatewayScheme -eq 'https') { '443' } else { '80' }
@@ -723,7 +729,7 @@ switch ($clientType) {
         }
         if (-not $gatewayWhy) {
             $gatewayWrittenHost = $gatewayHost
-            $gatewayHost = $gatewayHost.ToLowerInvariant()
+            $gatewayHost = & $lcAsciiLower $gatewayHost
             $gatewayListed = ''
             if ($gatewayIPv6) {
                 # the URL Standard's IPv6 parser takes no zone ("%")

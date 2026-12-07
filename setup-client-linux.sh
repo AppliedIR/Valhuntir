@@ -549,6 +549,15 @@ JOIN_RESPONSE=$(curl "${CURL_OPTS[@]}" -X POST "$SIFT_URL/api/v1/setup/join" \
 # Parse JSON response with grep/sed (no Python dependency)
 # Response format: {"status":"joined","gateway_token":"vhir_gw_...","gateway_url":"...","backends":["forensic-mcp",...]}
 
+# the reply must be a JSON object, as vhir join and the Windows installer read it
+OBJECT='^[[:space:]]*[{]'
+if [[ ! "$JOIN_RESPONSE" =~ $OBJECT ]]; then
+    err "Unexpected response from gateway"
+    vhir_shown "$JOIN_RESPONSE"
+    printf '  Response: %s\n' "$VHIR_SHOWN"
+    exit 1
+fi
+
 # Check for error response
 if echo "$JOIN_RESPONSE" | grep -q '"error"'; then
     ERROR_MSG=$(echo "$JOIN_RESPONSE" | sed 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
@@ -569,20 +578,24 @@ if [[ -z "$GATEWAY_TOKEN" ]] || [[ "$GATEWAY_TOKEN" == "$JOIN_RESPONSE" ]]; then
     err "Could not extract gateway token from response"
     exit 1
 fi
-GATEWAY_URL=$(echo "$JOIN_RESPONSE" | sed 's/.*"gateway_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+# the value of the reply's first "gateway_url": one nested in it isn't the address
+URL_KEY='"gateway_url"'
+GATEWAY_VALUE=$(printf '%s\n' "${JOIN_RESPONSE#*"$URL_KEY"}" | sed -n '1s/^[[:space:]]*:[[:space:]]*//p')
+GATEWAY_URL=$(printf '%s\n' "$GATEWAY_VALUE" | sed -n 's/^"\([^"]*\)".*/\1/p')
 
-# Extract backends array — simple approach for ["a","b","c"] format
-BACKENDS_RAW=$(echo "$JOIN_RESPONSE" | sed 's/.*"backends"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/')
+# Extract backends array — simple approach for ["a","b","c"] format (none when
+# the reply has no "backends")
+BACKENDS_RAW=$(echo "$JOIN_RESPONSE" | sed -n 's/.*"backends"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p')
 # Convert "a","b","c" to newline-separated list
 BACKENDS=$(echo "$BACKENDS_RAW" | tr ',' '\n' | sed 's/[[:space:]]*"//g')
 
 # Use provided URL if gateway_url is empty or missing
-if [[ -z "$GATEWAY_URL" ]] || [[ "$GATEWAY_URL" == "$JOIN_RESPONSE" ]]; then
-    # a value that isn't a string (a number, say) isn't read, as in the Windows
-    # and Python installers, and is said; null is as no value
-    GATEWAY_URL=$(echo "$JOIN_RESPONSE" | sed -n 's/.*"gateway_url"[[:space:]]*:[[:space:]]*\([^"n[:space:]][^,}]*\).*/\1/p')
-    if [[ -n "$GATEWAY_URL" ]]; then
-        vhir_shown "$GATEWAY_URL"
+if [[ -z "$GATEWAY_URL" ]]; then
+    # a value that isn't a string (a number or an object, say) isn't read, as in
+    # the Windows and Python installers, and is said; null is as no value
+    VALUE_END='[,}]*'
+    if [[ -n "$GATEWAY_VALUE" && "$GATEWAY_VALUE" != '"'* && "$GATEWAY_VALUE" != null* ]]; then
+        vhir_shown "${GATEWAY_VALUE%%$VALUE_END}"
         warn "The gateway's join reply gives its address as $VHIR_SHOWN, which this installer can't read. Using $SIFT_URL, the address you joined through."
     fi
     GATEWAY_URL="$SIFT_URL"
