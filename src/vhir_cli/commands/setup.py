@@ -352,8 +352,11 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             print(f"  Gateway: ERROR ({e})")
             return
 
-    status = data.get("status", "unknown")
-    tools_count = data.get("tools_count", 0)
+    from vhir_cli.commands.client_setup import _lc_shown
+
+    # /health's text, each control character escaped
+    status = _lc_shown(str(data.get("status", "unknown")))
+    tools_count = _lc_shown(str(data.get("tools_count", 0)))
     print(f"  Status: {status} ({tools_count} tools, {elapsed:.0f}ms)")
 
     backends = data.get("backends", {})
@@ -367,10 +370,11 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
     fail_count = 0
 
     print()
-    for name, health in sorted(backends.items()):
+    for key, health in sorted(backends.items()):
+        name = _lc_shown(str(key))
         bstatus = health.get("status", "unknown")
         if bstatus == "ok":
-            tools = health.get("tools", "?")
+            tools = _lc_shown(str(health.get("tools", "?")))
             print(f"  {name:25s} running ({tools} tools)")
             ok_count += 1
         elif bstatus == "starting":
@@ -380,7 +384,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             print(f"  {name:25s} not started (the gateway retries every 30 s)")
             stopped_count += 1
         else:
-            err = health.get("error", "unknown error")
+            err = _lc_shown(str(health.get("error", "unknown error")))
             print(f"  {name:25s} FAIL ({err})")
             fail_count += 1
 

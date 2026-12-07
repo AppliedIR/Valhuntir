@@ -143,6 +143,8 @@ def _service_status(args) -> None:
         print("No services found.")
         return
 
+    from vhir_cli.commands.client_setup import _lc_shown
+
     print(f"{'Service':<25s} {'Status':<12s} {'Type':<10s} Health")
     print("-" * 60)
     for s in services:
@@ -152,7 +154,9 @@ def _service_status(args) -> None:
             status = "running"
         else:
             status = "starting" if health == "starting" else "stopped"
-        print(f"{s['name']:<25s} {status:<12s} {stype:<10s} {health}")
+        # the gateway's text, each control character escaped
+        name, stype, health = (_lc_shown(str(v)) for v in (s["name"], stype, health))
+        print(f"{name:<25s} {status:<12s} {stype:<10s} {health}")
 
 
 _RESTART_NOTE = (
@@ -192,6 +196,8 @@ def _service_action(args, action: str) -> None:
         if not services:
             print("No services found.")
             return
+        from vhir_cli.commands.client_setup import _lc_shown
+
         errors = 0
         for s in services:
             sname = s["name"]
@@ -201,11 +207,12 @@ def _service_action(args, action: str) -> None:
                 method="POST",
                 ssl_context=ssl_ctx,
             )
+            shown = _lc_shown(str(sname))  # the gateway's text, escaped
             if data and "error" not in data:
-                print(f"{sname}: {data.get('status', 'unknown')}")
+                print(f"{shown}: {_lc_shown(str(data.get('status', 'unknown')))}")
             else:
                 err = data.get("error", "unknown error") if data else "no response"
-                print(f"{sname}: FAILED ({err})", file=sys.stderr)
+                print(f"{shown}: FAILED ({_lc_shown(str(err))})", file=sys.stderr)
                 errors += 1
         if action == "restart" and errors < len(services):
             print(_RESTART_NOTE)

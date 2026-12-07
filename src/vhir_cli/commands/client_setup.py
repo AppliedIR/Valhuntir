@@ -1132,15 +1132,44 @@ def _find_claude_code_assets() -> Path | None:
 
 
 _PRODUCT_HOOKS = ("forensic-audit.sh", "case-dir-check.sh", "case-data-guard.sh")
-# One of them, at a place setup puts it, in a hook's command: a project's
-# `$CLAUDE_PROJECT_DIR/.claude/hooks/` or (Lite) `$CLAUDE_PROJECT_DIR/hooks/`,
-# or a `.claude/hooks/` folder by its path; then the end, a quote, a space, a
-# redirect or a separator. A script of the same name elsewhere is the user's.
-_OUR_HOOK_SCRIPT = re.compile(
-    r"(?:\$\{?CLAUDE_PROJECT_DIR\}?/(?:\.claude/)?hooks/|/\.claude/hooks/)(?:"
-    + "|".join(re.escape(h) for h in _PRODUCT_HOOKS)
-    + r")(?=$|[\s\"'<>|;&)])"
-)
+_PROJECT_VAR = ("$CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}")
+# A product hook's command that starts with the project's folder unquoted, as
+# an earlier template wrote it: a project path with a space would split it
+_PROJECT_DIR_UNQUOTED = re.compile(r"\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})/")
+
+
+def _our_hook(cmd, settings: Path, hooks_dir: Path | None = None) -> bool:
+    """Whether a hook's command runs one of our hook scripts from a folder setup
+    puts them in, the path quoted or not, with anything after it: any script in
+    ~/.vhir/hooks or hooks_dir; or one of ours in ~/.aiir/hooks (an install
+    before the rename), in $CLAUDE_PROJECT_DIR's .claude/hooks or (Lite) hooks,
+    or, for a project's settings, in the hooks folder beside them (where the
+    installers put it, by its full path). The same name anywhere else is the
+    user's script, as it is in ~/.claude/hooks beside the user's own settings.
+    Install's replace-in-place and uninstall both ask this."""
+    home = Path.home()
+
+    def forms(d: Path) -> list[str]:
+        at = [d.as_posix()]
+        if d.is_relative_to(home):
+            rel = d.relative_to(home).as_posix()
+            at += [f"{h}/{rel}" for h in ("~", "$HOME", "${HOME}")]
+        return at
+
+    every = forms(home / ".vhir" / "hooks") + (forms(hooks_dir) if hooks_dir else [])
+    named = forms(home / ".aiir" / "hooks")
+    named += [f"{v}/{d}" for v in _PROJECT_VAR for d in (".claude/hooks", "hooks")]
+    if settings != home / ".claude" / "settings.json":
+        named += forms(settings.parent / "hooks")
+    ours = "|".join(re.escape(h) for h in _PRODUCT_HOOKS)
+    path = (
+        rf"(?:{'|'.join(map(re.escape, every))})/[^\s/<>|;&)]+"
+        rf"|(?:{'|'.join(map(re.escape, named))})/(?:{ours})"
+    )
+    text = str(cmd).replace('"', "").replace("'", "")
+    return bool(re.search(rf"(?:^|(?<=[\s;&|(]))(?:{path})(?=$|[\s<>|;&)])", text))
+
+
 # read by the audit hooks: the shell commands with an MCP route, and the
 # sidecar that looks a command up
 _HOOK_DATA = ("mcp-route.py", "mcp-routes.tsv")
@@ -1717,6 +1746,24 @@ def _merged_settings(
     def add_missing(current: list, extra: list) -> list:
         return current + [x for x in extra if x not in current]
 
+    # Where a product hook runs, its path quoted (Claude Code runs a hook's
+    # command with sh -c; a home or a project path can have a space): from
+    # hooks_dir (global deployment), or from the project with
+    # $CLAUDE_PROJECT_DIR quoted, whichever template version wrote it
+    def placed(h: dict) -> None:
+        cmd = h.get("command", "")
+        if not isinstance(cmd, str) or _hook_script(cmd) not in _PRODUCT_HOOKS:
+            return
+        if hooks_dir:
+            h["command"] = f'"{hooks_dir / _hook_script(cmd)}"'
+        elif m := _PROJECT_DIR_UNQUOTED.match(cmd):
+            h["command"] = '"$CLAUDE_PROJECT_DIR"/' + cmd[m.end() :]
+
+    for entries in incoming.get("hooks", {}).values():
+        for entry in entries:
+            for h in entry.get("hooks", []):
+                placed(h)
+
     # Deep-merge hooks: merge arrays for each hook type
     if "hooks" in incoming:
         existing_hooks = existing.setdefault("hooks", {})
@@ -1725,12 +1772,18 @@ def _merged_settings(
                 existing_hooks[hook_type] = entries
             else:
                 # Deduplicate by (matcher, script basename) pair
-                # When a match is found, REPLACE the old command (handles path renames)
+                # When a match is found, REPLACE the old command (handles path
+                # renames); a user's own script with one of our names stays
                 existing_by_key: dict[tuple, dict] = {}
                 for entry in existing_hooks[hook_type]:
                     matcher = entry.get("matcher", "")
                     for h in entry.get("hooks", []):
-                        basename = _hook_script(h.get("command", ""))
+                        cmd = h.get("command", "")
+                        basename = _hook_script(cmd)
+                        if basename in _PRODUCT_HOOKS and not _our_hook(
+                            cmd, target, hooks_dir
+                        ):
+                            continue
                         existing_by_key[(matcher, basename)] = h
                 for entry in entries:
                     matcher = entry.get("matcher", "")
@@ -1760,15 +1813,12 @@ def _merged_settings(
             if not existing["hooks"][hook_type]:
                 del existing["hooks"][hook_type]
 
-    # Global deployment: the product hooks run from hooks_dir, the path quoted
-    # (Claude Code runs a hook's command with sh -c; a home can have a space)
-    if hooks_dir:
-        for entries in existing.get("hooks", {}).values():
-            for entry in entries:
-                for h in entry.get("hooks", []):
-                    name = _hook_script(h.get("command", ""))
-                    if name in _PRODUCT_HOOKS:
-                        h["command"] = f'"{hooks_dir / name}"'
+    # Our product hooks the template didn't replace run from there too
+    for entries in existing.get("hooks", {}).values():
+        for entry in entries:
+            for h in entry.get("hooks", []):
+                if _our_hook(h.get("command", ""), target, hooks_dir):
+                    placed(h)
 
     # Merge permissions (additive, preserve ask/defaultMode)
     if "permissions" in incoming:
@@ -4555,23 +4605,12 @@ def _remove_forensic_settings(path: Path) -> None:
     except (json.JSONDecodeError, OSError):
         return
 
-    # Remove forensic hooks: under every event, each hook that runs a script
-    # from ~/.vhir/hooks/ (all of that folder is ours), runs one of our hook
-    # scripts from a place setup puts it (however its path is written:
-    # quoted, with a redirect after it, from $CLAUDE_PROJECT_DIR/hooks/ or a
-    # .claude/hooks/ folder), or is the forensic-rules prompt. A user's own
-    # hooks stay, even beside ours in one entry.
-    global_hooks = str(Path.home() / ".vhir" / "hooks") + "/"
-
+    # Remove forensic hooks: under every event, each hook that is ours as
+    # install counts it (_our_hook), or is the forensic-rules prompt. A user's
+    # own hooks stay, even beside ours in one entry.
     def ours(hook) -> bool:
         cmd = str(hook.get("command", "")) if isinstance(hook, dict) else ""
-        if (
-            global_hooks in cmd
-            or "~/.vhir/hooks/" in cmd
-            or "$HOME/.vhir/hooks/" in cmd
-        ):
-            return True
-        return bool(_OUR_HOOK_SCRIPT.search(cmd)) or "forensic-rules" in cmd
+        return _our_hook(cmd, path) or "forensic-rules" in cmd
 
     hooks = data.get("hooks", {})
     if isinstance(hooks, dict):

@@ -1016,11 +1016,12 @@ def test_a_removed_rule_names_what_replaces_it(box, capsys, old, by):
 
 
 def test_hooks_moved_and_removed_are_named(box, capsys):
+    old = f"{box.home}/.aiir/hooks/forensic-audit.sh"  # ours, before the rename
     hooks = {
         "PostToolUse": [
             {
                 "matcher": "Bash",
-                "hooks": [{"type": "command", "command": "/old/forensic-audit.sh"}],
+                "hooks": [{"type": "command", "command": old}],
             }
         ],
         "PreToolUse": [
@@ -1036,7 +1037,7 @@ def test_hooks_moved_and_removed_are_named(box, capsys):
     new = box.home / ".vhir" / "hooks" / "forensic-audit.sh"
     assert got[1:] == [
         f'- moves the PostToolUse (Bash) hook forensic-audit.sh to "{new}" '
-        "(it runs /old/forensic-audit.sh now)",
+        f"(it runs {old} now)",
         "- adds the UserPromptSubmit hook \"cat << 'X'\"",
         "- removes the PreToolUse (Bash) hook pre-bash-guard.sh",
     ]
