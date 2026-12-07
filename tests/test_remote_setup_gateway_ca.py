@@ -3,10 +3,9 @@ the SIFT's own CA, through the real health probe and service discovery.
 
 The client trusts the CA the client setup scripts use: CA_CERT when it is set,
 else ~/.vhir/tls/ca-cert.pem, else the system store. Its direct request to
-the gateway is verified, so a gateway it can't verify never gets the bearer
-from that request (a redirect is a separate matter), and a certificate
-failure says so with the way to fix it. Local setup keeps its own
-context, the permissive one included.
+the gateway is verified, so a gateway it can't verify never gets the bearer,
+and a certificate failure says so with the way to fix it. Local setup keeps
+its own context.
 
 The gateway is a stand-in over TLS on loopback whose certificate is signed by
 a throwaway CA. HOME is isolated and every value is synthetic.
@@ -315,7 +314,7 @@ def test_a_different_ca_is_a_certificate_failure_and_no_bearer_is_sent(box, caps
 def test_a_local_gateway_without_its_ca_never_makes_remote_setup_unverified(
     box, capsys
 ):
-    # a box with its own TLS gateway but no CA file: local setup is permissive
+    # a box with its own TLS gateway but no CA file
     vhir = box.home / ".vhir"
     vhir.mkdir()
     (vhir / "gateway.yaml").write_text(
@@ -363,7 +362,7 @@ def test_codex_trusts_the_ca_copied_to_vhir_tls(box):
     assert cs._codex_gateway_ca(servers, remote=True) == str(ca)
 
 
-def test_local_setup_keeps_its_permissive_context_without_a_ca(box):
+def test_local_setup_keeps_its_own_context_without_a_ca(box):
     vhir = box.home / ".vhir"
     vhir.mkdir()
     (vhir / "gateway.yaml").write_text(

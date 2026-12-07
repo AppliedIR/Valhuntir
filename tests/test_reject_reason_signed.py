@@ -169,8 +169,8 @@ def test_a_rewritten_reason_fails_verify_after_a_signed_edit(case, monkeypatch):
 
 
 def test_control_a_reject_line_without_a_reason_verifies_as_before(case):  # noqa: F811
-    # A line with no reason field, as every reject line before this change: the
-    # item's stored reason can't be checked against it, and verify passes.
+    # A line with no reason field, as every reject line before this change:
+    # verify reads it as before.
     _reject(["F-steve-002"], "")
     assert "rejection_reason" not in _last_line("F-steve-002")
     _rewrite(case, "findings.json", "F-steve-002", rejection_reason="noise")
