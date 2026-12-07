@@ -1730,16 +1730,14 @@ def _merged_settings(
                 for entry in existing_hooks[hook_type]:
                     matcher = entry.get("matcher", "")
                     for h in entry.get("hooks", []):
-                        cmd = h.get("command", "")
-                        basename = cmd.rsplit("/", 1)[-1] if "/" in cmd else cmd
+                        basename = _hook_script(h.get("command", ""))
                         existing_by_key[(matcher, basename)] = h
                 for entry in entries:
                     matcher = entry.get("matcher", "")
                     matched = False
                     for h in entry.get("hooks", []):
                         cmd = h.get("command", "")
-                        basename = cmd.rsplit("/", 1)[-1] if "/" in cmd else cmd
-                        key = (matcher, basename)
+                        key = (matcher, _hook_script(cmd))
                         if key in existing_by_key:
                             # Replace old command with new (handles .aiir → .vhir)
                             existing_by_key[key]["command"] = cmd
@@ -1762,14 +1760,15 @@ def _merged_settings(
             if not existing["hooks"][hook_type]:
                 del existing["hooks"][hook_type]
 
-    # Global deployment: the product hooks run from hooks_dir
+    # Global deployment: the product hooks run from hooks_dir, the path quoted
+    # (Claude Code runs a hook's command with sh -c; a home can have a space)
     if hooks_dir:
         for entries in existing.get("hooks", {}).values():
             for entry in entries:
                 for h in entry.get("hooks", []):
-                    name = h.get("command", "").rsplit("/", 1)[-1]
+                    name = _hook_script(h.get("command", ""))
                     if name in _PRODUCT_HOOKS:
-                        h["command"] = str(hooks_dir / name)
+                        h["command"] = f'"{hooks_dir / name}"'
 
     # Merge permissions (additive, preserve ask/defaultMode)
     if "permissions" in incoming:
@@ -1977,10 +1976,17 @@ def _hook_cmds(settings: dict) -> list[tuple[str, str, str]]:
     return out
 
 
+def _hook_script(cmd: str) -> str:
+    """The file a hook command runs: its path's last part, the path quoted or
+    not (a command with no "/" is itself)."""
+    path = cmd[1:-1] if len(cmd) > 1 and cmd[0] == cmd[-1] == '"' else cmd
+    return path.rsplit("/", 1)[-1]
+
+
 def _hook_name(cmd: str) -> str:
     """A script's file name, or an inline command's first line, quoted."""
     first = (cmd.splitlines() or [""])[0]
-    return first.rsplit("/", 1)[-1] if "/" in first else f'"{first[:40]}"'
+    return _hook_script(first) if "/" in first else f'"{first[:40]}"'
 
 
 def _hook_lines(old: list, new: list) -> list[str]:

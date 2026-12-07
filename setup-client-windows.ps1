@@ -237,7 +237,7 @@ if ($Uninstall) {
 
     if (Prompt-YN-Strict "  Remove entire Valhuntir workspace ($deployDir)?") {
         Remove-Item -Path $deployDir -Recurse -Force
-        $configYaml = Join-Path $HOME ".vhir" "config.yaml"
+        $configYaml = Join-Path $HOME (Join-Path ".vhir" "config.yaml")  # 5.1: two paths
         if (Test-Path $configYaml) { Remove-Item -Path $configYaml -Force }
         Write-Ok "Removed $deployDir"
     } else {
@@ -251,7 +251,7 @@ if ($Uninstall) {
             $fp = Join-Path $deployDir $f
             if (Test-Path $fp) { Remove-Item -Path $fp -Force }
         }
-        $configYaml = Join-Path $HOME ".vhir" "config.yaml"
+        $configYaml = Join-Path $HOME (Join-Path ".vhir" "config.yaml")  # 5.1: two paths
         if (Test-Path $configYaml) { Remove-Item -Path $configYaml -Force }
         Write-Ok "Config files removed. $casesDir preserved."
     }
@@ -1001,6 +1001,8 @@ New-Item -ItemType Directory -Path $hooksDir -Force | Out-Null
 $settingsPath = Join-Path $claudeDir "settings.json"
 $hookPath = Join-Path $hooksDir "forensic-audit.sh"
 
+# Claude Code runs a hook's command in Git Bash on Windows: the path is quoted,
+# so a home with a space in it (C:\Users\Jane Smith) stays one path
 $settingsObj = @{
     hooks = @{
         UserPromptSubmit = @(
@@ -1020,7 +1022,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = $hookPath.Replace('\', '/')
+                        command = '"' + $hookPath.Replace('\', '/') + '"'
                     }
                 )
             },
@@ -1029,7 +1031,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = $hookPath.Replace('\', '/')
+                        command = '"' + $hookPath.Replace('\', '/') + '"'
                     }
                 )
             }
@@ -1120,6 +1122,13 @@ if (Test-Path $settingsPath) {
                 if (-not $existing.hooks.$hookType) {
                     $existing.hooks | Add-Member -NotePropertyName $hookType -NotePropertyValue $settingsObj.hooks.$hookType
                 } else {
+                    # an earlier install's unquoted audit hook is the quoted one now
+                    $hookPlain = $hookPath.Replace('\', '/')
+                    foreach ($e in @($existing.hooks.$hookType)) {
+                        foreach ($h in @($e.hooks)) {
+                            if ($h.command -ceq $hookPlain) { $h.command = '"' + $hookPlain + '"' }
+                        }
+                    }
                     # an entry the file lacks (by matcher and command) is added, so a
                     # new one (the Skill matcher) reaches an existing file
                     $have = @{}

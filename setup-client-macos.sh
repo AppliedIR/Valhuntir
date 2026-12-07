@@ -1298,7 +1298,9 @@ mkdir -p "$DEPLOY_DIR/.claude/hooks"
 
 SETTINGS_FILE="$DEPLOY_DIR/.claude/settings.json"
 
-# Unquoted delimiter: $DEPLOY_DIR expands at write time.
+# Unquoted delimiter: $DEPLOY_DIR expands at write time. The hook's path is
+# quoted (\" stays as written here): Claude Code runs a hook's command with
+# sh -c, and a home can have a space in it (/Users/Jane Smith).
 # WARNING: Do not add $ variables to the rules text — they will expand.
 SETTINGS_CONTENT=$(cat << SETTINGS
 {
@@ -1320,7 +1322,7 @@ SETTINGS_CONTENT=$(cat << SETTINGS
         "hooks": [
           {
             "type": "command",
-            "command": "$DEPLOY_DIR/.claude/hooks/forensic-audit.sh"
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
           }
         ]
       },
@@ -1329,7 +1331,7 @@ SETTINGS_CONTENT=$(cat << SETTINGS
         "hooks": [
           {
             "type": "command",
-            "command": "$DEPLOY_DIR/.claude/hooks/forensic-audit.sh"
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
           }
         ]
       }
@@ -1442,6 +1444,17 @@ if "hooks" in incoming:
         if hook_type not in existing_hooks:
             existing_hooks[hook_type] = entries
         else:
+            # an earlier install's unquoted hook path is the quoted one now
+            quoted = {}
+            for entry in entries:
+                for h in entry.get("hooks", []):
+                    c = h.get("command", "")
+                    if len(c) > 1 and c[0] == c[-1] == '"':
+                        quoted[c[1:-1]] = c
+            for entry in existing_hooks[hook_type]:
+                for h in entry.get("hooks", []):
+                    if h.get("command") in quoted:
+                        h["command"] = quoted[h["command"]]
             # by matcher and command: one hook can serve two matchers (Bash, Skill)
             existing_keys = set()
             for entry in existing_hooks[hook_type]:
