@@ -558,6 +558,38 @@ def test_every_installer_shows_a_join_error_s_text_escaped(
     assert run.code not in (0, None) and run.url == "", run
 
 
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_joins_as_an_examiner_named_error(
+    tmp_path, monkeypatch, writer
+):
+    """A reply's "error" is its key only, never a value: an examiner can be
+    named so, and the reply holding that name is a join like any other."""
+    reply = {**_reply(["forensic-mcp"]), "status": "joined", "examiner": "error"}
+    run = _join(tmp_path, writer, json.dumps(reply), monkeypatch)
+    assert "Join failed" not in run.said and TOKEN not in run.said, run.said
+    assert run.code == 0 and run.url == SIFT, run
+
+
+# a join the gateway refuses, as sift-gateway writes it (one line, no spaces)
+# and spaced
+REFUSALS = {
+    "compact": '{"error":"Invalid or expired join code"}',
+    "spaced": '{"error": "Invalid or expired join code"}',
+}
+
+
+@pytest.mark.parametrize("body", list(REFUSALS.values()), ids=list(REFUSALS))
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_says_a_refused_join_failed(
+    tmp_path, monkeypatch, writer, body
+):
+    run = _join(tmp_path, writer, body, monkeypatch, status=400)
+    failed = [ln for ln in run.said.splitlines() if "Join failed: " in ln]
+    assert len(failed) == 1, run.said
+    assert failed[0].endswith("Join failed: Invalid or expired join code"), failed
+    assert run.code not in (0, None) and run.url == "", run
+
+
 FAILED = "evil\x1b[2J"  # what a connection that fails says, an escape in it
 
 
