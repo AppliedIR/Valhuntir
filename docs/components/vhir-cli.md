@@ -71,7 +71,7 @@ Per-command detail is in the [CLI reference](../cli-reference.md).
 
 ## Limits and known gaps
 
-- The terminal passphrase stops a plain shell pipe, but not a program that uses a pseudo-terminal or runs with administrative rights.
+- The terminal passphrase can't be given through a shell pipe.
 - The Claude Code rules that block `vhir approve` and `vhir reject` guard against accidents; they aren't a security boundary.
 - The credential files can be read and written by processes running as the examiner, so they can be targeted for offline guessing.
 - `setup client` refuses Claude Desktop, because the commands it runs aren't audited.
