@@ -115,7 +115,6 @@ TRAPS = [
     ("http://a.http://x.y/", ["http://a.http://x.y/", "http://x.y/"]),
     ("http://x.com/?a=http://evil.com/aaaaaaaaaaa",
      ["http://evil.com/aaaaaaaaaaa", "http://x.com/?a=hxxp"]),
-    ("http://a/http://a/http://a", ["http://a/http://a"]),
     # a match inside a token
     ("1.2.3.4..abc 1.2.3.4.abc 1.2.3.4. 1.2.3.4", ["1.2.3.4"]),
     # case: U+0130 lowers to two characters; the dotless i, long s, Kelvin sign
@@ -179,6 +178,15 @@ ADVERSARIAL = "\n".join([
 @pytest.mark.parametrize("text,iocs", TRAPS)
 def test_each_trap_is_written_as_the_frozen_function_wrote_it(text, iocs):
     assert _same(text, iocs)
+
+
+def test_a_url_nested_in_a_url_ioc_is_written_defanged_unlike_the_frozen_function():
+    """Where defang_iocs differs from the replaced function, by design: a URL
+    nested in a URL IOC's path is written defanged too."""
+    text, iocs = "http://a/http://a/http://a", ["http://a/http://a"]
+    assert frozen_vhir(text, iocs) == frozen_report(text, iocs)
+    assert frozen_vhir(text, iocs) == "hxxp://a/http://a/http://a"
+    assert defang_iocs(text, iocs) == "hxxp://a/hxxp://a/http://a"
 
 
 def test_the_adversarial_report_is_written_as_the_frozen_function_wrote_it():
