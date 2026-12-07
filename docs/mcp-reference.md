@@ -243,7 +243,7 @@ Combined boost from source matching and technique matching is capped at 120% of 
 
 ## windows-triage-mcp
 
-Offline Windows baseline validation. Checks artifacts against 2.6 million known-good records from multiple Windows versions. No network calls required.
+Offline Windows baseline validation. Checks files against about 2.7 million baseline files from multiple Windows versions, plus process and service checks. No network calls required.
 
 | Tool | Parameters | Description | When the LLM uses it |
 |------|-----------|-------------|---------------------|

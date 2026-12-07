@@ -188,7 +188,7 @@ Evtx records are ECS-aligned: the record header gives `event.provider`, `event.a
 
 ### Hayabusa Auto-Detection
 
-After EVTX ingest, opensearch-mcp checks if Hayabusa is installed and automatically runs it against the event logs. Hayabusa applies 3,700+ Sigma-based detection rules and indexes the alerts into `case-*-hayabusa-*` indices. Ask the LLM to list detections or search for critical/high alerts.
+After EVTX ingest, opensearch-mcp checks if Hayabusa is installed and automatically runs it against the event logs. Hayabusa applies its own rule set, which comes with the Hayabusa install, not with Valhuntir: about 4,900 rule files in the Hayabusa rules folder on a SIFT install (measured with Hayabusa v3.9.0). It indexes the alerts into `case-*-hayabusa-*` indices. Ask the LLM to list detections or search for critical/high alerts.
 
 ### Querying Indexed Evidence
 
@@ -293,7 +293,7 @@ Ask the LLM to search for detection rules, MITRE techniques, forensic artifacts,
 
 ### Windows Baseline Validation (windows-triage-mcp)
 
-Offline validation against 2.6 million known Windows file and process baseline records. No network calls required.
+Offline file validation against about 2.7 million baseline files, plus process and service checks. No network calls required.
 
 Ask the LLM to check files, processes, services, scheduled tasks, registry entries, hashes, DLLs, named pipes, or filenames against the baseline. For example: "Is svchost.exe with parent cmd.exe normal?" or "Check if this hash is a known vulnerable driver."
 

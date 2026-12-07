@@ -94,7 +94,7 @@ Forensic tool execution on Windows, with catalog-gated execution — only tools 
 
 Evidence indexing, structured querying, and programmatic enrichment. Connects to a local or remote OpenSearch instance. 16 parsers cover the forensic evidence spectrum. Can run as a stdio MCP server (via gateway), HTTP server (standalone), CLI (`opensearch-ingest`), or vhir plugin (`vhir ingest`).
 
-Hayabusa auto-detection runs after EVTX ingest, applying 3,700+ Sigma rules and indexing alerts. Two post-ingest enrichment pipelines (triage baseline and threat intelligence) run programmatically with zero LLM token cost.
+Hayabusa auto-detection runs after EVTX ingest, applying Hayabusa's own rule set and indexing alerts. The rules come with the Hayabusa install, not with Valhuntir: about 4,900 rule files in the Hayabusa rules folder on a SIFT install (measured with Hayabusa v3.9.0). Two post-ingest enrichment pipelines (triage baseline and threat intelligence) run programmatically with zero LLM token cost.
 
 ### forensic-rag-mcp
 
@@ -102,7 +102,7 @@ Semantic search across 22,000+ forensic knowledge records from 23 authoritative 
 
 ### windows-triage-mcp
 
-Offline Windows baseline validation against 2.6 million known-good records. Databases cover files, processes, services, scheduled tasks, autorun entries, registry keys, hashes (LOLDrivers), LOLBins, hijackable DLLs, and named pipes across multiple Windows versions. All lookups are local — no network calls.
+Offline Windows baseline validation. File checks run against about 2.7 million baseline files. Databases cover files, processes, services, scheduled tasks, autorun entries, registry keys, hashes (LOLDrivers), LOLBins, hijackable DLLs, and named pipes across multiple Windows versions. All lookups are local — no network calls.
 
 ### threatintel-mcp
 
@@ -237,7 +237,7 @@ For clients that don't support project instructions, layers 1-5 carry the core g
 
 ### Layer 8: Windows Triage Baseline
 
-`windows-triage-mcp` provides offline validation against 2.6 million baseline records. The LLM checks files, processes, services, and registry entries against known-good data. This replaces reliance on the LLM's training data for Windows system knowledge with a deterministic database lookup.
+`windows-triage-mcp` provides offline file validation against about 2.7 million baseline files, plus process, service and registry checks. The LLM checks files, processes, services, and registry entries against known-good data. This replaces reliance on the LLM's training data for Windows system knowledge with a deterministic database lookup.
 
 ### Token Budget
 

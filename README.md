@@ -20,17 +20,17 @@ Valhuntir turns a single incident response analyst into the manager of an agenti
 
 Valhuntir ensures accountability and enforces human review of findings through signed approvals (each examiner's own key, unlocked by their passphrase) and multiple layered controls.
 
-Valhuntir is **LLM client agnostic** — connect any locally installed MCP-compatible client through the gateway. Supported clients are Claude Code and Codex (agents with a shell, set up with Valhuntir's controls) and self-hosted LibreChat (MCP-only, with a locked configuration). Other clients that support Streamable HTTP transport with Bearer token authentication can be pointed at the gateway by hand, unsupported. The client must run on your machine or local network — cloud-hosted services cannot reach internal gateway addresses. Forensic discipline is provided structurally at the gateway and MCP layer, not through client-specific prompt engineering, so the same rigor applies regardless of which AI model or client drives the investigation.
+Valhuntir is **LLM client agnostic** — connect any locally installed MCP-compatible client through the gateway. Supported clients are Claude Code and Codex (agents with a shell, set up with Valhuntir's controls) and self-hosted LibreChat (MCP-only, with a locked configuration when set up with `vhir setup client`). Other clients that support Streamable HTTP transport with Bearer token authentication can be pointed at the gateway by hand, unsupported. The client must run on your machine or local network — cloud-hosted services cannot reach internal gateway addresses. Forensic discipline is provided structurally at the gateway and MCP layer, not through client-specific prompt engineering, so the same rigor applies regardless of which AI model or client drives the investigation.
 
 > Looking for a simpler setup without the gateway or OpenSearch? See [Valhuntir Lite](#valhuntir-lite) (deprecated; removed in 0.7.0).
 
 ### Evidence Indexing with OpenSearch (Optional)
 
-With [opensearch-mcp](https://github.com/AppliedIR/opensearch-mcp), evidence is parsed programmatically and indexed into OpenSearch, giving the LLM purpose-built query tools instead of consuming billions of tokens reading raw artifacts. A 30-host triage collection with 50 million records becomes instantly searchable. Triage baseline and threat intelligence enrichment run programmatically — zero LLM tokens consumed.
+With [opensearch-mcp](https://github.com/AppliedIR/opensearch-mcp), evidence is parsed programmatically and indexed into OpenSearch, giving the LLM purpose-built query tools instead of consuming billions of tokens reading raw artifacts. Triage baseline and threat intelligence enrichment run programmatically — zero LLM tokens consumed.
 
 16 parsers cover the forensic evidence spectrum: Windows Event Logs (evtx), 10 EZ Tool artifact types (Shimcache, Amcache, MFT, USN, Registry, Shellbags, Jumplists, LNK, Recyclebin, Timeline), Volatility 3 memory forensics, JSON/JSONL (Suricata, tshark, Velociraptor), delimited (CSV, TSV, Zeek, bodyfile, supertimelines), Apache/Nginx access logs, W3C (IIS, HTTPERR, Windows Firewall), Windows Defender MPLog, Scheduled Tasks XML, Windows Error Reporting, SSH auth logs, PowerShell transcripts, Prefetch/SRUM (via Plaso or wintools-mcp), and Linux and macOS volumes, folders and disk images (via Plaso).
 
-Every parser produces deterministic content-based document IDs (re-ingest = zero duplicates), full provenance (`host.name`, `vhir.source_file`, `vhir.ingest_audit_id`), and proper `@timestamp` with timezone handling. Hayabusa auto-detection runs after EVTX ingest, applying 3,700+ Sigma rules and indexing alerts for structured querying.
+Every parser makes deterministic document IDs, so ingesting the same file again adds no duplicates. Evtx IDs come from the file path, record number and time, so a copy of the same log at another path is stored again. Every record carries full provenance (`host.name`, `vhir.source_file`, `vhir.ingest_audit_id`) and a proper `@timestamp` with timezone handling. If Hayabusa is installed, it runs after each evtx ingest and its alerts are indexed for structured querying. SIFT doesn't include it: install it with `vhir setup hayabusa`.
 
 ### Investigation Workflow
 
@@ -50,13 +50,15 @@ Without OpenSearch, steps 3-6 are replaced by the LLM doing direct tool executio
 
 | Component | Role | RAM (min) | RAM (rec) | Disk | Notes |
 |-----------|------|-----------|-----------|------|-------|
-| **Valhuntir with sift-mcp** | Gateway + MCP backends | 16 GB | 16 GB | 50 GB + evidence/extractions | SIFT Workstation (Ubuntu). Gateway capped at 4 GB. 24 GB for memory analysis with Volatility 3. |
-| **Valhuntir + OpenSearch** | Above + evidence indexing | 32 GB | 32 GB | 100 GB + evidence/extractions/indices | OpenSearch JVM 6 GB, container 8 GB. Can run on separate host. |
+| **Valhuntir with sift-mcp** | Gateway + MCP backends | 16 GB | 16 GB | 50 GB + evidence/extractions | SIFT Workstation (Ubuntu). The gateway and the tools it runs share a limit of 75% of RAM. If a tool's process is killed at that limit, the gateway keeps running; if the gateway's own process is killed, systemd restarts it 5 seconds later. 24 GB for memory analysis with Volatility 3. |
+| **Valhuntir + OpenSearch** | Above + evidence indexing | 32 GB | 32 GB | 100 GB + evidence/extractions/indices | OpenSearch runs in Docker with a 4 GB heap and a 6 GB container limit. Can run on separate host. |
 | **Valhuntir Lite** (deprecated; removed in 0.7.0) | Stdio MCPs only, no gateway | 8 GB | 16 GB | 30 GB + evidence/extractions | No OpenSearch. Direct MCP from LLM client. |
 | **OpenSearch (remote)** | Dedicated indexing host | 12 GB | 16 GB | 100 GB + indices | Alternative to co-located. Connects via HTTPS. |
 | **wintools-mcp** | Windows forensic tools | 8 GB | 16 GB | 60 GB | Separate Windows VM to run Windows-only tools. |
 | **REMnux** | Malware analysis | 4 GB | 8 GB | 100 GB | Optional. Separate VM. [Docs](https://docs.remnux.org). |
 | **OpenCTI** | Threat intelligence | 16 GB | 32 GB | 50 GB SSD | Optional. Separate host. [Docs](https://docs.opencti.io). |
+
+These figures are guidance; the installers don't check RAM or disk.
 
 ## Platform Architecture
 
@@ -186,9 +188,9 @@ Valhuntir reinforces forensic discipline through multiple layers built into the 
 - **Forensic Knowledge (FK) package** — When a forensic tool is executed, the response is enriched with tool-specific caveats, corroboration suggestions, and field interpretation guidance. Delivered at the MCP response level, not in the system prompt, so it arrives exactly when the LLM needs it.
 - **Discipline reminders** — Each tool response includes a rotating forensic methodology reminder. Finding validation checks submissions against methodology standards and returns actionable feedback.
 - **MCP server instructions** — Each backend provides structured instructions during session initialization. The gateway aggregates them into a single coherent briefing.
-- **Client configuration** — For Claude Code, `vhir setup client` deploys forensic discipline docs, investigation rules, and tool reference guides as persistent context, and Valhuntir's workflows as Agent Skills. Other clients receive guidance through MCP server instructions.
+- **Client configuration** — For Claude Code, `vhir setup client` deploys forensic discipline docs, investigation rules, and tool reference guides as persistent context, and Valhuntir's workflows as Agent Skills. For Codex, the discipline docs go into Valhuntir's Codex profile as its instructions, the skills into `~/.agents/skills/`, and the finding skeptic into `~/.codex/agents/`. LibreChat gets a prompt prefix in the generated model settings. All clients also get the MCP server instructions.
 - **Forensic RAG** — Semantic search across 22,000+ records from 23 authoritative sources (Sigma, MITRE ATT&CK, LOLBAS, Atomic Red Team, and more). Grounds LLM analysis in authoritative references rather than training data.
-- **Windows triage baseline** — Offline validation against 2.6 million known-good records. No network calls required.
+- **Windows triage baseline** — Offline file validation against about 2.7 million baseline files, plus process and service checks. No network calls required.
 
 These layers reinforce each other through consistent, contextual repetition across all interaction surfaces. See the [Architecture documentation](https://appliedir.github.io/Valhuntir/architecture/) for full details.
 
@@ -282,19 +284,19 @@ cases/INC-2026-0219/
 └── audit/
     ├── forensic-mcp.jsonl
     ├── sift-mcp.jsonl
-    ├── claude-code.jsonl       # PostToolUse hook captures (Claude Code only)
+    ├── claude-code.jsonl       # Shell commands from Claude Code and Codex on the SIFT (Codex lines carry "client": "codex")
     └── ...
 ```
 
 ### External Dependencies
 
-- **Zeltser IR Writing MCP** — Report-writing guidance (reports are built locally without it). Configured automatically by `vhir setup client`. URL: https://website-mcp.zeltser.com/mcp (HTTPS, no auth)
+- **Zeltser IR Writing MCP** — Recommended for report writing: `generate_report` returns guidance that names its tools, and reports generate and save without it. Configured automatically by `vhir setup client`. URL: https://website-mcp.zeltser.com/mcp (HTTPS, no auth)
 
 ## Quick Start
 
 ### SIFT Workstation
 
-Requires Python 3.11+ and sudo access. The installer handles everything: MCP servers, gateway, vhir CLI, the signed decision ledger and signing-key folders, examiner identity, and LLM client configuration. When you select Claude Code, additional forensic controls are deployed (kernel-level sandbox, case data deny rules, PreToolUse guard hook, PostToolUse audit hook, provenance enforcement, signed human approval). Other clients get MCP config only.
+Needs sudo and internet access. The installer uses the system Python if it is 3.11 or later; otherwise it downloads a private Python 3.12 with uv (0.8.0 or later, installed if missing). The installer handles everything: MCP servers, gateway, vhir CLI, the signed decision ledger and signing-key folders, examiner identity, and LLM client configuration. When you select Claude Code or Codex, Valhuntir's controls for that client are installed. For Claude Code: kernel-level sandbox, case data deny rules, PreToolUse guard hook, PostToolUse audit hook, provenance enforcement, signed human approval. For Codex: managed requirements in `/etc/codex/requirements.toml` that keep Codex's sandbox on, block its shell from the signing store and the gateway's tokens, guard case data and audit its commands. LibreChat gets its MCP config with the lock (allowed addresses, no user-added MCP servers).
 
 **Quick** — Core platform only, no databases (~70 MB):
 
@@ -302,10 +304,10 @@ Requires Python 3.11+ and sudo access. The installer handles everything: MCP ser
 curl -fsSL https://raw.githubusercontent.com/AppliedIR/sift-mcp/main/quickstart.sh -o /tmp/vhir-quickstart.sh && bash /tmp/vhir-quickstart.sh
 ```
 
-**Recommended** — Adds the RAG knowledge base (22,000+ records from 23 authoritative sources) and Windows triage databases (2.6M baseline records), downloaded as pre-built snapshots. Requires ~14 GB disk space:
+**Recommended** — Adds the RAG knowledge base (22,000+ records from 23 authoritative sources) and Windows triage databases (about 2.7 million baseline files), downloaded as pre-built snapshots. Requires ~8 GB disk space with the default CPU PyTorch build, or ~12.5 GB with `--gpu`:
 
-- ~7 GB — ML dependencies (PyTorch, CUDA) required by the RAG embedding model
-- ~6 GB — Windows triage baseline databases (2.6M rows, decompressed)
+- ML dependencies required by the RAG embedding model. PyTorch takes 0.7 GB with the CPU build (the default on a new install) or 5.4 GB with `--gpu` (CUDA, needs an NVIDIA GPU)
+- ~6 GB — Windows triage baseline databases (about 2.7 million baseline files, decompressed)
 - ~1 GB — RAG index, source code, and everything else
 
 ```
@@ -326,6 +328,8 @@ git clone https://github.com/AppliedIR/sift-mcp.git && cd sift-mcp
 # For remote access with TLS, run instead:
 # ./setup-sift.sh --remote
 ```
+
+With no tier flag, `./setup-sift.sh` asks for a tier (Recommended is the default); `./setup-sift.sh --custom` goes straight to the package picker. Run `./setup-sift.sh -h` for all options, including `--client=claude-code|codex|librechat`, `--cpu`/`--gpu`, `--no-ez-tools` and `--cases-dir=`.
 
 ### Windows Forensic Workstation (optional)
 
@@ -363,7 +367,7 @@ The commands below are intentional human-in-the-loop checkpoints. Approving and 
 
 ### Human-Only Commands (require the passphrase or a terminal)
 
-These commands are for the examiner at a terminal. Valhuntir's Claude Code settings deny `vhir approve` and `vhir reject` to the assistant's shell tool, which guards against an accidental or instructed run; it isn't a security boundary.
+These commands are for the examiner at a terminal. Valhuntir's Claude Code settings deny `vhir approve` and `vhir reject` to the assistant's shell tool, which guards against an accidental or instructed run; it isn't a security boundary. Codex has no such rule; its instructions tell it never to run `vhir approve`. For both, the passphrase read from the terminal is what stops a signature.
 
 #### approve
 
@@ -477,7 +481,10 @@ vhir case reopen INC-2026-02191200                       # Reopen a closed case
 vhir case list                                           # List available cases
 vhir case status                                         # Show active case summary
 vhir case migrate                                        # Migrate to flat layout (see below)
+vhir case new-identity INC-2026-001-COPY                 # Give a copied case its own identity
 ```
+
+With opensearch-mcp installed, `vhir ingest` and its sibling commands (`vhir ingest-memory`, `vhir ingest-json`, `vhir ingest-delimited`, `vhir ingest-accesslog` and others) ingest evidence from the terminal; see the [opensearch-mcp README](https://github.com/AppliedIR/opensearch-mcp).
 
 #### review
 
@@ -593,7 +600,11 @@ Exchange a one-time join code for gateway credentials. Run on the remote machine
 ```
 vhir setup client                          # Interactive client configuration (recommended)
 vhir setup test                            # Test MCP server connectivity
+vhir setup join-code                       # One-time code for a remote machine (--expires HOURS, --revoke, --name)
+vhir setup hayabusa                        # Install the current Hayabusa release for this user (~/.local, no sudo)
 ```
+
+`vhir setup client --remote --sift=URL` sets up a client on another machine without a join code; it asks for the gateway token, or takes `--token`.
 
 #### setup client
 
@@ -605,7 +616,9 @@ vhir setup client --client=claude-code --sift=http://127.0.0.1:4508 -y    # Loca
 vhir setup client --sift=SIFT_IP:4508 --windows=WIN_IP:4624               # SIFT + Windows
 ```
 
-For remote orchestrator setups (Path 2), remote examiners run a platform-specific setup script that creates a `~/vhir/` workspace with MCP config, forensic controls, and discipline docs:
+Codex can use a model server on your network: `vhir setup client --client=codex --provider-url http://SERVER:PORT/v1 --model MODEL` (`--model` can be repeated; `--model-context-window MODEL=TOKENS` gives a window the server doesn't report). These flags are for Codex only. The server must serve the Responses API (`/v1/responses`); a server that needs a key isn't supported in this version. See sift-mcp `docs/codex.md`.
+
+For remote orchestrator setups (Path 2), remote examiners run a setup script for their platform. It joins the gateway, asks which client to set up (Claude Code, Codex or LibreChat), and creates `~/vhir/`. Claude Code gets the MCP config, settings, hooks and discipline docs there. Codex gets Valhuntir's profile in `~/.codex/`. LibreChat gets a server list to merge. On Linux, `--client=` picks the client and `--ca-cert=` names the SIFT's CA file. On Linux and macOS, copy the SIFT's `~/.vhir/tls/ca-cert.pem` to `~/.vhir/tls/ca-cert.pem` on the examiner's machine first; on Linux you can name it with `--ca-cert=` instead. On Windows, the script prints how to point Claude Code or Codex at a copy of the SIFT's CA file:
 
 ```
 # Linux
@@ -627,10 +640,13 @@ Always launch your LLM client from `~/vhir/` or a subdirectory. Forensic control
 
 | Client | Platforms | Config file | Extras |
 |--------|-----------|-------------|--------|
-| Claude Code | Linux, macOS, Windows | `~/vhir/.mcp.json` or `~/.claude.json` (SIFT) | `CLAUDE.md`, `settings.json`, sandbox, audit hooks |
-| Codex | Linux, macOS, Windows | `~/.codex/valhuntir.config.toml` (`codex -p valhuntir`) | Instructions in the profile, skills in `~/.agents/skills/`, Codex's sandbox |
-| LibreChat | Any (browser) | `librechat.yaml` (`mcpServers` section) | Valhuntir generates `librechat_mcp.yaml` reference to merge |
-| Other MCP clients | unsupported | `vhir-mcp-config.json` written by hand | not set up by vhir |
+| Claude Code | Linux (SIFT); Linux, macOS, Windows (remote) | SIFT: `~/.claude.json`. Client scripts: `~/vhir/.mcp.json`. `vhir setup client` on another machine: `.mcp.json` in the folder you run it from | `CLAUDE.md`, `settings.json`, skills, sandbox, guard and audit hooks. On a remote machine its shell commands are not in the case audit |
+| Codex (SIFT) | Linux (SIFT) | `~/.codex/valhuntir.config.toml`; run `codex -p valhuntir` in a case folder | Instructions in the profile, skills in `~/.agents/skills/`, managed requirements in `/etc/codex/requirements.toml` (sandbox on, signing store and tokens unreadable, commands audited) |
+| Codex (remote) | Linux, macOS, Windows | The same profile; run `codex -p valhuntir` from `~/vhir` | No managed settings. Its shell commands are not in the case audit; only its MCP calls are |
+| LibreChat | Self-hosted, any browser | Merge `librechat_mcp.yaml` into `librechat.yaml` | LibreChat v0.8.6 or later. `vhir setup client --client=librechat`, on the SIFT or with `--remote` on another machine, writes the locked file (allowed addresses, no user-added MCP servers, model settings). The `setup-client-*` scripts write the server list only. See sift-mcp `docs/librechat-setup.md` |
+| Other MCP clients | Not supported | Not set up by vhir | A client with Streamable HTTP and Bearer token support can be pointed at the gateway by hand. It gets the server-side controls only |
+
+Codex is tested with version 0.158 or later; setup says so when it finds an older one.
 
 Claude Code on Windows requires Git for Windows (provides Git Bash) or WSL. Other MCP clients that support Streamable HTTP transport with Bearer token authentication can be pointed at the gateway by hand, unsupported — the gateway is not client-specific.
 
@@ -650,7 +666,7 @@ Every approval, rejection, and command execution is logged with examiner identit
 
 | Env var | Default | Purpose |
 |---|---|---|
-| `HAYABUSA_RULES_DIR` | *(autodetect)* | Path to hayabusa-rules directory (must contain a `config/` subdirectory). Set when hayabusa rules are installed outside the default locations (`/usr/local/share/hayabusa-rules`, `/usr/share/hayabusa-rules`, `/opt/hayabusa*/rules`). Example: `Environment=HAYABUSA_RULES_DIR=/srv/forensics/hayabusa-rules` in the gateway systemd unit file. |
+| `HAYABUSA_RULES_DIR` | *(autodetect)* | Path to hayabusa-rules directory (must contain a `config/` subdirectory). Checked first. Without it, the rules are looked for in `rules/` beside the `hayabusa` binary on `PATH` (links resolved; where `vhir setup hayabusa` installs them), then `/usr/local/share/hayabusa-rules`, `/usr/share/hayabusa-rules`, `/opt/hayabusa/rules`, `/opt/hayabusa-rules`, `/opt/hayabusa*/rules` and `/opt/hayabusa*`. Set it when the rules are somewhere else. Example: `Environment=HAYABUSA_RULES_DIR=/srv/forensics/hayabusa-rules` in the gateway systemd unit file. |
 | `VHIR_SHARD_BREAKER_THRESHOLD` | `3` | Consecutive shard-limit batch failures before the bulk-write circuit breaker halts ingest. |
 | `VHIR_INTEL_BREAKER_THRESHOLD` | `10` | Consecutive lookup errors, or consecutive unavailable answers from every configured threat-intel provider, before enrichment halts. Rate limits don't count. |
 | `VHIR_INTEL_RATE_LIMIT_RETRIES` | `5` | Per-IOC retry cap when a threat-intel provider rate-limits. |
@@ -698,10 +714,10 @@ cd sift-mcp
 ./quickstart-lite.sh --quick
 ```
 
-**Recommended** — Adds the RAG knowledge base (22,000+ records from 23 authoritative sources) and Windows triage databases (2.6M baseline records). Requires ~14 GB disk space:
+**Recommended** — Adds the RAG knowledge base (22,000+ records from 23 authoritative sources) and Windows triage databases (about 2.7 million baseline files). Requires ~8 GB disk space with the default CPU PyTorch build, or ~12.5 GB with `--gpu`:
 
-- ~7 GB — ML dependencies (PyTorch, CUDA) required by the RAG embedding model
-- ~6 GB — Windows triage baseline databases (2.6M rows, decompressed)
+- ML dependencies required by the RAG embedding model. PyTorch takes 0.7 GB with the CPU build (the default on a new install) or 5.4 GB with `--gpu` (CUDA, needs an NVIDIA GPU)
+- ~6 GB — Windows triage baseline databases (about 2.7 million baseline files, decompressed)
 - ~1 GB — RAG index, source code, and everything else
 
 ```
@@ -718,7 +734,7 @@ claude
 /welcome
 ```
 
-To update an existing Valhuntir Lite installation, re-run the installer from an updated clone:
+Lite is removed in 0.7.0. Until then, update it by re-running the installer from an updated clone:
 
 ```
 cd sift-mcp
@@ -789,11 +805,19 @@ graph LR
 | Claude Code → MS Learn MCP | HTTPS | `https://learn.microsoft.com/api/mcp` — streamable-http type in .mcp.json |
 | Claude Code → Zeltser IR Writing MCP | HTTPS | `https://website-mcp.zeltser.com/mcp` — streamable-http type in .mcp.json |
 
-No gateway, no sandbox, no deny rules. Claude runs forensic tools directly via Bash. Forensic discipline is suggested and reinforced via prompt hooks and reference documents, but Claude Code can choose to ignore them. See the [sift-mcp README](https://github.com/AppliedIR/sift-mcp#valhuntir-lite) for optional add-on install flags (`--opencti`, `--remnux`, `--mslearn`, `--zeltser`).
+No gateway, no sandbox, no deny rules. Claude runs forensic tools directly via Bash. Forensic discipline is suggested and reinforced via prompt hooks and reference documents, but Claude Code can choose to ignore them. Lite is deprecated and is removed in 0.7.0. Its add-on install flags (`--opencti`, `--remnux=`, `--mslearn`, `--zeltser`) are in the [sift-mcp README](https://github.com/AppliedIR/sift-mcp#valhuntir-lite).
 
-## What changes for AI clients in this release
+## What changed for AI clients
 
-After `vhir update` (or `vhir setup client`) redeploys the client controls:
+In 0.6.6.3:
+
+- **Codex can use a model server on your network** (`--provider-url`, `--model`; see
+  `vhir setup client` above).
+- **The installer needs Python 3.11 or later**, or downloads a private Python 3.12, and uv
+  0.8.0 or later.
+- **Valhuntir Lite is deprecated** and is removed in 0.7.0.
+
+In 0.6.6.2 and earlier, after `vhir update` (or `vhir setup client`) redeploys the client controls:
 
 - **Claude Code refuses to start without its sandbox.** On a host where
   bubblewrap can't run, Claude Code now stops with a message instead of running
@@ -824,7 +848,9 @@ After `vhir update` (or `vhir setup client`) redeploys the client controls:
   and record what happened; an approved finding's signature catches a later
   change.
 
-## Upgrading from Lite to Valhuntir
+## Moving from Lite to Valhuntir (before 0.7.0)
+
+Lite is deprecated and is removed in 0.7.0. Move to the full install before then.
 
 Both modes share the same Python venv, triage databases, and RAG index.
 Valhuntir adds the gateway (the MCP backends behind one HTTP endpoint),
