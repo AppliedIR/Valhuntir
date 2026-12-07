@@ -158,8 +158,13 @@ class TestUrlNormalization:
         assert self._run_join(sift) == f"{base}/api/v1/setup/join"
 
     # --sift and the join request's URL: a bracketed IPv6 host (RFC 3986) with no
-    # port gets :4508, like a name or IPv4 address. Hosts are documentation addresses.
+    # port gets :4508, like a name or IPv4 address; so does an empty port, a ":" with
+    # nothing after it (RFC 3986). Hosts are documentation addresses.
     SIFT = {
+        "ipv6 empty port": ("[::1]:", "https://[::1]:4508"),
+        "ipv6 empty port, scheme": ("https://[::1]:", "https://[::1]:4508"),
+        "ipv4 empty port": ("192.0.2.7:", "https://192.0.2.7:4508"),
+        "name empty port": ("https://sift.example:", "https://sift.example:4508"),
         "ipv6 loopback": ("https://[::1]", "https://[::1]:4508"),
         "ipv6": ("https://[2001:db8::7]", "https://[2001:db8::7]:4508"),
         "ipv6 bare": ("[2001:db8::7]", "https://[2001:db8::7]:4508"),
