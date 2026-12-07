@@ -90,22 +90,67 @@ function Backup-UserFile {
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
     Write-Host "    To undo: Copy-Item -LiteralPath $(& $q $bak) -Destination $(& $q $Path) -Force"
 }
+# A file that holds the gateway token is only the user's before the token goes in:
+# one that isn't there is made empty, then given that access. A write over a file
+# that is there keeps its access. Throws when the access can't be set, and an
+# empty file it made is taken away again.
+function Protect-OwnerOnly {
+    param([string]$Path)
+    $made = $false
+    if (-not (Test-Path -LiteralPath $Path)) {
+        [IO.File]::WriteAllBytes($Path, [byte[]]@())
+        $made = $true
+    }
+    try {
+        if ($env:OS -eq "Windows_NT") {
+            $acl = Get-Acl -LiteralPath $Path
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.Access | ForEach-Object { $acl.RemoveAccessRule($_) } | Out-Null
+            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
+                "FullControl", "Allow")
+            $acl.AddAccessRule($rule)
+            Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+        } else {
+            [IO.File]::SetUnixFileMode($Path, [IO.UnixFileMode]"UserRead, UserWrite")
+        }
+    } catch {
+        if ($made) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+}
 # Write new text over a file, backing the file up first if that changes it.
-# Returns whether it was written: not when the backup fails.
+# Returns whether it was written: not when the backup fails. -OwnerOnly: the text
+# holds the gateway token, so the file, its backup and the staging file are only
+# the user's before any of it is written.
 function Set-UserFile {
-    param([string]$Path, [string]$Text)
+    param([string]$Path, [string]$Text, [switch]$OwnerOnly)
     $tmp = "$Path.vhir-new"
-    Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue  # only this run's text
-    try { $Text | Set-Content -LiteralPath $tmp -Encoding UTF8 -ErrorAction Stop } catch {
+    # -Force: pwsh off Windows calls a file named with a leading "." hidden
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue  # only this run's text
+    try {
+        if ($OwnerOnly) {
+            Protect-OwnerOnly $tmp
+            if (Test-Path -LiteralPath $Path) { Protect-OwnerOnly $Path }
+        }
+        $Text | Set-Content -LiteralPath $tmp -Encoding UTF8 -ErrorAction Stop
+    } catch {
         Write-Warn "Could not write ${tmp}: $($_.Exception.Message). $Path NOT changed."
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue  # none left part-written
         return $false
     }
     $new = [IO.File]::ReadAllBytes($tmp)
-    Remove-Item -LiteralPath $tmp
+    Remove-Item -LiteralPath $tmp -Force
     if ((Test-Path -LiteralPath $Path) -and
         (($new -join ',') -ne ([IO.File]::ReadAllBytes($Path) -join ','))) {
         try { Backup-UserFile $Path } catch {
             Write-Warn "Could not back up ${Path}: $($_.Exception.Message). NOT changed."
+            return $false
+        }
+    }
+    if ($OwnerOnly -and -not (Test-Path -LiteralPath $Path)) {
+        try { Protect-OwnerOnly $Path } catch {
+            Write-Warn "Could not make $Path only yours: $($_.Exception.Message). NOT written."
             return $false
         }
     }
@@ -405,24 +450,15 @@ if (-not (Test-Path $vhirDir)) {
 $configFile = Join-Path $vhirDir "config.yaml"
 # a YAML double-quoted string: its "\" and '"' are escaped
 $gatewayUrlYaml = $gatewayUrl -replace '\\', '\\' -replace '"', '\"'
+# config.yaml is only the current user's before the token goes in
+try { Protect-OwnerOnly $configFile } catch {
+    Write-Err "Could not make $configFile only yours: $($_.Exception.Message). The token was NOT saved."
+    exit 1
+}
 @"
 gateway_url: "$gatewayUrlYaml"
 gateway_token: "$gatewayToken"
-"@ | Set-Content -Path $configFile -Encoding UTF8
-
-# Restrict config.yaml to current user only
-try {
-    $acl = Get-Acl $configFile
-    $acl.SetAccessRuleProtection($true, $false)
-    $acl.Access | ForEach-Object { $acl.RemoveAccessRule($_) } | Out-Null
-    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-        [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-        "FullControl", "Allow")
-    $acl.AddAccessRule($rule)
-    Set-Acl -Path $configFile -AclObject $acl
-} catch {
-    Write-Warn "Could not restrict permissions on $configFile`: $($_.Exception.Message)"
-}
+"@ | Set-Content -LiteralPath $configFile -Encoding UTF8
 
 Write-Ok "Credentials saved to $configFile"
 
@@ -495,14 +531,7 @@ while (-not $clientType) {  # an unknown answer is asked again
 switch ($clientType) {
     "claude-code" {
         $mcpJsonPath = Join-Path $deployDir ".mcp.json"
-        if (-not (Set-UserFile $mcpJsonPath ($mcpConfig | ConvertTo-Json -Depth 5))) { break }
-        $acl = Get-Acl $mcpJsonPath
-        $acl.SetAccessRuleProtection($true, $false)
-        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-            [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-            "FullControl", "Allow")
-        $acl.SetAccessRule($rule)
-        Set-Acl -Path $mcpJsonPath -AclObject $acl
+        if (-not (Set-UserFile $mcpJsonPath ($mcpConfig | ConvertTo-Json -Depth 5) -OwnerOnly)) { break }
         Write-Ok "Written: $mcpJsonPath"
     }
     "codex" { }  # Valhuntir's Codex profile, below
@@ -868,12 +897,20 @@ switch ($clientType) {
             interface = @{ mcpServers = @{ create = $false } }
         }
         if ($gatewayAllowed) { $librechatConfig.mcpSettings = @{ allowedAddresses = @($gatewayAddress) } }
-        $librechatConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
+        try { Protect-OwnerOnly $configPath } catch {  # it holds the gateway token
+            Write-Warn "Could not make $configPath only yours: $($_.Exception.Message). NOT written."
+            break
+        }
+        $librechatConfig | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $configPath -Encoding UTF8
         Write-Ok "Written: $configPath (merge into librechat.yaml)"
     }
     default {
         $configPath = Join-Path $deployDir "vhir-mcp-config.json"
-        $mcpConfig | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
+        try { Protect-OwnerOnly $configPath } catch {  # it holds the gateway token
+            Write-Warn "Could not make $configPath only yours: $($_.Exception.Message). NOT written."
+            break
+        }
+        $mcpConfig | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $configPath -Encoding UTF8
         Write-Ok "Written: $configPath (reference config)"
         Write-Info "Configure your LLM client using the entries in this file."
     }
@@ -939,7 +976,13 @@ if ($clientType -eq "codex") {
         $text += "$nl[mcp_servers.microsoft-learn]$nl" + 'url = "https://learn.microsoft.com/api/mcp"' + $nl
         $new = (New-Object System.Text.UTF8Encoding $false).GetBytes($text)  # no BOM
         $write = $true
-        if (Test-Path -LiteralPath $profilePath) {
+        $there = Test-Path -LiteralPath $profilePath
+        # the profile, and so its backup, is only the user's before the token goes in
+        try { Protect-OwnerOnly $profilePath } catch {
+            Write-Warn "Could not make $profilePath only yours: $($_.Exception.Message). NOT written."
+            $write = $false
+        }
+        if ($write -and $there) {
             $old = [IO.File]::ReadAllBytes($profilePath)
             if (($old -join ',') -eq ($new -join ',')) {
                 $write = $false
@@ -959,16 +1002,7 @@ if ($clientType -eq "codex") {
             }
         }
         if ($write) {
-            [IO.File]::WriteAllBytes($profilePath, $new)
-            if ($env:OS -eq "Windows_NT") {
-                $acl = Get-Acl $profilePath
-                $acl.SetAccessRuleProtection($true, $false)
-                $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                    [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-                    "FullControl", "Allow")
-                $acl.SetAccessRule($rule)
-                Set-Acl -Path $profilePath -AclObject $acl
-            }
+            [IO.File]::WriteAllBytes($profilePath, $new)  # over the file: its access kept
             Write-Ok "Written: $profilePath"
         }
     }

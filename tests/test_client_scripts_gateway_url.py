@@ -970,7 +970,9 @@ def test_the_shell_installers_config_yaml_holds_the_gateway_url_exactly(
     tmp_path, script, gateway
 ):
     text = (REPO / script).read_text()
-    run = _segment(text, 'mkdir -p "$HOME/.vhir" && chmod 700', "\nCONF\n)\n")
+    run = _function(text, "owner_only") + _segment(  # the helper the block uses
+        text, 'mkdir -p "$HOME/.vhir" && chmod 700', "\nCONF\n)\n"
+    )
     r = subprocess.run(
         ["/bin/bash", "-c", "set -euo pipefail\n" + run],
         env={
@@ -998,10 +1000,11 @@ def test_the_windows_config_yaml_holds_the_gateway_url_exactly(tmp_path, gateway
         "$ErrorActionPreference = 'Stop'\n"
         + f"$gatewayUrl = '{gateway}'\n"
         + f"$gatewayToken = '{TOKEN}'\n"
+        + _function(text, "Protect-OwnerOnly", "function ")
         + _segment(
             text,
             '$vhirDir = Join-Path $HOME ".vhir"\n',
-            '"@ | Set-Content -Path $configFile -Encoding UTF8\n',
+            '"@ | Set-Content -LiteralPath $configFile -Encoding UTF8\n',
         ),
         encoding="utf-8",
     )

@@ -444,7 +444,8 @@ def _script_run(
             'MCP_ENTRIES="$MCP_ENTRIES,\n'
             '$(build_mcp_entry_noauth zeltser-ir-writing "$ZELTSER")"\n'
         )
-    shown = _function(text, "vhir_shown() {")  # the display helper the block uses
+    # the display helper and the owner-only helper the block uses
+    shown = _function(text, "vhir_shown() {") + _function(text, "owner_only() {")
     run = STUBS + shown + entries + _mcp_json_block(script) + _librechat_block(script)
     out = tmp_path / "script"
     out.mkdir()
@@ -639,7 +640,8 @@ def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
     stderr."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     start = '$lcFloor = "'
-    block = _between(text, start, "$librechatConfig | ConvertTo-Json")
+    # up to the file's write, which starts by making the file only the user's
+    block = _between(text, start, "try { Protect-OwnerOnly $configPath }")
     script = tmp_path / "librechat.ps1"
     head = (
         "$ErrorActionPreference = 'Stop'\n"

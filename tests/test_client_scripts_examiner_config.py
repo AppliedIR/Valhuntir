@@ -23,7 +23,9 @@ STUBS = 'header(){ :; }\nok(){ :; }\ninfo(){ :; }\nprompt(){ echo "$2"; }\n'
 def _config_block(script: str) -> str:
     text = (REPO / script).read_text()
     i = text.index("# Store token")
-    return text[i : text.index("vhir_block VHIR_EXAMINER", i)]
+    f = text.index("\nowner_only() {\n") + 1  # the helper the block uses
+    helper = text[f : text.index("\n}\n", f) + 3]
+    return helper + text[i : text.index("vhir_block VHIR_EXAMINER", i)]
 
 
 def _write(home: Path, script: str, name: str) -> Path:

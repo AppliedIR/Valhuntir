@@ -857,6 +857,7 @@ def refresh_claude_code(budget, clients) -> tuple[str, str] | None:
         apply() or "",
         why,
         as_json=True,
+        mode=0o600,  # it holds the gateway token
         redact=_redact_tokens,
         summary=summary,
         rebuild=apply,
@@ -1188,7 +1189,9 @@ _LAUNCHERS_NOTED: set[Path] = set()
 
 
 def _backup(path: Path) -> Path:
-    """Copy path's bytes to <name>.vhir-backup-<UTC stamp> beside it (never *.md)."""
+    """Copy path's bytes to <name>.vhir-backup-<UTC stamp> beside it (never *.md).
+    The copy is made 0600 and given path's mode and times once its bytes are in,
+    so it is never wider than path while it is written."""
     from datetime import datetime, timezone
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1197,7 +1200,10 @@ def _backup(path: Path) -> Path:
     while bak.exists():
         n += 1
         bak = path.with_name(f"{path.name}.vhir-backup-{stamp}-{n}")
-    shutil.copy2(path, bak)
+    fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
+        shutil.copyfileobj(src, out)
+    shutil.copystat(path, bak)
     print(f"  Backed up: {path} -> {bak}")
     return bak
 
@@ -1566,6 +1572,10 @@ def _write_user_file(
     otherwise prints the change and keeps the file. summary: lines that say
     what the change does, printed before the diff. rebuild: called after the
     Yes for the text to write, from the file as it is then (None: kept).
+    mode: the file's mode, for a file that holds a secret (0600): one already
+    there is set to it before its backup is made and the new text is written,
+    and an unchanged one is set to it too. Without mode a new file is 0600 for
+    JSON, else 0644, and an existing one keeps its own.
     """
     if not path.exists():
         if mode is None:
@@ -1586,10 +1596,14 @@ def _write_user_file(
             )
             return "kept"
         if before == after:
+            if mode is not None:
+                path.chmod(mode)
             return "unchanged"
         old = json.dumps(before, indent=2, sort_keys=True) + "\n"
         new_view = json.dumps(after, indent=2, sort_keys=True) + "\n"
     elif old == new:
+        if mode is not None:
+            path.chmod(mode)
         return "unchanged"
     else:
         new_view = new
@@ -1619,6 +1633,8 @@ def _write_user_file(
         return "kept"
     if rebuild is not None and (new := rebuild()) is None:
         return "kept"
+    if mode is not None:
+        path.chmod(mode)  # before the backup copies it and the new text is written
     bak = _backup(path)
     _replace_bytes(path, new.encode(), path.stat().st_mode & 0o777)
     if _APPLIED is not None:  # -y: applied without asking; say so loudly
@@ -2942,6 +2958,7 @@ def _write_codex_profile(path: Path, text: str) -> str:
             )
             return "kept"
     if ours == text.encode():
+        path.chmod(0o600)  # it holds the gateway token
         record()
         return "unchanged"
     if hashlib.sha256(ours).hexdigest() == _manifest_get("codex_profile_sha256"):
@@ -2957,7 +2974,6 @@ def _write_codex_profile(path: Path, text: str) -> str:
         redact=_redact_tokens,
     )
     if status == "written":
-        path.chmod(0o600)
         record()
     return status
 

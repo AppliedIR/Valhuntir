@@ -146,6 +146,15 @@ backup_file() {
     warn "Backed up $f -> $bak"
     printf '    To undo: cp -p %q %q\n' "$bak" "$f"
 }
+# A file that holds the gateway token is only its owner's (0600) before the token
+# goes in: each one named that is already there is made 0600 first. A new one is
+# made under umask 077.
+owner_only() {
+    local f
+    for f in "$@"; do
+        if [[ -e "$f" ]]; then chmod 600 "$f"; fi
+    done
+}
 # Move a new version ($1) over a file ($2), backing the file up if that changes it.
 replace_file() {
     if [[ -f "$2" ]] && ! cmp -s "$1" "$2"; then backup_file "$2"; fi
@@ -545,7 +554,7 @@ mkdir -p "$HOME/.vhir" && chmod 700 "$HOME/.vhir"
 BS='\' DQ='"'
 CONF_URL=${GATEWAY_URL//"$BS"/"$BS$BS"}
 CONF_URL=${CONF_URL//"$DQ"/"$BS$DQ"}
-(umask 077 && cat > "$HOME/.vhir/config.yaml" <<CONF
+(umask 077 && owner_only "$HOME/.vhir/config.yaml" && cat > "$HOME/.vhir/config.yaml" <<CONF
 gateway_url: "$CONF_URL"
 gateway_token: "$GATEWAY_TOKEN"
 CONF
@@ -660,7 +669,8 @@ done
 case "$CLIENT" in
     claude-code)
         CONFIG_FILE="$DEPLOY_DIR/.mcp.json"
-        (umask 077 && echo "$MCP_JSON" > "$CONFIG_FILE.vhir-new" &&
+        (umask 077 && owner_only "$CONFIG_FILE" "$CONFIG_FILE.vhir-new" &&
+            echo "$MCP_JSON" > "$CONFIG_FILE.vhir-new" &&
             replace_file "$CONFIG_FILE.vhir-new" "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE"
         ;;
@@ -1186,12 +1196,12 @@ $GW_ENTRIES
   },
   \"interface\": {\"mcpServers\": {\"create\": false}}$GW_SETTINGS
 }"
-        (umask 077 && echo "$LIBRECHAT_JSON" > "$CONFIG_FILE")
+        (umask 077 && owner_only "$CONFIG_FILE" && echo "$LIBRECHAT_JSON" > "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE (merge into librechat.yaml)"
         ;;
     *)
         CONFIG_FILE="$DEPLOY_DIR/vhir-mcp-config.json"
-        (umask 077 && echo "$MCP_JSON" > "$CONFIG_FILE")
+        (umask 077 && owner_only "$CONFIG_FILE" && echo "$MCP_JSON" > "$CONFIG_FILE")
         ok "Written: $CONFIG_FILE (reference config)"
         info "Configure your LLM client using the entries in this file."
         ;;
@@ -1235,6 +1245,7 @@ if [[ "$CLIENT" == "codex" ]]; then
     else
         (
             umask 077
+            owner_only "$PROFILE" "$PROFILE.vhir-new"
             {
                 echo "# Valhuntir's Codex profile, for: codex -p valhuntir"
                 echo "# vhir's client setup writes this file. It holds the"
@@ -1274,8 +1285,7 @@ if [[ "$CLIENT" == "codex" ]]; then
                     printf '    %s\n' "$VHIR_SHOWN"
                 done
         fi
-        replace_file "$PROFILE.vhir-new" "$PROFILE"
-        chmod 600 "$PROFILE"
+        (umask 077 && replace_file "$PROFILE.vhir-new" "$PROFILE")
         ok "Written: $PROFILE"
     fi
     # Codex reads CODEX_CA_CERTIFICATE, else SSL_CERT_FILE: its profile can't name a CA.

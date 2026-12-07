@@ -50,7 +50,7 @@ SH_TOOLS = [
 STUBS = 'header() { :; }; err() { echo "ERR $*"; }\n'
 # the scripts' own functions the join blocks call, run as shipped
 SH_FUNCTIONS = ["vhir_shown() {", "refuse_control_url() {"]
-WIN_FUNCTIONS = ["function Show-Text {"]
+WIN_FUNCTIONS = ["function Show-Text {", "function Protect-OwnerOnly {"]
 
 
 def _functions(text, heads):
@@ -149,7 +149,7 @@ def _join(client, tmp_path, entered):
     home = tmp_path / "home"
     home.mkdir()
     if client == "windows":
-        block = _between(WIN, "# Join Gateway", "# Restrict config.yaml")
+        block = _between(WIN, "# Join Gateway", 'Write-Ok "Credentials saved')
         body = (
             _functions(WIN, WIN_FUNCTIONS)
             + f"$Sift = '{entered}'\n$Code = '{CODE}'\n"
