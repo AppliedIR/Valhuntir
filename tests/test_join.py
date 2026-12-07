@@ -157,6 +157,24 @@ class TestUrlNormalization:
     def test_a_name_that_starts_with_http_is_a_name(self, sift, base):
         assert self._run_join(sift) == f"{base}/api/v1/setup/join"
 
+    # --sift and the join request's URL: a bracketed IPv6 host (RFC 3986) with no
+    # port gets :4508, like a name or IPv4 address. Hosts are documentation addresses.
+    SIFT = {
+        "ipv6 loopback": ("https://[::1]", "https://[::1]:4508"),
+        "ipv6": ("https://[2001:db8::7]", "https://[2001:db8::7]:4508"),
+        "ipv6 bare": ("[2001:db8::7]", "https://[2001:db8::7]:4508"),
+        "ipv6 with port": ("https://[::1]:4508", "https://[::1]:4508"),
+        "ipv6 other port": ("[2001:db8::7]:9999", "https://[2001:db8::7]:9999"),
+        "ipv4": ("https://192.0.2.7", "https://192.0.2.7:4508"),
+        "ipv4 with port": ("192.0.2.7:9999", "https://192.0.2.7:9999"),
+        "name": ("sift.example.org", "https://sift.example.org:4508"),
+        "name with port": ("https://sift.example:4508", "https://sift.example:4508"),
+    }
+
+    @pytest.mark.parametrize(("sift", "base"), SIFT.values(), ids=SIFT.keys())
+    def test_the_join_url_has_a_port(self, sift, base):
+        assert self._run_join(sift) == f"{base}/api/v1/setup/join"
+
 
 class TestJoinCodeCommand:
     def test_prints_instructions(self, capsys, monkeypatch):

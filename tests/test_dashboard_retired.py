@@ -44,6 +44,12 @@ def test_portal_is_unchanged(tmp_path, monkeypatch, capsys):
 # gateway listens on ("::" listens on IPv6 only). Hosts are documentation addresses.
 HOSTS = {
     "all ipv6": ("::", "http://[::1]:4508/portal/"),
+    "all ipv6 ::0": ("::0", "http://[::1]:4508/portal/"),
+    "all ipv6 0::": ("0::", "http://[::1]:4508/portal/"),
+    "all ipv6 full": ("0:0:0:0:0:0:0:0", "http://[::1]:4508/portal/"),
+    "all ipv6 padded": ("0000:0000::0000", "http://[::1]:4508/portal/"),
+    "all ipv6 dotted": ("::0.0.0.0", "http://[::1]:4508/portal/"),
+    "all ipv6 bracketed": ("[::]", "http://[::1]:4508/portal/"),
     "ipv6": ("2001:db8::5", "http://[2001:db8::5]:4508/portal/"),
     "ipv6 loopback": ("::1", "http://[::1]:4508/portal/"),
     "all ipv4": ("0.0.0.0", "http://127.0.0.1:4508/portal/"),
