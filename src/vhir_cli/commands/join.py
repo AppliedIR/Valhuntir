@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -176,6 +177,30 @@ def _shown(text) -> str:
     return _lc_shown(str(text))
 
 
+# sift-gateway's join codes: 4 + "-" + 4 drawn from its alphabet (no 0, 1, I, L, O)
+_JOIN_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_JOIN_CODE = re.compile(f"[{_JOIN_ALPHABET}]{{4}}-[{_JOIN_ALPHABET}]{{4}}")
+
+
+def _refuse_unusable_reply(data) -> None:
+    """Stop at a join-code reply whose code isn't the gateway's form or whose
+    expiry isn't a number: the code goes into a line the examiner pastes on
+    another machine, so no step runs and no code is shown."""
+    if not isinstance(data, dict):
+        why = "it isn't a JSON object"
+    elif not (isinstance(data.get("code"), str) and _JOIN_CODE.fullmatch(data["code"])):
+        why = "its code isn't a join code"
+    elif isinstance(data.get("expires_hours"), bool) or not isinstance(
+        data.get("expires_hours"), (int, float)
+    ):
+        why = "its expiry isn't a number of hours"
+    else:
+        return
+    print(f"The gateway's join-code reply can't be used: {why}.", file=sys.stderr)
+    print("No join code is shown. Run 'vhir setup join-code' again.", file=sys.stderr)
+    sys.exit(1)
+
+
 def _unexpected(text: str) -> NoReturn:
     """Stop at a join reply that isn't a JSON object, showing it escaped (or
     "(empty)"): as the installers stop, nothing is written."""
@@ -317,7 +342,10 @@ def cmd_setup_join_code(args, identity: dict) -> None:
             why = resp.json().get("error", resp.text)
         except ValueError:
             why = resp.text
-        print(f"Failed to generate join code: {why}", file=sys.stderr)
+        # the gateway's text, escaped and cut to 300 characters
+        print(
+            f"Failed to generate join code: {_shown(str(why)[:300])}", file=sys.stderr
+        )
         sys.exit(1)
 
     data = resp.json()
@@ -385,11 +413,19 @@ def _revoke_join_codes(gateway_url: str, token: str) -> None:
     )
     try:
         with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
-            revoked = json.loads(resp.read()).get("revoked", 0)
+            reply = resp.read()
     except (urllib.error.HTTPError, urllib.error.URLError) as e:
-        print(f"Failed to revoke join codes: {e}", file=sys.stderr)
+        print(f"Failed to revoke join codes: {_shown(e)}", file=sys.stderr)
         sys.exit(1)
-    print(f"Ended {revoked} unused join code{'' if revoked == 1 else 's'}.")
+    try:
+        data = json.loads(reply)
+    except ValueError:
+        data = None
+    revoked = data.get("revoked") if isinstance(data, dict) else None
+    if type(revoked) is int:  # a whole number (not True or False)
+        print(f"Ended {revoked} unused join code{'' if revoked == 1 else 's'}.")
+    else:  # the reply gives no count it can be read as: none is shown
+        print("Ended the unused join codes.")
 
 
 def _join_code_urllib(gateway_url, token, args) -> dict:
@@ -420,7 +456,7 @@ def _join_code_urllib(gateway_url, token, args) -> dict:
         with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
             return json.loads(resp.read())
     except (urllib.error.HTTPError, urllib.error.URLError) as e:
-        print(f"Failed to generate join code: {e}", file=sys.stderr)
+        print(f"Failed to generate join code: {_shown(e)}", file=sys.stderr)
         sys.exit(1)
 
 
@@ -1304,6 +1340,7 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
     A code bound to an examiner name joins only that examiner (never a
     wintools host), so it prints the `vhir join` line and sets up nothing; an
     IPv6 address sets up nothing either (Windows clients join at IPv4)."""
+    _refuse_unusable_reply(data)
     join_code = data["code"]
     sift_host = _reply_host(data)  # the address the gateway listens on
     if sift_host is None:  # none in the reply, as from an older gateway
@@ -1320,7 +1357,7 @@ def _post_join_code_setup(data: dict, static_ip: str | None) -> None:
 
         gw = urlparse(_get_local_gateway_url())  # its scheme too: http or https
         port = gw.port or 4508
-        name = data["name"]
+        name = _shown(data["name"])
         print(f"\nJoin code: {join_code} (expires in {data['expires_hours']} hours)")
         print(
             f"This code joins as {name} only, and ends {name}'s earlier gateway tokens. "
@@ -1506,7 +1543,7 @@ def _push_smb_credentials(password: str, smb_user: str = "vhir-smb") -> None:
                 body = e.read().decode("utf-8", errors="replace").strip()[:300]
             except Exception as read_error:  # a body that never comes
                 body = f"(its body couldn't be read: {read_error})"
-            last = f"HTTP {e.code}: {body}"
+            last = f"HTTP {e.code}: {_shown(body)}"
             silent = False
             print(
                 f"  wintools-mcp answered the SMB credential push: {last}",
