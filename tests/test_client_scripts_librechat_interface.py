@@ -146,6 +146,12 @@ SPELLINGS = {
     "colons without brackets": ("https://a:b:4508", "none"),
     # brackets with nothing in them: no IPv6 address, and never localhost
     "empty brackets": ("https://[]:4508", "none"),
+    # no entry can be made from these: LibreChat v0.8.6 refuses a port outside
+    # 1-65535 (normalizePort, config.ts :125-:132), an address left open at "["
+    # has no IPv6 address, and "." has no name
+    "port past 65535": ("https://sift.lab:99999", "none"),
+    "unclosed bracket": ("https://[fd00::5:4508", "none"),
+    "a lone dot": ("https://.:4508", "none"),
     "IPv4, trailing dot": ("https://10.0.0.5.:4508", "entry"),
     "public IPv4, trailing dot": ("https://8.8.8.8.:4508", "none"),
     # LibreChat matches a name without "www." (domain.ts :245), and an entry
