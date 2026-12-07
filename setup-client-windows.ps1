@@ -80,12 +80,25 @@ function Merge-Union($cur, $new) {
 }
 
 # A user's file is backed up before it's changed, with the command that puts it back.
+# -OwnerOnly: the file holds the gateway token. A copy takes the access its folder
+# gives a new file, not the file's, so the backup is made empty and only the user's
+# first, and then its bytes go in.
 function Backup-UserFile {
-    param([string]$Path)
+    param([string]$Path, [switch]$OwnerOnly)
     $base = "$Path.vhir-backup-$((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))"
     $bak = $base; $n = 1
     while (Test-Path -LiteralPath $bak) { $n++; $bak = "$base-$n" }
-    Copy-Item -LiteralPath $Path -Destination $bak -ErrorAction Stop
+    if ($OwnerOnly) {
+        Protect-OwnerOnly $bak
+        try {
+            [IO.File]::WriteAllBytes($bak, [IO.File]::ReadAllBytes($Path))
+        } catch {
+            Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+            throw
+        }
+    } else {
+        Copy-Item -LiteralPath $Path -Destination $bak -ErrorAction Stop
+    }
     Write-Warn "Backed up $Path -> $bak"
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
     Write-Host "    To undo: Copy-Item -LiteralPath $(& $q $bak) -Destination $(& $q $Path) -Force"
@@ -121,8 +134,8 @@ function Protect-OwnerOnly {
 }
 # Write new text over a file, backing the file up first if that changes it.
 # Returns whether it was written: not when the backup fails. -OwnerOnly: the text
-# holds the gateway token, so the file, its backup and the staging file are only
-# the user's before any of it is written.
+# holds the gateway token, so the file, its backup (Backup-UserFile -OwnerOnly) and
+# the staging file are only the user's before any of it is written.
 function Set-UserFile {
     param([string]$Path, [string]$Text, [switch]$OwnerOnly)
     $tmp = "$Path.vhir-new"
@@ -143,7 +156,7 @@ function Set-UserFile {
     Remove-Item -LiteralPath $tmp -Force
     if ((Test-Path -LiteralPath $Path) -and
         (($new -join ',') -ne ([IO.File]::ReadAllBytes($Path) -join ','))) {
-        try { Backup-UserFile $Path } catch {
+        try { Backup-UserFile $Path -OwnerOnly:$OwnerOnly } catch {
             Write-Warn "Could not back up ${Path}: $($_.Exception.Message). NOT changed."
             return $false
         }
@@ -977,7 +990,8 @@ if ($clientType -eq "codex") {
         $new = (New-Object System.Text.UTF8Encoding $false).GetBytes($text)  # no BOM
         $write = $true
         $there = Test-Path -LiteralPath $profilePath
-        # the profile, and so its backup, is only the user's before the token goes in
+        # the profile and its backup (Backup-UserFile -OwnerOnly) are only the user's
+        # before the token goes in
         try { Protect-OwnerOnly $profilePath } catch {
             Write-Warn "Could not make $profilePath only yours: $($_.Exception.Message). NOT written."
             $write = $false
@@ -995,7 +1009,7 @@ if ($clientType -eq "codex") {
                     $line = $_.InputObject.TrimEnd("`r") -replace '(vhir_[a-z]{2}_)[0-9A-Za-z]+', '$1...'
                     Write-Host ("    " + $mark + (Show-Text $line))
                 }
-                try { Backup-UserFile $profilePath } catch {
+                try { Backup-UserFile $profilePath -OwnerOnly } catch {
                     Write-Warn "Could not back up ${profilePath}: $($_.Exception.Message). NOT changed."
                     $write = $false
                 }

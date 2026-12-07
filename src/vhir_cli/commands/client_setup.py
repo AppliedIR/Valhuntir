@@ -925,11 +925,12 @@ def _claude_json_plan(path: Path, servers: dict) -> tuple[list, list] | None:
 
 
 def _announce_claude_json(path: Path, plan: tuple, removed: list) -> None:
-    """Back up ~/.claude.json before Valhuntir changes it, and say what changes."""
+    """Back up ~/.claude.json before Valhuntir changes it, and say what changes.
+    It holds the gateway token, so the backup is 0600 whatever its mode."""
     added, changed = plan
     if not (added or changed or removed) or not path.is_file():
         return
-    bak = _backup(path)
+    bak = _backup(path, owner_only=True)
     if _APPLIED is not None:  # -y: in the undo block too
         _APPLIED.append((bak, path))
     for label, names in (("added", added), ("removed (duplicates)", removed)):
@@ -1188,10 +1189,11 @@ _LAUNCHERS_UPDATED: list[Path] = []
 _LAUNCHERS_NOTED: set[Path] = set()
 
 
-def _backup(path: Path) -> Path:
+def _backup(path: Path, owner_only: bool = False) -> Path:
     """Copy path's bytes to <name>.vhir-backup-<UTC stamp> beside it (never *.md).
     The copy is made 0600 and given path's mode and times once its bytes are in,
-    so it is never wider than path while it is written."""
+    so it is never wider than path while it is written. owner_only (path holds
+    the gateway token): the copy keeps 0600 and takes only path's times."""
     from datetime import datetime, timezone
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1203,7 +1205,11 @@ def _backup(path: Path) -> Path:
     fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
         shutil.copyfileobj(src, out)
-    shutil.copystat(path, bak)
+    if owner_only:
+        st = path.stat()
+        os.utime(bak, ns=(st.st_atime_ns, st.st_mtime_ns))
+    else:
+        shutil.copystat(path, bak)
     print(f"  Backed up: {path} -> {bak}")
     return bak
 

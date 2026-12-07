@@ -79,7 +79,7 @@ def _bin(tmp_path, tools):
     return str(d)
 
 
-SH_TOOLS = ["cat", "cp", "cmp", "date", "rm", "mkdir"]
+SH_TOOLS = ["cat", "chmod", "cp", "cmp", "date", "rm", "mkdir"]
 PROLOGUE = (
     "set -euo pipefail\nRED=; GREEN=; YELLOW=; BLUE=; BOLD=; NC=\n"
     'info() { echo "INFO $*"; }; ok() { echo "OK $*"; }; warn() { echo "WARN $*"; }\n'

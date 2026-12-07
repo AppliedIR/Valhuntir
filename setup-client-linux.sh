@@ -152,28 +152,36 @@ refuse_control_url() {
 }
 
 # A user's file is backed up (mode kept) before it's changed or removed, with
-# the command that puts it back.
+# the command that puts it back. backup_file FILE owner-only: FILE holds the
+# gateway token, so the backup is made 0600 (empty, under umask 077) before its
+# bytes go in, whatever FILE's mode.
 backup_file() {
     local f="$1" base bak n=1
     base="$f.vhir-backup-$(date -u +%Y%m%dT%H%M%SZ)"
     bak="$base"
     while [[ -e "$bak" ]]; do n=$((n + 1)); bak="$base-$n"; done
-    cp -p "$f" "$bak"
+    if [[ "${2:-}" == owner-only ]]; then
+        (umask 077 && : > "$bak") || return 1
+        cat "$f" > "$bak" || return 1
+    else
+        cp -p "$f" "$bak"
+    fi
     warn "Backed up $f -> $bak"
     printf '    To undo: cp -p %q %q\n' "$bak" "$f"
 }
 # A file that holds the gateway token is only its owner's (0600) before the token
 # goes in: each one named that is already there is made 0600 first. A new one is
-# made under umask 077.
+# made under umask 077. Fails at the first file it can't make 0600.
 owner_only() {
     local f
     for f in "$@"; do
-        if [[ -e "$f" ]]; then chmod 600 "$f"; fi
+        if [[ -e "$f" ]]; then chmod 600 "$f" || return 1; fi
     done
 }
-# Move a new version ($1) over a file ($2), backing the file up if that changes it.
+# Move a new version ($1) over a file ($2), backing the file up if that changes
+# it; a 3rd argument (owner-only) goes to backup_file.
 replace_file() {
-    if [[ -f "$2" ]] && ! cmp -s "$1" "$2"; then backup_file "$2"; fi
+    if [[ -f "$2" ]] && ! cmp -s "$1" "$2"; then backup_file "$2" ${3:+"$3"}; fi
     cat "$1" > "$2"
     rm -f "$1"
 }
@@ -432,7 +440,7 @@ if $UNINSTALL; then
         echo ""
         echo "  Claude Desktop config: $CLAUDE_DESKTOP_CFG"
         if prompt_yn_strict "  Remove Claude Desktop config?"; then
-            backup_file "$CLAUDE_DESKTOP_CFG"
+            backup_file "$CLAUDE_DESKTOP_CFG" owner-only  # it can hold the token
             rm -f "$CLAUDE_DESKTOP_CFG"
             ok "Removed $CLAUDE_DESKTOP_CFG"
         fi
@@ -780,7 +788,7 @@ case "$CLIENT" in
         CONFIG_FILE="$DEPLOY_DIR/.mcp.json"
         (umask 077 && owner_only "$CONFIG_FILE" "$CONFIG_FILE.vhir-new" &&
             echo "$MCP_JSON" > "$CONFIG_FILE.vhir-new" &&
-            replace_file "$CONFIG_FILE.vhir-new" "$CONFIG_FILE")
+            replace_file "$CONFIG_FILE.vhir-new" "$CONFIG_FILE" owner-only)
         ok "Written: $CONFIG_FILE"
         ;;
     codex)
@@ -1395,7 +1403,7 @@ if [[ "$CLIENT" == "codex" ]]; then
                     printf '    %s\n' "$VHIR_SHOWN"
                 done
         fi
-        (umask 077 && replace_file "$PROFILE.vhir-new" "$PROFILE")
+        (umask 077 && replace_file "$PROFILE.vhir-new" "$PROFILE" owner-only)
         ok "Written: $PROFILE"
     fi
     # Codex reads CODEX_CA_CERTIFICATE, else SSL_CERT_FILE: its profile can't name a CA.
