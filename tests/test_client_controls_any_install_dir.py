@@ -201,7 +201,7 @@ def _check(bed, output, out):
             if e.get("matcher") == "Bash"
             for h in e.get("hooks", [])
         ]
-        assert any(c.endswith("forensic-audit.sh") for c in bash), data
+        assert any(c.strip('"').endswith("forensic-audit.sh") for c in bash), data
     elif output == "hooks":
         for hook in HOOKS:
             _same(home / ".vhir" / "hooks" / hook, full / "hooks" / hook)

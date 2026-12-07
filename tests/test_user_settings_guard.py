@@ -1035,7 +1035,7 @@ def test_hooks_moved_and_removed_are_named(box, capsys):
     got = _summary(capsys.readouterr().out)
     new = box.home / ".vhir" / "hooks" / "forensic-audit.sh"
     assert got[1:] == [
-        f"- moves the PostToolUse (Bash) hook forensic-audit.sh to {new} "
+        f'- moves the PostToolUse (Bash) hook forensic-audit.sh to "{new}" '
         "(it runs /old/forensic-audit.sh now)",
         "- adds the UserPromptSubmit hook \"cat << 'X'\"",
         "- removes the PreToolUse (Bash) hook pre-bash-guard.sh",

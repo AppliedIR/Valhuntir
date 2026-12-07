@@ -32,7 +32,7 @@ HOOK = "forensic-audit.sh"
 
 def _post(settings: dict) -> list[tuple[str, str]]:
     return [
-        (e.get("matcher", ""), h["command"].rsplit("/", 1)[-1])
+        (e.get("matcher", ""), h["command"].strip('"').rsplit("/", 1)[-1])
         for e in settings["hooks"]["PostToolUse"]
         for h in e["hooks"]
     ]
