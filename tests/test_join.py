@@ -3,6 +3,7 @@
 import sys
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 
 from vhir_cli.commands.join import (
@@ -141,6 +142,20 @@ class TestUrlNormalization:
         """Full https:// URL is preserved."""
         url = self._run_join("https://sift.lab:4508")
         assert url == "https://sift.lab:4508/api/v1/setup/join"
+
+    # a scheme is "http://" or "https://": a name that starts with "http" is a name
+    NAMED_HTTP = {
+        "name starting http": ("httpd-sift", "https://httpd-sift:4508"),
+        "name starting https": ("httpsift.example", "https://httpsift.example:4508"),
+        "name starting http, port": ("http-gw.lab:9999", "https://http-gw.lab:9999"),
+        "http scheme": ("http://sift.example", "http://sift.example:4508"),
+    }
+
+    @pytest.mark.parametrize(
+        ("sift", "base"), NAMED_HTTP.values(), ids=NAMED_HTTP.keys()
+    )
+    def test_a_name_that_starts_with_http_is_a_name(self, sift, base):
+        assert self._run_join(sift) == f"{base}/api/v1/setup/join"
 
 
 class TestJoinCodeCommand:
