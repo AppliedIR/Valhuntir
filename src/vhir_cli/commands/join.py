@@ -20,7 +20,7 @@ def cmd_join(args, identity: dict) -> None:
 
     # Normalize URL — default to HTTPS for security (join codes are credentials)
     auto_https = False
-    if not sift_url.startswith("http"):
+    if not sift_url.startswith(("http://", "https://")):  # a name can start "http"
         sift_url = f"https://{sift_url}"
         auto_https = True
     # Add default port if not present
