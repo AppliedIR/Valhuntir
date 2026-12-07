@@ -40,14 +40,16 @@ function Write-Ok    { param([string]$Msg) Write-Host "[OK] $Msg" -ForegroundCol
 function Write-Warn  { param([string]$Msg) Write-Host "[WARN] $Msg" -ForegroundColor Yellow }
 function Write-Err   { param([string]$Msg) Write-Host "[ERROR] $Msg" -ForegroundColor Red }
 # $Text for the console: each control character (C0, DEL, C1) escaped as \t, \n,
-# \r or \xNN, and what isn't a character (a lone surrogate, U+FFFE, U+FFFF) as
-# \xNNNN. Text it changes can't be held in a client's file. (The file stays ASCII:
-# those code units are built with [char].)
+# \r or \xNN, and what isn't a character (a lone surrogate, U+FFFE, U+FFFF) and
+# U+2028 and U+2029 (which a YAML quoted string folds) as \xNNNN. Text it changes
+# can't be held in a client's file. (The file stays ASCII: those code units are
+# built with [char].)
 function Show-Text {
     param([string]$Text)
     $high = [string][char]0xD800 + '-' + [char]0xDBFF
     $low = [string][char]0xDC00 + '-' + [char]0xDFFF
-    $refused = '[\x00-\x1f\x7f-\x9f' + [char]0xFFFE + [char]0xFFFF + ']' +
+    $folded = [string][char]0x2028 + [char]0x2029
+    $refused = '[\x00-\x1f\x7f-\x9f' + [char]0xFFFE + [char]0xFFFF + $folded + ']' +
         "|[$high](?![$low])|(?<![$high])[$low]"
     [regex]::Replace($Text, $refused, {
         param($m)
@@ -323,7 +325,7 @@ try {
 $json = $response.Content | ConvertFrom-Json
 
 if ($json.error) {
-    Write-Err "Join failed: $($json.error)"
+    Write-Err "Join failed: $(Show-Text $json.error)"  # the gateway's text, escaped
     exit 1
 }
 
@@ -333,11 +335,16 @@ if (-not $json.gateway_token) {
 }
 
 $gatewayToken = $json.gateway_token
-$gatewayUrl = if ($json.gateway_url) { $json.gateway_url } else { $Sift }
+$gatewayUrl = $json.gateway_url
+if ($null -eq $gatewayUrl -or ($gatewayUrl -is [string] -and $gatewayUrl -eq '')) {
+    $gatewayUrl = $Sift
+}
 # as the Linux and macOS installers, which can't decode a JSON escape: an address
-# the reply gives (decoded) with a "\" or '"', a control character or what isn't
-# a character isn't used, and the joined one is
-if ($gatewayUrl -cne $Sift -and ($gatewayUrl -cmatch '[\\"]' -or $gatewayUrl -cne (Show-Text $gatewayUrl))) {
+# the reply gives (decoded) with a "\" or '"', a control character, what isn't a
+# character, or U+FFFD (what ConvertFrom-Json gives for a lone surrogate) isn't
+# used, nor one that isn't a string (a number, say), and the joined one is
+$gatewayUnread = $gatewayUrl -isnot [string] -or $gatewayUrl -cmatch '[\\"]' -or $gatewayUrl.Contains([char]0xFFFD) -or $gatewayUrl -cne (Show-Text $gatewayUrl)
+if ($gatewayUnread -and ($gatewayUrl -isnot [string] -or $gatewayUrl -cne $Sift)) {
     Write-Warn "The gateway's join reply gives its address as $(Show-Text $gatewayUrl), which this installer can't read. Using $Sift, the address you joined through."
     $gatewayUrl = $Sift
 }
@@ -645,8 +652,10 @@ switch ($clientType) {
             $gatewayWhy = $lcQuery
             $gatewayShown = $gatewayUrl
         } elseif ($gatewayAuthority.Contains('\')) {  # `new URL` reads it as "/", ending the host early
-            # the userinfo as written, the host lowercased
-            $gatewayWhy = $lcNotValid -f ($gatewayUser + $gatewayHostPort.ToLowerInvariant())
+            # the userinfo as written, the host's A-Z lowercased (no letter past
+            # ASCII, as every writer gives it)
+            $gatewayAscii = [regex]::Replace($gatewayHostPort, '[A-Z]', { param($m) $m.Value.ToLowerInvariant() })
+            $gatewayWhy = $lcNotValid -f ($gatewayUser + $gatewayAscii)
         } elseif ($gatewayHostPort.StartsWith('[', 'Ordinal')) {
             $gatewayBracketed = $true
             $gatewayIPv6 = $true

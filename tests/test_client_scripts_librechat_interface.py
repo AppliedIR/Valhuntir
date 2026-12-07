@@ -196,6 +196,8 @@ SPELLINGS = {
     "a backslash in the host": ("https://sift\\lab:4508", "dropped"),
     # the line shows the userinfo as written, only the host lowercased
     "a backslash, capitals": ("https://U\\p@Sift.Lab:4508", "dropped"),
+    # only A-Z lowercased, the same in every writer
+    "a backslash, a capital past ASCII": ("https://U\\p@\xc4.Lab:4508", "dropped"),
     # a control character in the userinfo or the path can't be held in the file
     "a control character in the path": ("https://sift.lab:4508/a\x01b", "dropped"),
     "an escape in the userinfo": ("https://u\x1b@sift.lab:4508", "dropped"),
@@ -321,6 +323,7 @@ NOT_VALID = {
     "https://u\\p@sift.lab:4508": "u\\p@sift.lab:4508",
     "https://sift\\lab:4508": "sift\\lab:4508",
     "https://U\\p@Sift.Lab:4508": "U\\p@sift.lab:4508",
+    "https://U\\p@\xc4.Lab:4508": "U\\p@\xc4.lab:4508",
 }
 
 

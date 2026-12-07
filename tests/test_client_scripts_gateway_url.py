@@ -1,9 +1,10 @@
 """Each installer uses a gateway URL as written or refuses it, and never prints
 it garbled.
 
-An address with a control character, or with what isn't a character (a byte
-that isn't part of a UTF-8 character, a lone surrogate, U+FFFE or U+FFFF), is
-refused before any client file is written, and shown escaped. Every installer
+An address with a control character, with what isn't a character (a byte that
+isn't part of a UTF-8 character, a lone surrogate, U+FFFE or U+FFFF), or with
+U+2028 or U+2029, is refused before any client file is written, and shown
+escaped; `vhir join` refuses it before it asks the gateway. Every installer
 takes the same join replies: one whose address holds a "\\", a '"' or such a
 character isn't used, and the address joined through is. config.yaml gives the
 URL back exactly. A URL's text is printed as it is: a "\\" in it is never read
@@ -80,6 +81,20 @@ NONCHARACTER_SHOWN = {
     "pwsh": f"{SIFT}/a\\xfffeb",
     **dict.fromkeys(SCRIPTS, f"{SIFT}/a\\xef\\xbf\\xbeb"),
 }
+# U+2028 and U+2029, which a YAML double-quoted string folds: refused as U+FFFE
+# is, and shown the same way
+SEPARATORS = {
+    "\U00002028": {
+        "python": "\\x2028",
+        "pwsh": "\\x2028",
+        **dict.fromkeys(SCRIPTS, "\\xe2\\x80\\xa8"),
+    },
+    "\U00002029": {
+        "python": "\\x2029",
+        "pwsh": "\\x2029",
+        **dict.fromkeys(SCRIPTS, "\\xe2\\x80\\xa9"),
+    },
+}
 FOUR_BYTES = f"{SIFT}/a\N{GRINNING FACE}b"  # one character, in four bytes
 # join replies no installer takes the address of, as the reply's JSON text: the
 # shell installers' sed decodes no escape but "\/", and the Windows and Python
@@ -94,6 +109,9 @@ UNREADABLE = {
     "a lone surrogate": f'"https://other.invalid:4508/a{BS}ud800b"',
     "an escaped noncharacter": f'"https://other.invalid:4508/a{BS}uffffb"',
     "a noncharacter": '"https://other.invalid:4508/a\U0000ffffb"',
+    # what a JSON parser can give for a lone surrogate
+    "a replacement character": '"https://other.invalid:4508/a\U0000fffdb"',
+    "a number": "123",
 }
 WRITERS = [*SCRIPTS, "pwsh", "python"]
 WARN = {"python": "WARNING: "}  # each other writer's is "[WARN] "
@@ -182,6 +200,18 @@ def _sh_join(tmp_path: Path, script: str, sift: str, reply: str = SIFT, body=Non
     )
 
 
+def _pwsh_own(tmp_path: Path) -> dict:
+    """Where pwsh keeps its own files (a telemetry id, its startup data, its
+    modules), which it writes in any home: here, outside the home the
+    installer's lines run in, so that home holds only what they wrote."""
+    own = tmp_path / "pwsh-own"
+    return {
+        "XDG_CACHE_HOME": str(own / "cache"),
+        "XDG_DATA_HOME": str(own / "data"),
+        "XDG_CONFIG_HOME": str(own / "config"),
+    }
+
+
 def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
     """The Windows installer's lines from its gateway URL's last "/" trimmed to
     "Joined gateway", run under pwsh with Invoke-WebRequest a stand-in that
@@ -214,6 +244,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None):
             "HOME": str(home),
             "PATH": "/usr/bin:/bin",
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            **_pwsh_own(tmp_path),
             "SIFT_URL": sift,
             "BODY": body,
             "OUT": str(out),
@@ -285,10 +316,13 @@ def _printed(run) -> tuple[str, str]:
     return out.getvalue(), err.getvalue()
 
 
-def _python_join(tmp_path: Path, monkeypatch, body: str):
-    """`vhir join --sift SIFT`, its POST a stand-in that answers with `body`
-    (decoded as requests decodes it), in an empty home: as _sh_join gives
-    them, the gateway URL the one config.yaml holds."""
+def _python_join(
+    tmp_path: Path, monkeypatch, body: str, status: int = 200, sift: str = SIFT
+):
+    """`vhir join --sift sift`, its POST a stand-in that answers `status` with
+    `body` (decoded as requests decodes it), in an empty home: as _sh_join
+    gives them, the gateway URL the one config.yaml holds. An exception it
+    raises is its exit status, as text, with nothing said of it."""
     from vhir_cli.commands import join
 
     home = tmp_path / "home"
@@ -296,28 +330,43 @@ def _python_join(tmp_path: Path, monkeypatch, body: str):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(join.Path, "home", staticmethod(lambda: home))
     monkeypatch.setattr(join, "_find_ca_cert", lambda: None)
-    answer = types.SimpleNamespace(status_code=200, json=lambda: json.loads(body))
+    answer = types.SimpleNamespace(
+        status_code=status, json=lambda: json.loads(body), text=body
+    )
     never = type("Never", (Exception,), {})
+    posted = []
     requests = types.SimpleNamespace(
-        post=lambda *a, **k: answer,
+        post=lambda *a, **k: posted.append(a) or answer,
         exceptions=types.SimpleNamespace(SSLError=never, ConnectionError=never),
     )
     monkeypatch.setitem(sys.modules, "requests", requests)
     args = argparse.Namespace(
-        sift=SIFT, code="ABCD-1234", wintools=False, ca_cert=None, skip_setup=True
+        sift=sift, code="ABCD-1234", wintools=False, ca_cert=None, skip_setup=True
     )
-    out, err = _printed(lambda: join.cmd_join(args, {}))
+    code: object = 0
+
+    def run():
+        nonlocal code
+        try:
+            join.cmd_join(args, {})
+        except SystemExit as e:
+            code = e.code
+        except Exception as e:  # a crash is an outcome here
+            code = repr(e)
+
+    out, err = _printed(run)
     config = home / ".vhir" / "config.yaml"
     url = _yaml(config.read_text()).get("gateway_url", "") if config.exists() else ""
     return types.SimpleNamespace(
-        said=out + err, code=0, url=url, called=True, home=home
+        said=out + err, code=code, url=url, called=bool(posted), home=home
     )
 
 
-def _join(tmp_path: Path, writer: str, body: str, monkeypatch):
-    """The writer's join, answered with `body`."""
+def _join(tmp_path: Path, writer: str, body: str, monkeypatch, status: int = 200):
+    """The writer's join, answered with `body` (the Python installer's with
+    `status`: the others read an error from the body alone)."""
     if writer == "python":
-        return _python_join(tmp_path, monkeypatch, body)
+        return _python_join(tmp_path, monkeypatch, body, status)
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
@@ -379,6 +428,161 @@ def test_every_installer_uses_a_join_reply_s_address_that_answers(
     assert run.code == 0 and run.url == url, run
 
 
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_takes_a_null_address_as_none(tmp_path, monkeypatch, writer):
+    run = _join(tmp_path, writer, _body("null"), monkeypatch)
+    assert UNREAD not in run.said, run.said
+    assert run.code == 0 and run.url == SIFT, run
+
+
+# a join refused, the gateway's error text holding a control character: an
+# escape as JSON's "\u001b", which the Windows and Python installers decode and
+# the shell installers print as the text it is; an escape raw, which the shell
+# installers read as it is and `vhir join` shows the whole body for (the
+# Windows installer parses the reply as JSON first, and a raw C0 control isn't
+# JSON); and a C1 control raw, which JSON allows
+JOIN_ERRORS = {
+    "an escaped escape": f'{{"error": "bad{BS}u001b[2J"}}',
+    "a raw escape": '{"error": "bad\x1b[2J"}',
+    "a raw C1 control": '{"error": "bad\x9b[2J"}',
+}
+JOIN_ERROR_ROWS = [
+    (writer, kind)
+    for writer in WRITERS
+    for kind in JOIN_ERRORS
+    if (writer, kind) != ("pwsh", "a raw escape")
+]
+# how each row's "Join failed: " line ends, where every writer agrees
+JOIN_ERROR_SHOWN = {
+    ("an escaped escape", True): "Join failed: bad\\x1b[2J",  # decoded
+    ("an escaped escape", False): f"Join failed: bad{BS}u001b[2J",
+    ("a raw C1 control", True): "Join failed: bad\\x9b[2J",
+    ("a raw C1 control", False): "Join failed: bad\\x9b[2J",
+    ("a raw escape", False): "Join failed: bad\\x1b[2J",
+}
+
+
+@pytest.mark.parametrize(
+    ("writer", "kind"),
+    JOIN_ERROR_ROWS,
+    ids=[f"{writer}-{kind}" for writer, kind in JOIN_ERROR_ROWS],
+)
+def test_every_installer_shows_a_join_error_s_text_escaped(
+    tmp_path, monkeypatch, writer, kind
+):
+    run = _join(tmp_path, writer, JOIN_ERRORS[kind], monkeypatch, status=400)
+    failed = [ln for ln in run.said.splitlines() if "Join failed: " in ln]
+    assert len(failed) == 1 and "bad" in failed[0], run.said
+    assert "\x1b" not in run.said and "\x9b" not in run.said, run.said
+    decoded = writer in ("pwsh", "python")
+    if (kind, decoded) in JOIN_ERROR_SHOWN:  # `vhir join` shows a raw C0 body whole
+        assert failed[0].endswith(JOIN_ERROR_SHOWN[kind, decoded]), failed
+    assert run.code not in (0, None) and run.url == "", run
+
+
+def test_vhir_join_shows_the_reply_s_text_escaped(tmp_path, monkeypatch):
+    """The names the reply gives (its backends, the examiner joined as) and the
+    enrol command it gives: the shell and Windows installers print none."""
+    body = json.dumps(
+        {
+            "status": "joined",
+            "gateway_token": TOKEN,
+            "gateway_url": SIFT,
+            "backends": ["forensic\x1b-mcp"],
+            "examiner": "a\x1b[2Jb",
+            "enrol_command": "vhir enrol \x1b[2J",
+        }
+    )
+    run = _python_join(tmp_path, monkeypatch, body)
+    assert "\x1b" not in run.said, run.said
+    shown = ["forensic\\x1b-mcp", "Joined as a\\x1b[2Jb.", "  vhir enrol \\x1b[2J"]
+    assert all(s in run.said for s in shown), run.said
+    assert run.code == 0 and run.url == SIFT, run
+
+
+NO_BACKENDS = {"no backends": [], "one backend": ["forensic-mcp"]}
+INTERNET = {"zeltser-ir-writing", "microsoft-learn"}
+
+
+def _parsed(text: str):
+    """The text as JSON, or None if it isn't JSON."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+@pytest.mark.parametrize("backends", list(NO_BACKENDS.values()), ids=list(NO_BACKENDS))
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_shell_installers_write_json_for_any_backends(tmp_path, script, backends):
+    text = (REPO / script).read_text()
+    out = tmp_path / "mcp.json"
+    run = (
+        _function(text, "build_mcp_entry")
+        + _function(text, "build_mcp_entry_noauth")
+        + _segment(text, "BACKENDS_RAW=$(echo", "sed 's/[[:space:]]*\"//g')\n")
+        + _segment(text, 'MCP_ENTRIES=""\n', '\n  }\n}"\n')
+        + 'printf "%s" "$MCP_JSON" > "$OUT"\n'
+    )
+    reply = {"gateway_token": TOKEN, "gateway_url": SIFT, "backends": backends}
+    r = subprocess.run(
+        ["/bin/bash", "-c", "set -euo pipefail\n" + run],
+        env={
+            "PATH": "/usr/bin:/bin",
+            "JOIN_RESPONSE": json.dumps(reply),
+            "GATEWAY_URL": SIFT,
+            "GATEWAY_TOKEN": TOKEN,
+            "OUT": str(out),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    written = _parsed(out.read_text())
+    assert written is not None, out.read_text()
+    assert set(written["mcpServers"]) == INTERNET | set(backends), written
+
+
+@needs_pwsh
+@pytest.mark.parametrize("backends", list(NO_BACKENDS.values()), ids=list(NO_BACKENDS))
+def test_the_windows_installer_writes_json_for_any_backends(tmp_path, backends):
+    text = (REPO / "setup-client-windows.ps1").read_text()
+    out = tmp_path / "mcp.json"
+    script = tmp_path / "servers.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        + "$json = $env:BODY | ConvertFrom-Json\n"
+        + "$backends = $json.backends\n"
+        + f"$gatewayUrl = '{SIFT}'\n$gatewayToken = '{TOKEN}'\n"
+        + _segment(
+            text,
+            "$mcpServers = @{}\n",
+            "$mcpConfig = @{ mcpServers = $mcpServers }\n",
+        )
+        + "[IO.File]::WriteAllText($env:OUT, ($mcpConfig | ConvertTo-Json -Depth 6))\n",
+        encoding="utf-8",
+    )
+    reply = {"gateway_token": TOKEN, "gateway_url": SIFT, "backends": backends}
+    r = subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "POWERSHELL_TELEMETRY_OPTOUT": "1",
+            "BODY": json.dumps(reply),
+            "OUT": str(out),
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    written = _parsed(out.read_text(encoding="utf-8-sig"))
+    assert written is not None, out.read_text()
+    assert set(written["mcpServers"]) == INTERNET | set(backends), written
+
+
 def _setup(tmp_path: Path, writer: str, gateway: str, laptop):
     """The writer's setup for `gateway`, up to its join (the Python installer's
     probe), the join's reply giving `gateway` back: what it printed, and
@@ -403,6 +607,38 @@ def test_every_installer_refuses_a_noncharacter_before_anything(
     assert not went_on, said
     refusal = REFUSAL.format(NONCHARACTER_SHOWN[writer])
     assert any(line.endswith(refusal) for line in said.splitlines()), said
+
+
+@pytest.mark.parametrize("separator", list(SEPARATORS), ids=["U+2028", "U+2029"])
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_installer_refuses_a_line_separator_before_anything(
+    tmp_path, laptop, writer, separator
+):
+    said, went_on = _setup(tmp_path, writer, f"{SIFT}/a{separator}b", laptop)
+    assert not went_on, said
+    refusal = REFUSAL.format(f"{SIFT}/a{SEPARATORS[separator][writer]}b")
+    assert any(line.endswith(refusal) for line in said.splitlines()), said
+
+
+@pytest.mark.parametrize(
+    ("gateway", "shown"),
+    [*REFUSED.values(), (NONCHARACTER, NONCHARACTER_SHOWN["python"])],
+    ids=[*REFUSED, "a noncharacter"],
+)
+def test_vhir_join_refuses_a_control_character_before_anything(
+    tmp_path, monkeypatch, gateway, shown
+):
+    body = _body(json.dumps(SIFT))
+    _refused(_python_join(tmp_path, monkeypatch, body, sift=gateway), gateway, shown)
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_shell_installers_use_the_joined_address_as_written(tmp_path, script):
+    """Only the reply's address has its "\\/" read as "/": the address joined
+    through, used when the reply gives none, is used as written."""
+    joined = f"{SIFT}/a\\/b"
+    run = _sh_join(tmp_path, script, joined, body=_body("null"))
+    assert run.code == 0 and run.url == joined, run
 
 
 @pytest.mark.parametrize("writer", WRITERS)
@@ -517,7 +753,18 @@ def laptop(tmp_path, monkeypatch):
 def _remote(sift: str) -> tuple[str, str]:
     """`vhir setup client --remote` for `sift`, which stops (refused, or at the
     probe no gateway answers): what it printed on stdout and stderr."""
-    args = argparse.Namespace(
+    args = _remote_args(sift)
+
+    def run():
+        with pytest.raises(SystemExit):
+            cs.cmd_setup_client(args, {"examiner": "steve"})
+
+    return _printed(run)
+
+
+def _remote_args(sift: str) -> argparse.Namespace:
+    """`vhir setup client --remote -y` for Claude Code and `sift`."""
+    return argparse.Namespace(
         client="claude-code",
         sift=sift,
         token=TOKEN,
@@ -533,11 +780,6 @@ def _remote(sift: str) -> tuple[str, str]:
         uninstall=False,
         ask_user_files=False,
     )
-    def run():
-        with pytest.raises(SystemExit):
-            cs.cmd_setup_client(args, {"examiner": "steve"})
-
-    return _printed(run)
 
 
 @pytest.mark.parametrize(
@@ -558,3 +800,90 @@ def test_the_python_installer_prints_a_url_s_text_as_written(laptop):
     out, err = _remote(PRINTABLE)
     assert f"Connecting to {PRINTABLE} ..." in out, (out, err)
     assert "\x1b" not in out + err, (out, err)
+
+
+def test_the_python_installer_shows_a_detected_address_escaped(monkeypatch):
+    from vhir_cli import gateway
+
+    monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: f"{SIFT}/\x1b[2J")
+    monkeypatch.setattr(cs, "_probe_health", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "_prompt", lambda *a, **k: "skip")
+    args = argparse.Namespace(sift=None)
+    out, err = _printed(lambda: cs._resolve_sift(args, False))
+    assert f"  Default:  {SIFT}/\\x1b[2J  (" in out, (out, err)
+    assert "\x1b" not in out + err, (out, err)
+
+
+def test_a_refused_address_leaves_codex_s_stored_server_as_it_was(monkeypatch, laptop):
+    stored = []
+    monkeypatch.setattr(cs, "_is_sift", lambda: True)
+    monkeypatch.setattr(cs, "_codex_version_note", lambda: None)
+    monkeypatch.setattr(cs, "_manifest_get", lambda key: None)
+    monkeypatch.setattr(cs, "_manifest_set", lambda key, value: stored.append(key))
+    monkeypatch.setattr(cs, "_context_windows", lambda *a, **k: {})
+    gateway, shown = REFUSED["a tab in the path"]
+    args = argparse.Namespace(
+        client="codex",
+        sift=gateway,
+        provider_url="http://llm.lab:8000/v1",
+        model=["m1"],
+        model_context_window=None,
+        yes=True,
+        remote=False,
+        uninstall=False,
+        add_remnux=None,
+    )
+
+    def run():
+        with pytest.raises(SystemExit):
+            cs._setup_client(args, {"examiner": "steve"})
+
+    out, err = _printed(run)
+    assert f"ERROR: {REFUSAL.format(shown)}" in err.splitlines(), (out, err)
+    assert stored == [], stored
+
+
+class _Written(Exception):
+    """Raised by the stand-in for writing the client's config."""
+
+
+def _remote_until_written(monkeypatch, health: dict, services: list):
+    """`vhir setup client --remote -y` for a gateway whose health and services
+    are these, up to writing the client's config: what it printed, and the
+    servers it would have written."""
+    written = []
+
+    def generate(client, servers, examiner, gateway=None):
+        written.append(servers)
+        raise _Written
+
+    monkeypatch.setattr(cs, "_probe_health_with_auth", lambda *a, **k: health)
+    monkeypatch.setattr(cs, "_discover_services", lambda *a, **k: services)
+    monkeypatch.setattr(cs, "_generate_config", generate)
+    args = _remote_args("http://sift.lab:4508")
+
+    def run():
+        with pytest.raises(_Written):
+            cs.cmd_setup_client(args, {"examiner": "steve"})
+
+    out, err = _printed(run)
+    return out + err, written[0]
+
+
+@pytest.mark.parametrize("backends", list(NO_BACKENDS.values()), ids=list(NO_BACKENDS))
+def test_the_python_installer_writes_the_servers_for_any_backends(
+    laptop, monkeypatch, backends
+):
+    services = [{"name": b, "started": True} for b in backends]
+    said, servers = _remote_until_written(monkeypatch, {"status": "ok"}, services)
+    assert set(servers) == INTERNET | set(backends), (said, servers)
+
+
+def test_the_python_installer_shows_the_gateway_s_text_escaped(laptop, monkeypatch):
+    services = [{"name": "forensic\x1b-mcp", "started": True}]
+    health = {"status": "ok\x1b[2J"}
+    said, _ = _remote_until_written(monkeypatch, health, services)
+    assert "\x1b" not in said, said
+    lines = said.splitlines()
+    shown = ["  Gateway status: ok\\x1b[2J", "    forensic\\x1b-mcp"]
+    assert all(s in lines for s in shown), said

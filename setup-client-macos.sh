@@ -65,11 +65,11 @@ ok()     { printf "${GREEN}[OK]${NC} %s\n" "$*"; }
 warn()   { printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 
 # VHIR_SHOWN is $1 for the terminal: each control character (C0, DEL, C1), each
-# byte that isn't part of a UTF-8 character, and U+FFFE and U+FFFF escaped as \t,
-# \n, \r or \xNN (a byte each).
+# byte that isn't part of a UTF-8 character, U+FFFE and U+FFFF, and U+2028 and
+# U+2029 escaped as \t, \n, \r or \xNN (a byte each).
 # VHIR_CONTROL is yes when $1 held one, else no.
 vhir_shown() {
-    local k n c lo hi o ch
+    local k n c lo hi o ch three
     local -a v
     # shellcheck disable=SC2207  # od's words are the bytes' numbers
     v=($(printf '%s' "$1" | od -An -v -tu1))
@@ -93,11 +93,16 @@ vhir_shown() {
             fi
             lo=128 hi=191
         done
+        three=no
+        if (( n == 2 && v[k] == 239 && v[k + 1] == 191 && v[k + 2] >= 190 )); then
+            three=yes  # U+FFFE and U+FFFF, which aren't characters: no YAML parser takes them
+        elif (( n == 2 && v[k] == 226 && v[k + 1] == 128 && v[k + 2] >= 168 && v[k + 2] <= 169 )); then
+            three=yes  # U+2028 and U+2029, which a YAML quoted string folds
+        fi
         if (( n == 1 && v[k] == 194 && v[k + 1] < 160 )); then  # C1, as UTF-8
             printf -v ch '\\x%02x' "${v[k + 1]}"
             VHIR_CONTROL=yes
-        elif (( n == 2 && v[k] == 239 && v[k + 1] == 191 && v[k + 2] >= 190 )); then
-            # U+FFFE and U+FFFF, which aren't characters: no YAML parser takes them
+        elif [[ $three == yes ]]; then
             printf -v ch '\\x%02x\\x%02x\\x%02x' "${v[k]}" "${v[k + 1]}" "${v[k + 2]}"
             VHIR_CONTROL=yes
         elif (( n == 0 && (v[k] < 32 || v[k] >= 127) )); then
@@ -450,7 +455,8 @@ JOIN_RESPONSE=$(curl "${CURL_OPTS[@]}" -X POST "$SIFT_URL/api/v1/setup/join" \
 # Check for error
 if echo "$JOIN_RESPONSE" | grep -q '"error"'; then
     ERROR_MSG=$(echo "$JOIN_RESPONSE" | sed 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-    err "Join failed: $ERROR_MSG"
+    vhir_shown "$ERROR_MSG"  # the gateway's text: no control character printed raw
+    err "Join failed: $VHIR_SHOWN"
     exit 1
 fi
 
@@ -469,17 +475,31 @@ BACKENDS_RAW=$(echo "$JOIN_RESPONSE" | sed 's/.*"backends"[[:space:]]*:[[:space:
 BACKENDS=$(echo "$BACKENDS_RAW" | tr ',' '\n' | sed 's/[[:space:]]*"//g')
 
 if [[ -z "$GATEWAY_URL" ]] || [[ "$GATEWAY_URL" == "$JOIN_RESPONSE" ]]; then
+    # a value that isn't a string (a number, say) isn't read, as in the Windows
+    # and Python installers, and is said; null is as no value
+    GATEWAY_URL=$(echo "$JOIN_RESPONSE" | sed -n 's/.*"gateway_url"[[:space:]]*:[[:space:]]*\([^"n[:space:]][^,}]*\).*/\1/p')
+    if [[ -n "$GATEWAY_URL" ]]; then
+        vhir_shown "$GATEWAY_URL"
+        warn "The gateway's join reply gives its address as $VHIR_SHOWN, which this installer can't read. Using $SIFT_URL, the address you joined through."
+    fi
     GATEWAY_URL="$SIFT_URL"
+else
+    # The sed above doesn't decode JSON: in the reply's address (never the one
+    # joined through, used as written) "\/" is read as "/", as a JSON parser
+    # reads it. Any other escape (\\, \", \uXXXX) isn't decoded, so an address
+    # the reply gives with one, or with a control character, isn't read and the
+    # joined one is used. sift-gateway writes its address as scheme://host:port,
+    # with none.
+    ESCAPED_SLASH='\/' SLASH='/'
+    GATEWAY_URL=${GATEWAY_URL//"$ESCAPED_SLASH"/"$SLASH"}
 fi
-# The sed above doesn't decode JSON: "\/" is read as "/", as a JSON parser reads
-# it. Any other escape (\\, \", \uXXXX) isn't decoded, so an address the reply
-# gives with one, or with a control character, isn't read and the joined one is
-# used. sift-gateway writes its address as scheme://host:port, with none.
-ESCAPED_SLASH='\/' SLASH='/'
-GATEWAY_URL=${GATEWAY_URL//"$ESCAPED_SLASH"/"$SLASH"}
+# U+FFFD, which a JSON parser gives for a lone surrogate, isn't read either, as
+# in the Windows and Python installers.
+REPLACEMENT=$'\xef\xbf\xbd'
 vhir_shown "$GATEWAY_URL"
 if [[ "$GATEWAY_URL" != "$SIFT_URL" ]] && [[ "$GATEWAY_URL" == *"\\"* \
-    || "$GATEWAY_URL" == *'"'* || "$VHIR_CONTROL" == yes ]]; then
+    || "$GATEWAY_URL" == *'"'* || "$GATEWAY_URL" == *"$REPLACEMENT"* \
+    || "$VHIR_CONTROL" == yes ]]; then
     warn "The gateway's join reply gives its address as $VHIR_SHOWN, which this installer can't read. Using $SIFT_URL, the address you joined through."
     GATEWAY_URL="$SIFT_URL"
 fi
@@ -572,8 +592,9 @@ while IFS= read -r backend; do
 $(build_mcp_entry "$backend" "$GATEWAY_URL/mcp/$backend" "$GATEWAY_TOKEN")"
 done <<< "$BACKENDS"
 
-# External MCPs
-MCP_ENTRIES="$MCP_ENTRIES,
+# External MCPs (after a "," only when a backend came before: a reply can list
+# none)
+MCP_ENTRIES="${MCP_ENTRIES:+$MCP_ENTRIES,}
 $(build_mcp_entry_noauth "zeltser-ir-writing" "https://website-mcp.zeltser.com/mcp")"
 MCP_ENTRIES="$MCP_ENTRIES,
 $(build_mcp_entry_noauth "microsoft-learn" "https://learn.microsoft.com/api/mcp")"
@@ -649,7 +670,11 @@ case "$CLIENT" in
         # a name holds only ASCII letters, digits, "-", "." and "_" (spelled out:
         # a range can take in other letters in some locales)
         LC_NAME='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$'
-        lc_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+        # A-Z only, spelled out: GNU tr lowercases no letter past ASCII and BSD
+        # tr some, so each writer's text would differ
+        lc_lower() {
+            printf '%s' "$1" | tr ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz
+        }
         lc_private_ipv4() {  # config.ts :312-:327 and ip.ts :22-:54, on the first three octets
             (( $1 == 0 || $1 == 10 || $1 == 127 || ($1 == 169 && $2 == 254) \
                 || ($1 == 172 && $2 >= 16 && $2 <= 31) || ($1 == 192 && $2 == 168) \

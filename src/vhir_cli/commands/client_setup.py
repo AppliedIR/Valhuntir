@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import string
 import subprocess
 import sys
 from pathlib import Path
@@ -267,9 +268,12 @@ def _setup_client(args, identity: dict) -> None:
         sys.exit(1)
     if client == "codex":
         _codex_version_note()  # a codex that can't be run stops setup here
-    _codex_provider(args, client, store=True)  # deploy_codex_assets reads it
+    if client != "codex":  # its Codex options are refused before anything is asked
+        _codex_provider(args, client, store=False)
     sift_url = _resolve_sift(args, auto)
-    _refuse_control_gateway(sift_url)
+    _refuse_control_gateway(sift_url)  # before anything is written
+    if client == "codex":
+        _codex_provider(args, client, store=True)  # deploy_codex_assets reads it
     windows_url, windows_token = _resolve_windows(args, auto)
     remnux_url, remnux_token = _resolve_remnux(args, auto)
     examiner = _resolve_examiner(args, identity)
@@ -435,7 +439,7 @@ def _resolve_sift(args, auto: bool) -> str:
     print("The Valhuntir gateway runs on your SIFT workstation and provides")
     print("forensic tools (forensic-mcp, sift-mcp, forensic-rag, etc.).")
     print()
-    print(f"  Default:  {default}  ({status})")
+    print(f"  Default:  {_lc_shown(default)}  ({status})")  # checked once chosen
     print("  Format:   URL              Example: http://10.0.0.2:4508")
     print('  Enter "skip" to omit.')
 
@@ -3743,11 +3747,14 @@ LIBRECHAT_CONTROL = "it contains a control character"
 # C0, DEL and C1: none can be held in the file, nor shown raw on a terminal. Nor
 # can a surrogate, which is how Python reads an argument's byte that isn't part
 # of a UTF-8 character (U+DC80-U+DCFF); the shell installers refuse that byte.
-# Nor U+FFFE or U+FFFF, which aren't characters: no YAML parser takes them.
+# Nor U+FFFE or U+FFFF, which aren't characters: no YAML parser takes them. Nor
+# U+2028 or U+2029, which a YAML quoted string folds: no URL needs them.
 _LC_CONTROL = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff\U0000fffe\U0000ffff]"
+    r"[\x00-\x1f\x7f-\x9f\U0000d800-\U0000dfff\U0000fffe\U0000ffff"
+    r"\U00002028\U00002029]"
 )
 _LC_NAMED = {"\t": "\\t", "\n": "\\n", "\r": "\\r"}
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 def _lc_char_shown(m: re.Match) -> str:
@@ -3990,8 +3997,10 @@ def _librechat_gateway(gateway: str) -> dict | str:
     authority, slash, path = rest.partition("/")
     user, at, hostport = authority.rpartition("@")
     if "\\" in authority:  # `new URL` reads it as "/", ending the host early
-        # the userinfo as written, the host lowercased
-        return LIBRECHAT_NOT_VALID.format(host=user + at + hostport.lower())
+        # the userinfo as written, the host's A-Z lowercased (no letter past
+        # ASCII, as every writer gives it)
+        shown = user + at + hostport.translate(_ASCII_LOWER)
+        return LIBRECHAT_NOT_VALID.format(host=shown)
     bracketed = ipv6 = hostport.startswith("[")
     if bracketed:
         host, closed, after = hostport[1:].partition("]")
@@ -4803,7 +4812,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
         if health is None:
             print(f"ERROR: Cannot reach gateway at {gateway_url}", file=sys.stderr)
             sys.exit(1)
-        print(f"  Gateway status: {health.get('status', 'unknown')}")
+        print(f"  Gateway status: {_lc_shown(str(health.get('status', 'unknown')))}")
 
         # 4. Discover backends via service management API
         services = _discover_services(gateway_url, token, ssl_ctx=ctx)
@@ -4827,8 +4836,9 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
     starting = [s for s in running if not s.get("started")]
     counts = f", {len(starting)} starting" if starting else ""
     print(f"  Backends: {len(running) - len(starting)} running{counts}")
-    for s in running:
-        print(f"    {s['name']}" + (" (starting)" if s in starting else ""))
+    for s in running:  # the gateway's text, escaped
+        shown = _lc_shown(str(s["name"]))
+        print(f"    {shown}" + (" (starting)" if s in starting else ""))
 
     # 5. Build endpoint entries
     servers: dict[str, dict] = {}

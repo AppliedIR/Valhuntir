@@ -26,6 +26,9 @@ def cmd_join(args, identity: dict) -> None:
     parts = sift_url.split("//", 1)
     if len(parts) == 2 and ":" not in parts[1]:
         sift_url = f"{sift_url}:4508"
+    from vhir_cli.commands.client_setup import _refuse_control_gateway
+
+    _refuse_control_gateway(sift_url)  # as the installers do, before any request
 
     # Detect if this is a wintools machine
     wintools_url = None
@@ -105,7 +108,7 @@ def cmd_join(args, identity: dict) -> None:
             error_msg = resp.json().get("error", "Unknown error")
         except (json.JSONDecodeError, ValueError):
             error_msg = resp.text
-        print(f"Join failed: {error_msg}", file=sys.stderr)
+        print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
         sys.exit(1)
 
     _joined(resp.json(), args, sift_url)
@@ -124,33 +127,51 @@ def _join_body(code, wintools_url, wintools_token, args) -> dict:
     return body
 
 
+def _shown(text) -> str:
+    """The gateway's text for the terminal: each control character escaped."""
+    from vhir_cli.commands.client_setup import _lc_shown
+
+    return _lc_shown(str(text))
+
+
 def _joined(data: dict, args, sift_url: str) -> None:
     """Save the token and say what the join did: the name joined as, and the
     command that enrols that name for approvals. The gateway's address is the
-    one the reply gives, unless it holds a "\\", a '"', a control character or
-    what isn't a character (a lone surrogate, U+FFFE, U+FFFF), which no
-    installer takes: then, as in the shell and Windows installers, it is the
-    address joined through."""
-    from vhir_cli.commands.client_setup import _LC_CONTROL, _lc_shown
+    one the reply gives, unless it holds a "\\", a '"', a control character,
+    what isn't a character (a lone surrogate, U+FFFE, U+FFFF) or U+FFFD (what
+    a JSON parser can give for a lone surrogate), or isn't a string (a number,
+    say), which no installer takes: then, as in the shell and Windows
+    installers, it is the address joined through. The reply's text is shown
+    escaped."""
+    from vhir_cli.commands.client_setup import _LC_CONTROL
 
-    gateway_url = data.get("gateway_url") or sift_url
-    if gateway_url != sift_url and (
-        "\\" in gateway_url or '"' in gateway_url or _LC_CONTROL.search(gateway_url)
-    ):
+    gateway_url = data.get("gateway_url")
+    if gateway_url is None or gateway_url == "":
+        gateway_url = sift_url
+    if not isinstance(gateway_url, str):
+        unread = True
+    else:
+        unread = any(c in gateway_url for c in ("\\", '"', "\U0000fffd"))
+        unread = unread or bool(_LC_CONTROL.search(gateway_url))
+    if gateway_url != sift_url and unread:
         print(
             "WARNING: The gateway's join reply gives its address as "
-            f"{_lc_shown(gateway_url)}, which this installer can't read. "
-            f"Using {_lc_shown(sift_url)}, the address you joined through.",
+            f"{_shown(gateway_url)}, which this installer can't read. "
+            f"Using {_shown(sift_url)}, the address you joined through.",
             file=sys.stderr,
         )
         gateway_url = sift_url
     if data.get("gateway_token"):
         _write_config(gateway_url, data["gateway_token"])
 
-    print(f"Joined gateway at {_lc_shown(gateway_url)}")
-    print(f"Backends available: {', '.join(data.get('backends', []))}")
+    print(f"Joined gateway at {_shown(gateway_url)}")
+    backends = data.get("backends") or []
+    if not isinstance(backends, list):
+        backends = [backends]
+    print(f"Backends available: {', '.join(_shown(b) for b in backends)}")
     name = data.get("examiner")
     if data.get("gateway_token") and name:
+        name = _shown(name)
         if data.get("bound"):
             print(f"Joined as {name}; your earlier token for {name} no longer works.")
         else:
@@ -159,7 +180,8 @@ def _joined(data: dict, args, sift_url: str) -> None:
             "To approve in the Examiner Portal, the examiner named enrols once, at the "
             "SIFT terminal (if not already enrolled):"
         )
-        print(f"  {data.get('enrol_command') or f'vhir enrol --name {name}'}")
+        enrol = data.get("enrol_command")
+        print(f"  {_shown(enrol) if enrol else f'vhir enrol --name {name}'}")
 
     if data.get("wintools_registered"):
         print("Windows wintools-mcp registered with gateway")
@@ -279,7 +301,7 @@ def _join_urllib(sift_url, join_body, verify, args):
             error_msg = json.loads(body).get("error", body)
         except (json.JSONDecodeError, ValueError):
             error_msg = body
-        print(f"Join failed: {error_msg}", file=sys.stderr)
+        print(f"Join failed: {_shown(error_msg)}", file=sys.stderr)
         sys.exit(1)
     except urllib.error.URLError as e:
         print(f"Connection failed: {e}", file=sys.stderr)
