@@ -217,10 +217,38 @@ def _pwsh_own(tmp_path: Path) -> dict:
     }
 
 
-def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None, fail=""):
+# Invoke-WebRequest at a 4xx or 5xx status: it throws, the reply's body in the
+# error's details (pwsh 7's HttpResponseException; 5.1's WebException)
+STATUS_THROWN = (
+    "    $status = [int]$env:STATUS\n"
+    "    if ($status -ge 400) {\n"
+    "        $type = 'Microsoft.PowerShell.Commands.HttpResponseException' -as [type]\n"
+    "        if ($type) {\n"
+    "            $reply = [System.Net.Http.HttpResponseMessage]::new($status)\n"
+    "            $why = 'Response status code does not indicate success: ' +\n"
+    '                "$status ($($reply.ReasonPhrase))."\n'
+    "            $e = $type::new($why, $reply)\n"
+    "        } else {\n"
+    '            $why = "The remote server returned an error: ($status)."\n'
+    "            $e = [System.Net.WebException]::new($why)\n"
+    "        }\n"
+    "        $rec = [System.Management.Automation.ErrorRecord]::new(\n"
+    "            $e, 'WebCmdletWebResponseException', 'InvalidOperation', $null)\n"
+    "        $details = [System.Management.Automation.ErrorDetails]\n"
+    "        if ($env:BODY) { $rec.ErrorDetails = $details::new($env:BODY) }\n"
+    "        throw $rec\n"
+    "    }\n"
+)
+
+
+def _ps1_join(
+    tmp_path: Path, sift: str, reply: str = SIFT, body=None, fail="", status=200
+):
     """The Windows installer's lines from its gateway URL's last "/" trimmed to
     "Joined gateway", run under pwsh with Invoke-WebRequest a stand-in that
-    answers the join, or throws `fail`: as _sh_join gives them."""
+    answers the join with `status`, or throws `fail`: as _sh_join gives them. As
+    Invoke-WebRequest does, a 4xx or 5xx status throws, the body its error's
+    details."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     helpers = "".join(
         m[0] + "\n"
@@ -237,6 +265,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None, fail=""):
         + "function Invoke-WebRequest {\n"
         + "    Set-Content -Path $env:CALLED -Value 'called'\n"
         + "    if ($env:FAIL) { throw $env:FAIL }\n"
+        + STATUS_THROWN
         + "    [pscustomobject]@{ Content = $env:BODY }\n}\n"
         + "$Sift = $env:SIFT_URL\n$Code = 'ABCD-1234'\n"
         + _segment(text, "$Sift = $Sift.TrimEnd('/')\n", 'Write-Ok "Joined gateway"\n')
@@ -254,6 +283,7 @@ def _ps1_join(tmp_path: Path, sift: str, reply: str = SIFT, body=None, fail=""):
             "SIFT_URL": sift,
             "BODY": body,
             "FAIL": fail,
+            "STATUS": str(status),
             "OUT": str(out),
             "CALLED": str(called),
         },
@@ -412,8 +442,7 @@ def _vhir_join(tmp_path: Path, monkeypatch, sift: str, posted: list):
 def _join(
     tmp_path: Path, writer: str, body: str, monkeypatch, status: int = 200, fail=""
 ):
-    """The writer's join, answered with `body` (the Python installer's with
-    `status`: the others read an error from the body alone), or failing to
+    """The writer's join, answered with `status` and `body`, or failing to
     connect, saying `fail`."""
     if writer == "python":
         failed = ("ConnectionError", fail) if fail else None
@@ -421,7 +450,7 @@ def _join(
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
-        return _ps1_join(tmp_path, SIFT, body=body, fail=fail)
+        return _ps1_join(tmp_path, SIFT, body=body, fail=fail, status=status)
     return _sh_join(tmp_path, writer, SIFT, body=body, fail=fail)
 
 
@@ -593,6 +622,38 @@ def test_every_installer_says_a_refused_join_failed(
     assert len(failed) == 1, run.said
     assert failed[0].endswith("Join failed: Invalid or expired join code"), failed
     assert run.code not in (0, None) and run.url == "", run
+
+
+# a join the gateway refuses, by its status, each reply as sift-gateway writes it
+NAME_IN_USE = (
+    "steve is already in use. To re-join under your own name, ask the box owner "
+    "for a code from `vhir setup join-code --name steve`. Otherwise choose another "
+    "name with `vhir join --name`."
+)
+GATEWAY_REFUSALS = {
+    403: '{"error":"Invalid or expired join code"}',
+    429: '{"error":"Too many failed attempts. Try again later."}',
+    409: '{"code":"NAME_IN_USE","error":"' + NAME_IN_USE + '"}',
+}
+
+
+@needs_pwsh
+@pytest.mark.parametrize("status", list(GATEWAY_REFUSALS))
+def test_the_windows_installer_says_why_the_gateway_refused(tmp_path, status):
+    body = GATEWAY_REFUSALS[status]
+    run = _ps1_join(tmp_path, SIFT, body=body, status=status)
+    failed = [ln for ln in run.said.splitlines() if "Join failed: " in ln]
+    assert len(failed) == 1 and "Failed to connect" not in run.said, run.said
+    assert failed[0].endswith(f"Join failed: {json.loads(body)['error']}"), failed
+    assert run.code != 0 and run.url == "", run
+    assert list(run.home.iterdir()) == [], run
+
+
+@needs_pwsh
+def test_the_windows_installer_says_a_502_with_no_json_failed(tmp_path):
+    run = _ps1_join(tmp_path, SIFT, body="<html>Bad Gateway</html>", status=502)
+    assert f"[ERROR] Failed to connect to gateway at {SIFT}" in run.said, run.said
+    assert "Join failed" not in run.said and run.code != 0 and run.url == "", run
 
 
 FAILED = "evil\x1b[2J"  # what a connection that fails says, an escape in it
