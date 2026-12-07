@@ -193,16 +193,34 @@ def defang_iocs(text: str, iocs: list[str]) -> str:
             continue
         name = not (_SCHEME.match(v) or _IPV4.fullmatch(v))  # a URL, read or not
         whole = re.compile(r"(?<![\w.-])" + re.escape(v) + r"(?![\w-]|\.[\w-])", re.I)
-        spans: list[list[int]] = []  # [start, end] of each span to defang
+        n = len(key)  # the length of every occurrence, in the text and its fold
+
+        def counts(i: int, whole=whole, text=text, name=name) -> int:
+            """The end of the occurrence at i if it is defanged, else -1."""
+            m = whole.match(text, i)  # the whole text: the lookarounds see past it
+            return m.end() if m and one(m, name) != m.group(0) else -1
+
+        spans: list[tuple[int, int]] = []  # [start, end) of each span to defang
         while at >= 0:
-            # the whole text, so the lookarounds see past the IOC
-            m = whole.match(text, at)
-            if m and one(m, name) != m.group(0):
-                if spans and at < spans[-1][1]:  # inside the one before: one span
-                    spans[-1][1] = max(spans[-1][1], m.end())
+            end = counts(at)
+            if end < 0:
+                at = folded.find(key, at + 1)
+                continue
+            # Join each occurrence that starts inside the span. They are one
+            # length, so the rightmost that counts reaches furthest: try those
+            # from the right, and the span grows by most of an IOC a step,
+            # not by one occurrence (linear in the text, however long the IOC).
+            last = at
+            c = folded.rfind(key, last + 1, end - 1 + n)
+            while c > last:
+                e = counts(c)
+                if e < 0:
+                    c = folded.rfind(key, last + 1, c - 1 + n)
                 else:
-                    spans.append([at, m.end()])
-            at = folded.find(key, (m.start() if m else at) + 1)
+                    last, end = c, e
+                    c = folded.rfind(key, last + 1, end - 1 + n)
+            spans.append((at, end))
+            at = folded.find(key, end)
         if spans:  # each span defanged once, after the scan: linear in the text
             parts, fparts, done = [], [], 0
             for start, end in spans:
