@@ -24,6 +24,7 @@ from vhir_cli.commands import join
 from .write_guard import only_under
 
 USER = getpass.getuser()
+INSTALLED_HELPER = join._installed_helper  # the real one; `box` replaces it
 HELPER = "/usr/local/libexec/vhir/samba-repoint"
 SUDOERS = "/etc/sudoers.d/vhir-samba"
 ROOT_CONF = "/etc/vhir/samba-share.conf"
@@ -306,6 +307,41 @@ def test_with_no_terminal_a_missing_helper_says_where_to_run_update(box):
     line = join.ensure_share_permission()
     assert "run `vhir update` there" in line
     assert box.root.ran == []
+
+
+@pytest.mark.parametrize(
+    "helper", ["the packaged one", "missing", "a folder", "unreadable"]
+)
+def test_the_real_reader_trusts_the_stamp_only_for_a_helper_it_reads(
+    box, monkeypatch, helper
+):
+    """The real reader, on a helper path of the test's own. One it can't read
+    gives no bytes, so a matching stamp isn't trusted and update installs."""
+    path = box.home / "samba-repoint"
+    if helper == "a folder":
+        path.mkdir()
+    elif helper != "missing":
+        path.write_bytes(packaged_helper())
+    if helper == "unreadable":
+        if os.geteuid() == 0:
+            pytest.skip("root reads a mode 000 file")
+        path.chmod(0)
+    monkeypatch.setattr(join, "HELPER_PATH", str(path))
+    monkeypatch.setattr(join, "_installed_helper", INSTALLED_HELPER)
+    readable = helper == "the packaged one"
+    assert join._installed_helper() == (packaged_helper() if readable else None)
+    _joined(box)
+    box.root.put(SUDOERS, join.sudoers_entry(USER), mode=0o440)
+    box.root.files[str(path)] = [packaged_helper(), "root:root", 0o755]
+    stamp = join._stamp_text(_doc(box))  # it matches: only the helper decides
+    box.root.put(STAMP, stamp)
+    assert join.ensure_share_permission() is None
+    if readable:
+        assert box.root.ran == []
+    else:
+        assert box.root.sudo()[0] == ["sudo", "-v"]
+        assert ["sudo", "mv", "-f", f"{path}.new", str(path)] in box.root.sudo()
+        assert box.root.text(STAMP) == stamp
 
 
 def test_a_stamp_for_other_settings_installs_them_again(box):
