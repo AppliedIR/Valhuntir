@@ -1,0 +1,379 @@
+"""The share permission: the one sudoers line that lets vhir move the wintools
+share, naming only the root-owned share helper.
+
+A join installs it; an update installs it on a box joined before it existed,
+once, at a terminal; the repoint runs the helper with `sudo -n`, so it never
+asks for a password. Root's files are kept in a dictionary here: every sudo
+command is read and answered, none is run.
+"""
+
+from __future__ import annotations
+
+import getpass
+import hashlib
+import subprocess
+import types
+from pathlib import Path
+
+import pytest
+import yaml
+
+from vhir_cli.commands import join
+
+USER = getpass.getuser()
+HELPER = "/usr/local/libexec/vhir/samba-repoint"
+SUDOERS = "/etc/sudoers.d/vhir-samba"
+ROOT_CONF = "/etc/vhir/samba-share.conf"
+STAMP = "/etc/vhir/samba-permission"
+SHARE_CONF = "/etc/samba/smb.conf.d/vhir-cases.conf"
+OLD_ENTRY = (
+    f"{USER} ALL=(root) NOPASSWD: /usr/bin/tee {SHARE_CONF}\n"
+    f"{USER} ALL=(root) NOPASSWD: /usr/bin/smbcontrol smbd reload-config\n"
+    f"{USER} ALL=(root) NOPASSWD: /usr/bin/smbcontrol smbd close-share vhir-cases\n"
+)
+
+
+def entry() -> str:
+    return f"{USER} ALL=(root) NOPASSWD: {HELPER}\n"
+
+
+def packaged_helper() -> bytes:
+    from vhir_cli import share_helper
+
+    return Path(share_helper.__file__).read_bytes()
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Root:
+    """Root's files, and the answers sudo gives."""
+
+    def __init__(self):
+        self.files: dict[str, list] = {}  # path: [bytes, "owner:group", mode]
+        self.ran: list[tuple[list[str], bytes | None]] = []
+        self.visudo_refuses: set[str] = set()
+        self.sudo_v = 0
+        self.helper = (0, b"")
+
+    def text(self, path):
+        return self.files[path][0].decode() if path in self.files else None
+
+    def put(self, path, text, owner="root:root", mode=0o644):
+        self.files[path] = [text.encode(), owner, mode]
+
+    def sudo(self):
+        return [cmd for cmd, _ in self.ran if cmd[:1] == ["sudo"]]
+
+    def __call__(self, cmd, **kwargs):
+        cmd = list(cmd)
+        data = kwargs.get("input")
+        if isinstance(data, str):
+            data = data.encode()
+        self.ran.append((cmd, data))
+        rc, out, err = self.answer(cmd, data)
+        if kwargs.get("text"):
+            out, err = out.decode(), err.decode()
+        if kwargs.get("check") and rc:
+            raise subprocess.CalledProcessError(rc, cmd, out, err)
+        return subprocess.CompletedProcess(cmd, rc, out, err)
+
+    def answer(self, cmd, data):
+        if cmd[:1] != ["sudo"]:
+            return 0, b"", b""
+        args = cmd[1:]
+        if args == ["-v"]:
+            return self.sudo_v, b"", b""
+        if args[:1] == ["-n"]:
+            return self.helper[0], b"", self.helper[1]
+        name, rest = args[0], args[1:]
+        if name == "install" and "-d" in rest:
+            return 0, b"", b""
+        if name == "install":
+            opts = dict(zip(rest[:-2:2], rest[1:-2:2], strict=True))
+            src, dest = rest[-2:]
+            body = data if src == "/dev/stdin" else Path(src).read_bytes()
+            self.files[dest] = [body, f"{opts['-o']}:{opts['-g']}", int(opts["-m"], 8)]
+            return 0, b"", b""
+        if name == "mv" and rest[0] == "-f":
+            self.files[rest[2]] = self.files.pop(rest[1])
+            return 0, b"", b""
+        if name == "rm" and rest[0] == "-f":
+            self.files.pop(rest[1], None)
+            return 0, b"", b""
+        if name == "cat":
+            if rest[0] not in self.files:
+                return 1, b"", b"No such file or directory"
+            return 0, self.files[rest[0]][0], b""
+        if name == "stat" and rest[:2] == ["-c", "%U:%G %a"]:
+            _, owner, mode = self.files[rest[2]]
+            return 0, f"{owner} {mode:o}\n".encode(), b""
+        if name == "sha256sum":
+            return 0, f"{sha(self.files[rest[0]][0])}  {rest[0]}\n".encode(), b""
+        if name == "visudo":
+            if rest == ["-c"]:
+                return 0, b"", b""
+            if rest[0] == "-cf":
+                return (1 if rest[1] in self.visudo_refuses else 0), b"", b""
+        if name == "tee":
+            self.files[rest[-1]] = [data, "root:root", 0o644]
+        return 0, b"", b""
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".vhir").mkdir()
+    root, answers = Root(), []
+    monkeypatch.setattr(subprocess, "run", root)
+    monkeypatch.setattr(join, "_push_smb_credentials", lambda pw: None)
+    monkeypatch.setattr(join, "_get_sift_ip", lambda: None)
+    monkeypatch.setattr(join, "private_primary_group", lambda user: "examiner")
+    monkeypatch.setattr(
+        join, "_ask", lambda prompt, no_terminal, assume=False: answers.pop(0)
+    )
+    monkeypatch.setattr(join, "_installed_stamp", lambda: root.text(STAMP))
+    b = types.SimpleNamespace(home=tmp_path, root=root, answers=answers, tty=True)
+    monkeypatch.setattr(join, "_at_terminal", lambda: b.tty)
+    return b
+
+
+def _join(box):
+    box.answers.append("10.0.0.20")
+    join._setup_samba_share("CODE-ONE")
+
+
+def _stamp_text():
+    return (
+        f"helper_sha256={sha(packaged_helper())}\n"
+        f"sudoers_sha256={sha(entry().encode())}\n"
+    )
+
+
+def _joined(box, **doc):
+    doc = {"share_name": "vhir-cases", "wintools_ip": "10.0.0.20", **doc}
+    (box.home / ".vhir" / "samba.yaml").write_text(yaml.dump(doc))
+
+
+# -- a join
+
+
+def test_a_join_leaves_one_sudoers_line_naming_only_the_helper(box):
+    _join(box)
+    assert box.root.text(SUDOERS) == entry()
+    assert box.root.files[SUDOERS][1:] == ["root:root", 0o440]
+    assert not [c for c in box.root.sudo() if c[1:2] == ["tee"] and SUDOERS in c]
+
+
+def test_a_join_over_the_old_entry_leaves_no_tee_or_smbcontrol_line(box):
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    _join(box)
+    sudoers = box.root.text(SUDOERS)
+    assert sudoers == entry()
+    assert "tee" not in sudoers and "smbcontrol" not in sudoers
+
+
+def test_the_sudoers_line_is_checked_before_it_replaces_the_old_one(box):
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    _join(box)
+    sudo = box.root.sudo()
+    new = SUDOERS + ".new"
+    written = sudo.index(
+        ["sudo", "install", "-o", "root", "-g", "root", "-m", "0440", "/dev/stdin", new]
+    )
+    checked = sudo.index(["sudo", "visudo", "-cf", new])
+    renamed = sudo.index(["sudo", "mv", "-f", new, SUDOERS])
+    assert written < checked < renamed
+    # nothing else writes the sudoers file
+    assert [c for c in sudo if c[-1] == SUDOERS and c[1] != "mv"] == [
+        ["sudo", "cat", SUDOERS],
+        ["sudo", "cat", SUDOERS],
+        ["sudo", "stat", "-c", "%U:%G %a", SUDOERS],
+    ]
+
+
+def test_a_sudoers_line_visudo_refuses_leaves_the_old_entry_and_no_stamp(box, capsys):
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    box.root.visudo_refuses.add(SUDOERS + ".new")
+    _join(box)
+    assert box.root.text(SUDOERS) == OLD_ENTRY
+    assert SUDOERS + ".new" not in box.root.files
+    assert STAMP not in box.root.files
+    assert "share permission" in capsys.readouterr().err
+
+
+def test_a_join_installs_the_helper_and_its_settings_root_owned(box):
+    _join(box)
+    assert box.root.files[HELPER] == [packaged_helper(), "root:root", 0o755]
+    placeholder = box.home / ".vhir" / "share-inactive"
+    assert box.root.files[ROOT_CONF][1:] == ["root:root", 0o644]
+    assert box.root.text(ROOT_CONF) == (
+        f"user={USER}\n"
+        f"uid={__import__('os').getuid()}\n"
+        "share_name=vhir-cases\n"
+        f"force_user={USER}\n"
+        "force_group=examiner\n"
+        "hosts_allow=10.0.0.20\n"
+        f"placeholder={placeholder}\n"
+    )
+    assert not [p for p in box.root.files if p.endswith(".new")]
+
+
+def test_the_stamp_names_both_hashes_and_is_written_last(box):
+    _join(box)
+    assert box.root.text(STAMP) == _stamp_text()
+    assert box.root.files[STAMP][1:] == ["root:root", 0o644]
+    writes = [c for c in box.root.sudo() if c[1] in ("install", "mv")]
+    assert writes[-1] == ["sudo", "mv", "-f", STAMP + ".new", STAMP]
+
+
+def test_the_settings_for_a_box_with_the_old_share_name(box):
+    _joined(box, share_name="cases", force_user=USER)
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    doc = yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
+    assert join.install_share_permission(doc) is None
+    conf = box.root.text(ROOT_CONF)
+    assert "share_name=cases\n" in conf and "force_group=sift\n" in conf
+
+
+# -- an update, or a join that keeps the share
+
+
+def test_a_box_that_isnt_joined_is_left_alone(box):
+    assert join.ensure_share_permission() is None
+    assert box.root.ran == []
+
+
+def test_a_box_whose_stamp_matches_asks_nothing(box):
+    _joined(box)
+    box.root.put(STAMP, _stamp_text())
+    assert join.ensure_share_permission() is None
+    assert box.root.ran == []
+
+
+@pytest.mark.parametrize("stamp", [None, "helper_sha256=old\nsudoers_sha256=old\n"])
+def test_with_no_terminal_nothing_changes_and_update_says_where_to_run_it(box, stamp):
+    _joined(box)
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    if stamp:
+        box.root.put(STAMP, stamp)
+    box.tty = False
+    line = join.ensure_share_permission()
+    assert "run `vhir update` there" in line
+    assert box.root.ran == []
+    assert box.root.text(SUDOERS) == OLD_ENTRY
+
+
+def test_at_a_terminal_an_old_box_gets_the_helper_line(box):
+    _joined(box)
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    assert join.ensure_share_permission() is None
+    assert box.root.sudo()[0] == ["sudo", "-v"]
+    assert box.root.text(SUDOERS) == entry()
+    assert box.root.text(STAMP) == _stamp_text()
+
+
+def test_a_declined_password_changes_nothing(box):
+    _joined(box)
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    box.root.sudo_v = 1
+    line = join.ensure_share_permission()
+    assert "run `vhir update` there" in line
+    assert box.root.sudo() == [["sudo", "-v"]]
+    assert box.root.text(SUDOERS) == OLD_ENTRY
+
+
+def test_a_join_that_keeps_the_share_still_gets_the_helper_line(box):
+    _joined(box)
+    box.root.put(SUDOERS, OLD_ENTRY, mode=0o440)
+    box.answers.append("n")  # "Reconfigure? [y/N]"
+    assert join._setup_samba_share("CODE-TWO") == "10.0.0.20"
+    assert box.root.text(SUDOERS) == entry()
+
+
+def test_update_lists_the_permission_step_when_it_waits_for_a_terminal(
+    box, monkeypatch
+):
+    from vhir_cli import human_steps
+    from vhir_cli.commands import update
+
+    monkeypatch.setattr(join, "ensure_share_permission", lambda: "WAITS")
+    human_steps.start()
+    try:
+        update._update_share_permission()
+        assert human_steps.steps() == ["WAITS"]
+    finally:
+        human_steps._steps = None
+
+
+def test_update_runs_the_permission_step_after_its_other_work():
+    from vhir_cli.commands import update
+
+    source = Path(update.__file__).read_text()
+    body = source.split("def _finish_update(", 1)[1].split("\ndef ", 1)[0]
+    assert "_update_share_permission()" in body
+
+
+# -- the repoint
+
+
+def _case(box, name="INC-1"):
+    case = box.home / "cases" / name
+    case.mkdir(parents=True)
+    (case / "CASE.yaml").write_text(f"case_id: {name}\n")
+    return case
+
+
+def _with_permission(box):
+    placeholder = box.home / ".vhir" / "share-inactive"
+    _joined(box, active_share_target=str(placeholder))
+    box.root.put(STAMP, _stamp_text())
+
+
+def _target(box):
+    doc = yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
+    return doc["active_share_target"]
+
+
+def test_the_repoint_runs_only_the_helper_without_a_password(box):
+    _with_permission(box)
+    case = _case(box)
+    join._repoint_samba_share(case)
+    assert box.root.sudo() == [["sudo", "-n", HELPER, str(case)]]
+    assert _target(box) == str(case)
+
+
+def test_closing_the_case_points_the_share_at_the_placeholder_through_the_helper(
+    box,
+):
+    _with_permission(box)
+    case = _case(box)
+    join._repoint_samba_share(case)
+    join._repoint_samba_share(None)
+    assert box.root.sudo()[-1] == ["sudo", "-n", HELPER, "--inactive"]
+    assert _target(box) == str(box.home / ".vhir" / "share-inactive")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(1, b"sudo: a password is required\n"), (2, b"samba-repoint: refused: x\n")],
+    ids=["no permission", "refused"],
+)
+def test_a_repoint_the_helper_doesnt_make_says_so_and_keeps_the_target(box, answer):
+    _with_permission(box)
+    box.root.helper = answer
+    before = _target(box)
+    with pytest.raises(RuntimeError, match="share wasn't moved") as e:
+        join._repoint_samba_share(_case(box))
+    assert answer[1].decode().strip() in str(e.value)
+    assert "vhir update" in str(e.value)
+    assert _target(box) == before
+
+
+def test_a_box_without_the_stamp_still_repoints_as_before(box):
+    _joined(box)
+    case = _case(box)
+    join._repoint_samba_share(case)
+    assert ["sudo", "tee", SHARE_CONF] in box.root.sudo()
+    assert not [c for c in box.root.sudo() if HELPER in c]

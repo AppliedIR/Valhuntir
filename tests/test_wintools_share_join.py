@@ -132,10 +132,11 @@ def test_a_case_path_that_would_break_the_share_config_is_refused(box, name):
 
 
 def _sudoers(box):
+    """The sudoers text join writes: to a .new file that visudo checks first."""
     (rules,) = [
         i.decode()
         for cmd, i in box.ran
-        if cmd[-2:] == ["tee", "/etc/sudoers.d/vhir-samba"]
+        if cmd[-2:] == ["/dev/stdin", "/etc/sudoers.d/vhir-samba.new"]
     ]
     return rules
 
@@ -156,8 +157,12 @@ def test_a_join_writes_vhirs_own_share_and_none_of_sifts(box):
         "hosts allow = 10.0.0.20",
     ):
         assert f"    {line}\n" in conf
-    assert "close-share vhir-cases\n" in _sudoers(box)
-    assert "close-share cases\n" not in _sudoers(box)
+    assert _sudoers(box) == (
+        f"{getpass.getuser()} ALL=(root) NOPASSWD: /usr/local/libexec/vhir/samba-repoint\n"
+    )
+    assert not [
+        cmd for cmd, _ in box.ran if cmd[-2:] == ["tee", "/etc/sudoers.d/vhir-samba"]
+    ]
     samba = yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
     assert samba["share_name"] == "vhir-cases" and samba["force_group"] == "examiner"
 
