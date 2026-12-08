@@ -1366,7 +1366,7 @@ def _setup_samba_share(join_code: str) -> str | None:
 
     # The share points at the active case, or at the inactive placeholder
     # when there is none; activation repoints it from then on.
-    placeholder = Path.home() / ".vhir" / "share-inactive"
+    placeholder = _placeholder()
     placeholder.mkdir(parents=True, exist_ok=True)
     active = _active_case_dir()
     share_target = str(active or placeholder)
@@ -1836,6 +1836,42 @@ def notify_wintools_case_deactivated() -> bool:
         return False
 
 
+def _placeholder() -> Path:
+    """The folder the share serves with no active case: in the install user's
+    home as the account database has it, as the share helper's settings say."""
+    return Path(_install_account().pw_dir) / ".vhir" / "share-inactive"
+
+
+def share_targets(doc: dict) -> list[str]:
+    """Every folder samba.yaml says the share may be serving: the tracked
+    target, and after a move whose outcome isn't known, its other side."""
+    named = [doc.get("active_share_target") or "", *(doc.get("share_maybe") or [])]
+    return list(dict.fromkeys(n for n in named if n))
+
+
+def _track_share(samba_yaml: Path, doc: dict, rc: int | None, target: str) -> None:
+    """Record what the share helper's result says Samba serves; rc None is a
+    helper that didn't answer.
+
+    0: the target, surely. 2 (refused): nothing written, so nothing changes.
+    1 (the write failed): the old target still, marked unsure so the next
+    activate or close runs the helper. 3 (written, not reloaded) or no answer:
+    either side may be served, so both are named, and closing either case
+    moves the share. Only a 0 clears the unsure mark.
+    """
+    if rc == 2:
+        return
+    if rc == 0:
+        doc["active_share_target"] = target
+        doc.pop("share_unsure", None)
+        doc.pop("share_maybe", None)
+    else:
+        doc["share_unsure"] = True
+        if rc != 1:
+            doc["share_maybe"] = list(dict.fromkeys([*share_targets(doc), target]))
+    samba_yaml.write_text(yaml.dump(doc, default_flow_style=False))
+
+
 def _repoint_samba_share(case_dir: Path | None) -> None:
     """Update the Samba share to point at a specific case directory.
 
@@ -1851,7 +1887,7 @@ def _repoint_samba_share(case_dir: Path | None) -> None:
     doc = yaml.safe_load(samba_yaml.read_text()) or {}
     current_target = doc.get("active_share_target", "")
 
-    placeholder = Path.home() / ".vhir" / "share-inactive"
+    placeholder = _placeholder()
     target = str(case_dir) if case_dir else str(placeholder)
 
     check_share_path(target)  # before the no-op, so a bad tracked target is still said
@@ -1862,7 +1898,7 @@ def _repoint_samba_share(case_dir: Path | None) -> None:
                 f"Warning: {warning}; wintools writes nothing to the case.",
                 file=sys.stderr,
             )
-    if target == current_target:
+    if target == current_target and not doc.get("share_unsure"):
         return  # No-op
 
     placeholder.mkdir(parents=True, exist_ok=True)
@@ -1875,27 +1911,25 @@ def _repoint_samba_share(case_dir: Path | None) -> None:
             )
             rc, said = result.returncode, result.stderr or b""
         except (OSError, subprocess.SubprocessError) as e:
-            rc, said = 1, str(e).encode()
+            rc, said = None, str(e).encode()
+        _track_share(samba_yaml, doc, rc, target)
+        said = said.decode(errors="replace").strip() or f"exit {rc}"
+        if rc is None:
+            raise RuntimeError(
+                f"The share helper didn't answer: {said}. The next case activate"
+                " or close runs it again."
+            )
+        if rc == 3:
+            raise RuntimeError(
+                f"The wintools share's settings name {target}, but Samba"
+                f" didn't reload them: {said}. The next case activate or"
+                " close runs the reload again."
+            )
         if rc != 0:
-            # Exit 2 (refused) writes nothing: the share still serves the
-            # tracked target. After any other result no target is tracked,
-            # so the next activate or close runs the helper again.
-            if rc != 2:
-                doc.pop("active_share_target", None)
-                samba_yaml.write_text(yaml.dump(doc, default_flow_style=False))
-            said = said.decode(errors="replace").strip() or f"exit {rc}"
-            if rc == 3:
-                raise RuntimeError(
-                    f"The wintools share's settings name {target}, but Samba"
-                    f" didn't reload them: {said}. The next case activate or"
-                    " close runs the reload again."
-                )
             raise RuntimeError(
                 f"The wintools share wasn't moved: {said}. If the share permission"
                 " is missing, run `vhir update` at a terminal to set it up."
             )
-        doc["active_share_target"] = target
-        samba_yaml.write_text(yaml.dump(doc, default_flow_style=False))
         return
 
     conf_path = SMB_CONF_PATH

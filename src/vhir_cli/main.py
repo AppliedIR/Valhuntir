@@ -1770,12 +1770,15 @@ def _case_close(args, identity: dict) -> None:
             from vhir_cli.commands.join import (
                 _repoint_samba_share,
                 notify_wintools_case_deactivated,
+                share_targets,
             )
 
             samba = yaml.safe_load((Path.home() / ".vhir" / "samba.yaml").read_text())
-            target = samba.get("active_share_target") or ""
-            if was_active or (
-                target and os.path.realpath(target) == os.path.realpath(case_dir)
+            # every folder the share may be serving, after a move whose
+            # outcome isn't known too
+            here = os.path.realpath(case_dir)
+            if was_active or any(
+                os.path.realpath(t) == here for t in share_targets(samba)
             ):
                 _repoint_samba_share(None)
                 if was_active or not current:  # no other case is active
