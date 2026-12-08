@@ -1783,6 +1783,12 @@ def _case_close(args, identity: dict) -> None:
                 _repoint_samba_share(None)
                 if was_active or not current:  # no other case is active
                     notify_wintools_case_deactivated()
+                else:  # the share is off, and another case is active
+                    again = f"vhir case activate {current_id}"
+                    where = os.path.dirname(current) if os.path.isabs(current) else ""
+                    if where and os.path.realpath(where) != os.path.realpath(cases_dir):
+                        again += f" --cases-dir {where}"
+                    print(f"Run '{again}' to share it with Windows again.")
         except Exception as e:
             print(f"Warning: failed to clear wintools share: {e}", file=sys.stderr)
 
