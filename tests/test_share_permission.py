@@ -145,6 +145,12 @@ def box(tmp_path, monkeypatch):
         join, "_ask", lambda prompt, no_terminal, assume=False: answers.pop(0)
     )
     monkeypatch.setattr(join, "_installed_stamp", lambda: root.text(STAMP))
+    monkeypatch.setattr(
+        join,
+        "_installed_helper",
+        lambda: root.files[HELPER][0] if HELPER in root.files else None,
+        raising=False,
+    )
     b = types.SimpleNamespace(home=tmp_path, root=root, answers=answers, tty=True)
     monkeypatch.setattr(join, "_at_terminal", lambda: b.tty)
     # the install user as the account database has it
@@ -273,8 +279,32 @@ def test_a_box_that_isnt_joined_is_left_alone(box):
 
 def test_a_box_whose_stamp_matches_asks_nothing(box):
     _joined(box)
+    box.root.files[HELPER] = [packaged_helper(), "root:root", 0o755]
     box.root.put(STAMP, _stamp_text(box))
     assert join.ensure_share_permission() is None
+    assert box.root.ran == []
+
+
+@pytest.mark.parametrize("helper", [None, b"#!/bin/sh\nexit 0\n"])
+def test_a_matching_stamp_without_the_packaged_helper_installs_it_again(box, helper):
+    _joined(box)
+    box.root.put(SUDOERS, entry(), mode=0o440)
+    box.root.put(ROOT_CONF, join.root_conf_text(_doc(box)))
+    if helper is not None:  # another helper in its place
+        box.root.files[HELPER] = [helper, "root:root", 0o755]
+    box.root.put(STAMP, _stamp_text(box))
+    assert join.ensure_share_permission() is None
+    assert box.root.sudo()[0] == ["sudo", "-v"]
+    assert box.root.files[HELPER] == [packaged_helper(), "root:root", 0o755]
+    assert box.root.text(STAMP) == _stamp_text(box)
+
+
+def test_with_no_terminal_a_missing_helper_says_where_to_run_update(box):
+    _joined(box)
+    box.root.put(STAMP, _stamp_text(box))
+    box.tty = False
+    line = join.ensure_share_permission()
+    assert "run `vhir update` there" in line
     assert box.root.ran == []
 
 
