@@ -4,9 +4,18 @@
 writing and every create, rename, remove or mode change of a path while it is
 active. A path outside `folder` is refused with PermissionError, as a host
 whose folders the test may not write would refuse it, and the test then fails
-naming it, even if the code under test swallowed the error. Paths given
-relative to an open folder (dir_fd), compiled-module caches, the null device
-and a forked child's own steps before it runs its program are not judged.
+naming it, even if the code under test swallowed the error.
+
+It is a test aid, not a sandbox. What it doesn't see or judge:
+- a path given relative to an open folder (a dir_fd), and a relative path
+  given to os.open, whose audit event carries no dir_fd;
+- any child process: a forked child is skipped from the fork on, and a
+  program it runs has no audit hook at all;
+- calls that raise no audit event it watches, such as os.mkfifo and
+  os.mknod;
+- a write through a symlink inside the folder: the path is judged as given,
+  not where the link leads;
+- compiled-module caches (__pycache__) and the null device, which it allows.
 """
 
 from __future__ import annotations
