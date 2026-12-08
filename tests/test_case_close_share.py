@@ -51,6 +51,17 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(case_copies, "write_case_copies", lambda c, d: {"copies": []})
     monkeypatch.setattr(case_copies, "summary_lines", lambda c, copied: [])
     monkeypatch.setenv("VHIR_CASES_DIR", str(cases))
+    # the account database gives the test's HOME as the user's home
+    import pwd
+
+    real = pwd.getpwuid(os.getuid())
+    account = types.SimpleNamespace(
+        pw_name=real.pw_name,
+        pw_uid=real.pw_uid,
+        pw_gid=real.pw_gid,
+        pw_dir=str(tmp_path),
+    )
+    monkeypatch.setattr(join, "_install_account", lambda: account)
     return types.SimpleNamespace(
         home=tmp_path,
         cases=cases,

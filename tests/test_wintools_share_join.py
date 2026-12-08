@@ -37,7 +37,19 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(
         join, "_ask", lambda prompt, no_terminal, assume=False: answers.pop(0)
     )
+    monkeypatch.setattr(join, "_install_account", lambda: _account(tmp_path))
     return types.SimpleNamespace(home=tmp_path, ran=ran, pushed=pushed, answers=answers)
+
+
+def _account(home):
+    """This user's account entry, with the test's HOME as its home."""
+    import os
+    import pwd
+
+    real = pwd.getpwuid(os.getuid())
+    return types.SimpleNamespace(
+        pw_name=real.pw_name, pw_uid=real.pw_uid, pw_gid=real.pw_gid, pw_dir=str(home)
+    )
 
 
 def _configured(box, share_name="vhir-cases"):
