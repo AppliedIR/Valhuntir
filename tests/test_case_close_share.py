@@ -316,6 +316,39 @@ def test_closing_a_case_without_the_share_says_nothing_about_sharing(box, capsys
     assert "vhir case activate" not in capsys.readouterr().out
 
 
+def test_a_second_close_runs_the_share_step_the_first_didnt_finish(box, monkeypatch):
+    """A active and shared; the first close's share step fails, so the case is
+    closed with the share still on it. Closing it again takes the share off."""
+    repoint, calls = join._repoint_samba_share, []
+
+    def fails_once(target):
+        calls.append(target)
+        if len(calls) == 1:
+            raise RuntimeError("The share helper didn't answer")
+        repoint(target)
+
+    monkeypatch.setattr(join, "_repoint_samba_share", fails_once)
+    a = str(box.cases / "CASE-A")
+    _share_at(box, a)
+    _activate(box, "CASE-A")
+    _close(box, "CASE-A")
+    assert _target(box) == a  # the first share step failed
+    _close(box, "CASE-A")
+    after = (calls, _target(box), _conf_path(box))
+    assert after == ([None, None], box.placeholder, box.placeholder)
+
+
+def test_a_second_close_of_a_case_without_the_share_moves_nothing(box):
+    a = str(box.cases / "CASE-A")
+    _share_at(box, a)
+    _activate(box, "CASE-A")
+    _close(box, "CASE-B")
+    _close(box, "CASE-B")
+    after = (_active(box), _target(box), _conf_path(box), box.notices)
+    assert after == (a, a, a, [])
+    assert _sudo_runs(box) == []
+
+
 def _undecodable(box):
     box.pointer.write_bytes(b"\xff\xfe/cases/CASE-A")
 

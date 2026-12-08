@@ -565,18 +565,19 @@ def test_the_install_user_is_the_accounts_not_the_environments(box, monkeypatch)
     # $HOME and $USER say otherwise; the account database names the user
     monkeypatch.setenv("USER", "someone")
     monkeypatch.setenv("LOGNAME", "someone")
+    home = box.home / "examiner-x"  # the account's home, in the test's folder
     box.account = types.SimpleNamespace(
-        pw_name="examiner-x", pw_uid=os.getuid(), pw_dir="/home/examiner-x"
+        pw_name="examiner-x", pw_uid=os.getuid(), pw_dir=str(home)
     )
     _join(box)
     conf = box.root.text(ROOT_CONF)
     assert "user=examiner-x\n" in conf and "force_user=examiner-x\n" in conf
-    assert "placeholder=/home/examiner-x/.vhir/share-inactive\n" in conf
+    assert f"placeholder={home}/.vhir/share-inactive\n" in conf
     assert box.root.text(SUDOERS) == entry("examiner-x")
     fields = dict(line.split("=", 1) for line in conf.splitlines())
     from vhir_cli import share_helper
 
-    share_helper.check_fields(fields, "/home/examiner-x")  # the helper takes it
+    share_helper.check_fields(fields, str(home))  # the helper takes it
 
 
 def test_a_box_without_the_stamp_still_repoints_as_before(box):

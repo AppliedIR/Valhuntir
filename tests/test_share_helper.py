@@ -272,6 +272,25 @@ def test_a_failed_reload_or_close_exits_3_with_smbcontrols_words(
     assert world.smb.read_text() == _section(world.case)
 
 
+def test_a_folder_sync_that_fails_after_the_rename_exits_3(
+    helper, world, capsys, monkeypatch
+):
+    # the share's file already names the case: written, the follow-up failed
+    import stat
+
+    fsync = os.fsync
+
+    def no_folder_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(5, "Input/output error")
+        fsync(fd)
+
+    monkeypatch.setattr(helper.os, "fsync", no_folder_sync)
+    assert call(helper, world, str(world.case)) == 3
+    assert "Input/output error" in capsys.readouterr().err
+    assert world.smb.read_text() == _section(world.case)
+
+
 def test_a_failed_write_exits_1(helper, world, capsys):
     world.smb_dir.chmod(0o555)  # the share's folder can't take the new file
     try:
