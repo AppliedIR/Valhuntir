@@ -23,6 +23,16 @@ import yaml
 from vhir_cli import main
 from vhir_cli.commands import join, update
 
+from .fake_account import home_at
+from .write_guard import only_under
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
+
+
 # -- the installer's group is its own
 
 
@@ -90,7 +100,7 @@ def sudo(tmp_path, monkeypatch):
     `write(doc)` sets samba.yaml."""
     home = tmp_path / "home"
     (home / ".vhir").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
+    home_at(monkeypatch, home)
     log = tmp_path / "sudo.log"
     stub = tmp_path / "bin" / "sudo"
     stub.parent.mkdir()
@@ -160,7 +170,7 @@ def test_a_box_joined_with_the_old_share_keeps_it_until_it_joins_again(sudo, tmp
 def test_update_says_wintools_must_join_again_only_on_an_old_share(
     tmp_path, monkeypatch, capsys, doc, said
 ):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     if doc is not None:
         (tmp_path / ".vhir" / "samba.yaml").write_text(yaml.dump(doc))
@@ -257,7 +267,7 @@ def test_pointing_the_share_away_leaves_the_old_marker_naming_its_own_case(
 def _joined(monkeypatch, tmp_path, share_name="vhir-cases"):
     home = tmp_path / "home"
     (home / ".vhir").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
+    home_at(monkeypatch, home)
     own = grp.getgrgid(os.getgid()).gr_name
     (home / ".vhir" / "samba.yaml").write_text(
         yaml.dump({"share_name": share_name, "force_user": "ex1", "force_group": own})

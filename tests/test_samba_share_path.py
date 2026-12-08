@@ -18,8 +18,17 @@ import yaml
 from vhir_cli.commands.join import _repoint_samba_share
 from vhir_cli.main import _case_activate
 
+from .fake_account import home_at
+from .write_guard import only_under
+
 INJECTED = "inj\n    path = /\n    #"
 IDENT = {"examiner": "tester", "os_user": "u", "examiner_source": "flag"}
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
 
 
 @pytest.fixture
@@ -30,7 +39,7 @@ def sudo(tmp_path, monkeypatch):
     (home / ".vhir" / "samba.yaml").write_text(
         yaml.dump({"share_name": "cases", "wintools_ip": "192.0.2.5"})
     )
-    monkeypatch.setenv("HOME", str(home))
+    home_at(monkeypatch, home)
     log = tmp_path / "sudo.log"
     stub = tmp_path / "bin" / "sudo"
     stub.parent.mkdir()

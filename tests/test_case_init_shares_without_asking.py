@@ -21,10 +21,19 @@ import yaml
 from vhir_cli import case_io, main
 from vhir_cli.commands import join
 
+from .fake_account import home_at
+from .write_guard import only_under
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
+
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     return tmp_path
 

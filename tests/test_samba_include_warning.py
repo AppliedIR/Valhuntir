@@ -23,12 +23,23 @@ import yaml
 from vhir_cli import case_copies, main
 from vhir_cli.commands import codex_controls, join, setup, update
 
+from .fake_account import home_at
+from .write_guard import only_under
+
 INCLUDE = "include = /etc/samba/smb.conf.d/vhir-cases.conf"
 FIX = (
     "printf '\\ninclude = /etc/samba/smb.conf.d/vhir-cases.conf\\n'"
     " | sudo tee -a /etc/samba/smb.conf"
 )
-RELOAD = "sudo smbcontrol smbd reload-config"
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
+
+
+RELOAD ="sudo smbcontrol smbd reload-config"
 WARNING = (
     "Samba isn't serving the wintools share: /etc/samba/smb.conf has no "
     f"'{INCLUDE}' line. A SIFT update rewrites /etc/samba/smb.conf; until the "
@@ -68,7 +79,7 @@ def conf(tmp_path, monkeypatch):
 @pytest.fixture
 def joined(tmp_path, monkeypatch):
     """A HOME on a box joined to wintools."""
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     (tmp_path / ".vhir" / "samba.yaml").write_text(
         yaml.dump({"share_name": join.SHARE_NAME, "wintools_ip": "192.0.2.7"})
@@ -189,7 +200,7 @@ def test_setup_test_says_it_couldnt_check(joined, conf, monkeypatch, capsys):
 def test_setup_test_on_a_box_not_joined_says_nothing_about_samba(
     tmp_path, conf, monkeypatch, capsys, samba_yaml
 ):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     if samba_yaml:  # samba.yaml with no share_name isn't a join
         (tmp_path / ".vhir" / "samba.yaml").write_text(samba_yaml)
@@ -284,7 +295,7 @@ def test_close_says_nothing_and_reopen_warns(cli, monkeypatch, capsys):
 def test_join_setup_appends_the_include_when_only_a_lookalike_is_there(
     tmp_path, monkeypatch, shape
 ):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     ran = []
 
@@ -308,7 +319,7 @@ def test_join_setup_appends_the_include_when_only_a_lookalike_is_there(
 
 
 def test_join_setup_leaves_an_include_on_its_own_line(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    home_at(monkeypatch, tmp_path)
     (tmp_path / ".vhir").mkdir()
     ran = []
 
