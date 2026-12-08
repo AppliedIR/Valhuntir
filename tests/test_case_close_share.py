@@ -279,9 +279,7 @@ def test_closing_the_old_case_after_a_failed_move_says_how_to_share_the_new(
     assert SHARE_AGAIN.format("CASE-B") in capsys.readouterr().out.splitlines()
 
 
-def test_the_line_names_the_active_cases_folder_when_it_isnt_the_default(
-    box, capsys
-):
+def test_the_line_names_the_active_cases_folder_when_it_isnt_the_default(box, capsys):
     """The active case lives in another cases folder: the line gives it."""
     other = box.home / "elsewhere"
     (other / "CASE-X").mkdir(parents=True)
