@@ -15,6 +15,14 @@ import yaml
 
 from vhir_cli.commands import join
 
+from .write_guard import only_under
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
+
 
 @pytest.fixture
 def box(tmp_path, monkeypatch):

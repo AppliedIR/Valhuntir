@@ -19,8 +19,16 @@ from pathlib import Path
 
 import pytest
 
+from .write_guard import only_under
+
 UID = os.getuid()
 USER = pwd.getpwuid(UID).pw_name
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
 
 
 @pytest.fixture

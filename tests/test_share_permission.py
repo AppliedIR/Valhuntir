@@ -21,6 +21,8 @@ import yaml
 
 from vhir_cli.commands import join
 
+from .write_guard import only_under
+
 USER = getpass.getuser()
 HELPER = "/usr/local/libexec/vhir/samba-repoint"
 SUDOERS = "/etc/sudoers.d/vhir-samba"
@@ -122,6 +124,12 @@ class Root:
         if name == "tee":
             self.files[rest[-1]] = [data, "root:root", 0o644]
         return 0, b"", b""
+
+
+@pytest.fixture(autouse=True)
+def _writes_stay_in_tmp(tmp_path):
+    with only_under(tmp_path):
+        yield
 
 
 @pytest.fixture
