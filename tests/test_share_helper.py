@@ -43,8 +43,9 @@ def _case(parent: Path, name: str = "INC-1") -> Path:
 
 
 @pytest.fixture
-def world(tmp_path, helper):
-    """A root-owned layout, a home with cases, and a recorded smbcontrol."""
+def world(tmp_path, helper, monkeypatch):
+    """A root-owned layout, a home with cases, a recorded smbcontrol, and an
+    account and group database of this test's own."""
     root = _dir(tmp_path / "root")
     conf_dir = _dir(root / "etc-vhir")
     libexec = _dir(root / "libexec-vhir")
@@ -96,6 +97,43 @@ def world(tmp_path, helper):
     )
     w.run = run
     write_conf(w)
+    # the install user's own private group: the one the test's folders carry
+    gid = cases.stat().st_gid
+    w.users = {
+        USER: types.SimpleNamespace(
+            pw_name=USER, pw_uid=UID, pw_gid=gid, pw_dir=str(home)
+        ),
+        "someone-else": types.SimpleNamespace(
+            pw_name="someone-else", pw_uid=UID + 1, pw_gid=gid + 1, pw_dir="/x"
+        ),
+    }
+    w.groups = {gid: types.SimpleNamespace(gr_name="examiner", gr_gid=gid, gr_mem=[])}
+    w.group_error = None
+
+    def getpwnam(name):
+        if name not in w.users:
+            raise KeyError(name)
+        return w.users[name]
+
+    def getpwall():
+        if w.group_error:
+            raise w.group_error
+        return list(w.users.values())
+
+    def getgrgid(gid):
+        if w.group_error:
+            raise w.group_error
+        if gid not in w.groups:
+            raise KeyError(f"getgrgid(): gid not found: {gid}")
+        return w.groups[gid]
+
+    monkeypatch.setattr(
+        helper, "pwd", types.SimpleNamespace(getpwnam=getpwnam, getpwall=getpwall)
+    )
+    monkeypatch.setattr(
+        helper, "grp", types.SimpleNamespace(getgrgid=getgrgid), raising=False
+    )
+    w.gid = gid
     return w
 
 
@@ -113,7 +151,6 @@ def call(helper, w, *argv):
         helper=str(w.helper),
         smb_dir=str(w.smb_dir),
         root_uids=w.root_uids,
-        home=str(w.home),
         run=w.run,
     )
 
@@ -199,13 +236,25 @@ def test_the_section_text_is_the_one_join_writes(helper):
 
 
 @pytest.mark.parametrize("step", ["reload-config", "close-share"])
-def test_a_failed_reload_or_close_exits_1_with_smbcontrols_words(
+def test_a_failed_reload_or_close_exits_3_with_smbcontrols_words(
     helper, world, capsys, step
 ):
+    # exit 3: the share's file names the case, and Samba wasn't told
     world.rc[step] = 1
     world.err = b"Can't find pid for destination 'smbd'"
-    assert call(helper, world, str(world.case)) == 1
+    assert call(helper, world, str(world.case)) == 3
     assert "Can't find pid for destination 'smbd'" in capsys.readouterr().err
+    assert world.smb.read_text() == _section(world.case)
+
+
+def test_a_failed_write_exits_1(helper, world, capsys):
+    world.smb_dir.chmod(0o555)  # the share's folder can't take the new file
+    try:
+        assert call(helper, world, str(world.case)) == 1
+    finally:
+        world.smb_dir.chmod(0o755)
+    assert "couldn't write the share" in capsys.readouterr().err
+    assert world.ran == []
 
 
 # -- what it refuses: exit 2, the share's file unchanged, smbcontrol not run
@@ -264,7 +313,7 @@ def test_a_path_that_isnt_in_its_plain_form_is_refused(helper, world, capsys, fo
 
 
 @pytest.mark.parametrize(
-    "name", ["INC-%U", "INC-\n1", "INC-1\\", "INC-1 ", "INC-\x7f", "INC\t1"]
+    "name", ["INC-%U", "INC-\n1", "INC-1\\", "INC-1 ", "INC-\x7f", "INC\t1", "INC  1"]
 )
 def test_a_path_whose_text_would_change_the_share_is_refused(
     helper, world, capsys, name
@@ -311,9 +360,51 @@ def test_a_folder_whose_case_file_isnt_the_users_own_file_is_refused(
     refused(helper, world, capsys, str(world.case))
 
 
-def test_a_case_under_a_group_writable_folder_is_refused(helper, world, capsys):
+def test_a_case_under_a_folder_of_the_users_own_private_group_is_shared(helper, world):
+    # the distro's default umask on a box with user private groups
     world.cases.chmod(0o775)
+    world.home.chmod(0o775)
+    assert call(helper, world, str(world.case)) == 0
+    assert world.smb.read_text() == _section(world.case)
+
+
+@pytest.mark.parametrize("sharer", ["a member", "another user's primary group"])
+def test_a_case_under_a_folder_a_shared_group_can_write_is_refused(
+    helper, world, capsys, sharer
+):
+    world.cases.chmod(0o775)
+    if sharer == "a member":
+        world.groups[world.gid].gr_mem = ["someone-else"]
+    else:
+        world.users["someone-else"].pw_gid = world.gid
+    err = refused(helper, world, capsys, str(world.case))
+    assert "someone-else" in err
+
+
+def test_a_case_under_a_folder_a_group_not_the_users_own_can_write_is_refused(
+    helper, world, capsys
+):
+    world.cases.chmod(0o775)
+    world.users[USER].pw_gid = world.gid + 1  # the folder's group isn't theirs
     refused(helper, world, capsys, str(world.case))
+
+
+def test_a_case_under_a_folder_others_can_write_is_refused(helper, world, capsys):
+    world.cases.chmod(0o777)
+    refused(helper, world, capsys, str(world.case))
+
+
+@pytest.mark.parametrize("why", ["unreadable", "no such group"])
+def test_a_group_writable_folder_whose_group_cant_be_read_is_refused(
+    helper, world, capsys, why
+):
+    world.cases.chmod(0o775)
+    if why == "unreadable":
+        world.group_error = OSError(13, "Permission denied")
+    else:
+        world.groups.clear()
+    err = refused(helper, world, capsys, str(world.case))
+    assert "group database" in err
 
 
 def test_a_case_another_user_owns_is_refused(helper, world, capsys):
@@ -332,7 +423,7 @@ def test_a_caller_other_than_the_install_user_is_refused(
     refused(helper, world, capsys, str(world.case))
 
 
-@pytest.mark.parametrize("change", ["link to /etc", "folder", "group-writable .vhir"])
+@pytest.mark.parametrize("change", ["link to /etc", "folder", "a .vhir others write"])
 def test_an_inactive_placeholder_that_was_changed_is_refused(
     helper, world, capsys, change
 ):
@@ -343,7 +434,7 @@ def test_an_inactive_placeholder_that_was_changed_is_refused(
         world.placeholder.rmdir()
         world.placeholder.write_text("x\n")
     else:
-        world.vhir.chmod(0o770)
+        world.vhir.chmod(0o707)
     refused(helper, world, capsys, "--inactive")
 
 

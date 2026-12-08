@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import getpass
 import hashlib
+import os
 import subprocess
 import types
 from pathlib import Path
@@ -33,8 +34,8 @@ OLD_ENTRY = (
 )
 
 
-def entry() -> str:
-    return f"{USER} ALL=(root) NOPASSWD: {HELPER}\n"
+def entry(user: str = USER) -> str:
+    return f"{user} ALL=(root) NOPASSWD: {HELPER}\n"
 
 
 def packaged_helper() -> bytes:
@@ -86,6 +87,8 @@ class Root:
         if args == ["-v"]:
             return self.sudo_v, b"", b""
         if args[:1] == ["-n"]:
+            if isinstance(self.helper, Exception):
+                raise self.helper
             return self.helper[0], b"", self.helper[1]
         name, rest = args[0], args[1:]
         if name == "install" and "-d" in rest:
@@ -136,6 +139,11 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(join, "_installed_stamp", lambda: root.text(STAMP))
     b = types.SimpleNamespace(home=tmp_path, root=root, answers=answers, tty=True)
     monkeypatch.setattr(join, "_at_terminal", lambda: b.tty)
+    # the install user as the account database has it
+    b.account = types.SimpleNamespace(
+        pw_name=USER, pw_uid=os.getuid(), pw_dir=str(tmp_path)
+    )
+    monkeypatch.setattr(join, "_install_account", lambda: b.account, raising=False)
     return b
 
 
@@ -144,10 +152,18 @@ def _join(box):
     join._setup_samba_share("CODE-ONE")
 
 
-def _stamp_text():
+def _doc(box):
+    return yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
+
+
+def _stamp_text(box, doc=None):
+    """The stamp for the packaged helper, its line and the settings `doc`
+    (samba.yaml by default) gives."""
+    conf = join.root_conf_text(_doc(box) if doc is None else doc)
     return (
         f"helper_sha256={sha(packaged_helper())}\n"
         f"sudoers_sha256={sha(entry().encode())}\n"
+        f"conf_sha256={sha(conf.encode())}\n"
     )
 
 
@@ -220,9 +236,11 @@ def test_a_join_installs_the_helper_and_its_settings_root_owned(box):
     assert not [p for p in box.root.files if p.endswith(".new")]
 
 
-def test_the_stamp_names_both_hashes_and_is_written_last(box):
+def test_the_stamp_names_the_three_hashes_and_is_written_last(box):
     _join(box)
-    assert box.root.text(STAMP) == _stamp_text()
+    assert box.root.text(STAMP) == _stamp_text(box)
+    conf = box.root.text(ROOT_CONF).encode()
+    assert f"conf_sha256={sha(conf)}\n" in box.root.text(STAMP)
     assert box.root.files[STAMP][1:] == ["root:root", 0o644]
     writes = [c for c in box.root.sudo() if c[1] in ("install", "mv")]
     assert writes[-1] == ["sudo", "mv", "-f", STAMP + ".new", STAMP]
@@ -247,9 +265,28 @@ def test_a_box_that_isnt_joined_is_left_alone(box):
 
 def test_a_box_whose_stamp_matches_asks_nothing(box):
     _joined(box)
-    box.root.put(STAMP, _stamp_text())
+    box.root.put(STAMP, _stamp_text(box))
     assert join.ensure_share_permission() is None
     assert box.root.ran == []
+
+
+def test_a_stamp_for_other_settings_installs_them_again(box):
+    _joined(box)
+    box.root.put(SUDOERS, entry(), mode=0o440)
+    old = {**_doc(box), "wintools_ip": "10.0.0.9"}
+    box.root.put(ROOT_CONF, join.root_conf_text(old))
+    box.root.put(STAMP, _stamp_text(box, old))
+    assert join.ensure_share_permission() is None
+    assert "hosts_allow=10.0.0.20\n" in box.root.text(ROOT_CONF)
+    assert box.root.text(STAMP) == _stamp_text(box)
+
+
+def test_settings_the_helper_would_refuse_are_said_not_stamped(box):
+    _joined(box, wintools_ip="")  # no address for hosts allow
+    box.root.put(STAMP, "helper_sha256=old\n")
+    line = join.ensure_share_permission()
+    assert "hosts_allow" in line
+    assert box.root.text(STAMP) == "helper_sha256=old\n"
 
 
 @pytest.mark.parametrize("stamp", [None, "helper_sha256=old\nsudoers_sha256=old\n"])
@@ -271,7 +308,7 @@ def test_at_a_terminal_an_old_box_gets_the_helper_line(box):
     assert join.ensure_share_permission() is None
     assert box.root.sudo()[0] == ["sudo", "-v"]
     assert box.root.text(SUDOERS) == entry()
-    assert box.root.text(STAMP) == _stamp_text()
+    assert box.root.text(STAMP) == _stamp_text(box)
 
 
 def test_a_declined_password_changes_nothing(box):
@@ -328,12 +365,11 @@ def _case(box, name="INC-1"):
 def _with_permission(box):
     placeholder = box.home / ".vhir" / "share-inactive"
     _joined(box, active_share_target=str(placeholder))
-    box.root.put(STAMP, _stamp_text())
+    box.root.put(STAMP, _stamp_text(box))
 
 
 def _target(box):
-    doc = yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
-    return doc["active_share_target"]
+    return _doc(box).get("active_share_target")
 
 
 def test_the_repoint_runs_only_the_helper_without_a_password(box):
@@ -360,15 +396,63 @@ def test_closing_the_case_points_the_share_at_the_placeholder_through_the_helper
     [(1, b"sudo: a password is required\n"), (2, b"samba-repoint: refused: x\n")],
     ids=["no permission", "refused"],
 )
-def test_a_repoint_the_helper_doesnt_make_says_so_and_keeps_the_target(box, answer):
+def test_a_repoint_the_helper_doesnt_make_says_so_and_tracks_no_target(box, answer):
     _with_permission(box)
     box.root.helper = answer
-    before = _target(box)
     with pytest.raises(RuntimeError, match="share wasn't moved") as e:
         join._repoint_samba_share(_case(box))
     assert answer[1].decode().strip() in str(e.value)
     assert "vhir update" in str(e.value)
-    assert _target(box) == before
+    assert _target(box) is None
+
+
+def test_a_helper_that_doesnt_answer_leaves_no_target(box):
+    _with_permission(box)
+    box.root.helper = subprocess.TimeoutExpired(["sudo"], 60)
+    with pytest.raises(RuntimeError, match="share wasn't moved"):
+        join._repoint_samba_share(_case(box))
+    assert _target(box) is None
+
+
+def test_a_share_samba_didnt_reload_says_so_and_tracks_no_target(box):
+    _with_permission(box)
+    box.root.helper = (3, b"samba-repoint: smbcontrol smbd reload-config: no smbd\n")
+    with pytest.raises(RuntimeError, match="didn't reload") as e:
+        join._repoint_samba_share(_case(box))
+    assert "no smbd" in str(e.value)
+    assert _target(box) is None
+
+
+@pytest.mark.parametrize("rc", [1, 2, 3])
+def test_after_a_failed_move_the_next_activate_runs_the_helper_again(box, rc):
+    _with_permission(box)
+    first, second = _case(box, "INC-1"), _case(box, "INC-2")
+    join._repoint_samba_share(first)
+    box.root.helper = (rc, b"samba-repoint: x\n")
+    with pytest.raises(RuntimeError):
+        join._repoint_samba_share(second)
+    box.root.helper = (0, b"")
+    join._repoint_samba_share(first)  # back to the case the tracker last named
+    assert box.root.sudo()[-1] == ["sudo", "-n", HELPER, str(first)]
+    assert _target(box) == str(first)
+
+
+def test_the_install_user_is_the_accounts_not_the_environments(box, monkeypatch):
+    # $HOME and $USER say otherwise; the account database names the user
+    monkeypatch.setenv("USER", "someone")
+    monkeypatch.setenv("LOGNAME", "someone")
+    box.account = types.SimpleNamespace(
+        pw_name="examiner-x", pw_uid=os.getuid(), pw_dir="/home/examiner-x"
+    )
+    _join(box)
+    conf = box.root.text(ROOT_CONF)
+    assert "user=examiner-x\n" in conf and "force_user=examiner-x\n" in conf
+    assert "placeholder=/home/examiner-x/.vhir/share-inactive\n" in conf
+    assert box.root.text(SUDOERS) == entry("examiner-x")
+    fields = dict(line.split("=", 1) for line in conf.splitlines())
+    from vhir_cli import share_helper
+
+    share_helper.check_fields(fields, "/home/examiner-x")  # the helper takes it
 
 
 def test_a_box_without_the_stamp_still_repoints_as_before(box):
