@@ -9,11 +9,13 @@ system Python, isolated (-I), with the standard library only, and never
 imports from vhir's own environment.
 
 Exit codes: 0 the share was moved; 2 refused, with one line on stderr and
-nothing written; 1 the write, the reload or the close failed.
+nothing written; 1 the write failed; 3 the share's file names the path, and
+Samba's reload or close failed.
 """
 
 from __future__ import annotations
 
+import grp
 import ipaddress
 import os
 import pwd
@@ -171,15 +173,48 @@ def _path_text(path: str) -> None:
         raise Refused(f"{path!r} has a character Samba reads")
     if path != path.strip():
         raise Refused(f"{path!r} starts or ends with a space")
+    if "  " in path:  # Samba reads a run of spaces in a path as one
+        raise Refused(f"{path!r} has two spaces in a row")
     if os.path.normpath(path) != path or path.startswith("//"):
         raise Refused(f"{path!r} isn't in its plain form")
 
 
-def _walk(path: str, uid: int, root_uids) -> int:
+def _own_group(gid: int, account, path: str) -> None:
+    """Step 5: a group that may write a folder above the path is the install
+    user's own private group: their primary group, no other user's primary
+    group, and with no members listed. Raises Refused."""
+    if gid != account.pw_gid:
+        raise Refused(
+            f"a folder above {path!r} can be written by group {gid},"
+            " which isn't the install user's own"
+        )
+    try:
+        group = grp.getgrgid(gid)
+        sharers = {
+            p.pw_name
+            for p in pwd.getpwall()
+            if p.pw_gid == gid and p.pw_name != account.pw_name
+        }
+    except (KeyError, OSError) as e:
+        raise Refused(
+            f"the group database can't be read for group {gid} of a folder"
+            f" above {path!r}: {e}"
+        ) from None
+    sharers |= set(group.gr_mem)
+    if sharers:
+        raise Refused(
+            f"a folder above {path!r} can be written by group {group.gr_name!r},"
+            f" shared with {', '.join(sorted(sharers))}"
+        )
+
+
+def _walk(path: str, account, root_uids) -> int:
     """Steps 4 and 5: open each folder from / without following a link; each
-    ancestor is root's or the install user's and written by its owner alone
-    (or root's and sticky), and the last is the install user's. Returns an
-    O_PATH descriptor of the last folder."""
+    ancestor is root's or the install user's and written by its owner alone,
+    or also by the install user's own private group (or it is root's and
+    sticky), and the last is the install user's. Returns an O_PATH descriptor
+    of the last folder."""
+    uid = account.pw_uid
     flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open("/", flags)
     names = [n for n in path.split("/") if n]
@@ -190,10 +225,11 @@ def _walk(path: str, uid: int, root_uids) -> int:
                 raise Refused(
                     f"a folder above {path!r} isn't root's or the install user's"
                 )
-            if st.st_mode & 0o022 and not (
-                st.st_mode & stat.S_ISVTX and st.st_uid in root_uids
-            ):
+            sticky = st.st_mode & stat.S_ISVTX and st.st_uid in root_uids
+            if st.st_mode & 0o002 and not sticky:
                 raise Refused(f"a folder above {path!r} can be written by others")
+            if st.st_mode & 0o020 and not sticky:
+                _own_group(st.st_gid, account, path)
             try:
                 child = os.open(name, flags, dir_fd=fd)
             except OSError as e:
@@ -269,17 +305,20 @@ def _write(smb_dir: str, text: str) -> None:
         os.close(dfd)
 
 
-def _check(argv, env, conf, helper, root_uids, home) -> tuple[dict, str]:
-    """Every check, in order. Returns the settings and the path to share."""
+def _check(argv, env, conf, helper, root_uids) -> tuple[dict, str]:
+    """Every check, in order. Returns the settings and the path to share.
+
+    The checks hold at the call. Samba serves the path by name, with force
+    user fixed to the install user, so the share reaches only what that user
+    can already read and write."""
     fields = _fixed_files(conf, helper, root_uids)
-    if home is None:
-        try:
-            account = pwd.getpwnam(fields.get("user", ""))
-        except KeyError:
-            raise Refused("the settings' user has no account") from None
-        if str(account.pw_uid) != fields.get("uid"):
-            raise Refused("the settings' uid isn't the install user's")
-        home = account.pw_dir
+    try:
+        account = pwd.getpwnam(fields.get("user", ""))
+    except KeyError:
+        raise Refused("the settings' user has no account") from None
+    if str(account.pw_uid) != fields.get("uid"):
+        raise Refused("the settings' uid isn't the install user's")
+    home = account.pw_dir
     check_fields(fields, home)
     uid = int(fields["uid"])
     caller = env.get("SUDO_UID")  # step 1
@@ -290,7 +329,7 @@ def _check(argv, env, conf, helper, root_uids, home) -> tuple[dict, str]:
     inactive = argv[0] == "--inactive"
     path = fields["placeholder"] if inactive else argv[0]
     _path_text(path)  # step 3
-    folder = _walk(path, uid, root_uids)  # steps 4 and 5
+    folder = _walk(path, account, root_uids)  # steps 4 and 5
     try:
         if not inactive:
             _case_file(folder, path, uid)  # step 6
@@ -311,12 +350,11 @@ def main(
     helper: str = HELPER,
     smb_dir: str = SMB_DIR,
     root_uids=(0,),
-    home: str | None = None,
     run=subprocess.run,
 ) -> int:
     os.umask(0o022)
     try:
-        fields, path = _check(argv, env, conf, helper, tuple(root_uids), home)
+        fields, path = _check(argv, env, conf, helper, tuple(root_uids))
     except Refused as e:
         print(f"samba-repoint: refused: {e}", file=sys.stderr)
         return 2
@@ -341,11 +379,11 @@ def main(
             result = run(cmd, env={}, capture_output=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as e:
             print(f"samba-repoint: smbcontrol smbd {step[0]}: {e}", file=sys.stderr)
-            return 1
+            return 3
         if result.returncode != 0:
             said = (result.stderr or b"").decode("utf-8", "replace").strip()
             print(f"samba-repoint: smbcontrol smbd {step[0]}: {said}", file=sys.stderr)
-            return 1
+            return 3
     return 0
 
 

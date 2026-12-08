@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import getpass
 import json
 import os
 import re
@@ -964,7 +963,7 @@ def _share_fields(doc: dict) -> tuple[str, str, str, str]:
     """(share name, force user, force group, hosts allow) from `samba.yaml`:
     a box joined before vhir had its own share name keeps its old section."""
     name = doc.get("share_name") or "cases"
-    username = doc.get("force_user") or getpass.getuser()
+    username = doc.get("force_user") or _install_account().pw_name
     group = (doc.get("force_group") or username) if name == SHARE_NAME else "sift"
     return name, username, group, str(doc.get("wintools_ip", ""))
 
@@ -992,6 +991,14 @@ def sudoers_entry(user: str) -> str:
     return f"{user} ALL=(root) NOPASSWD: {HELPER_PATH}\n"
 
 
+def _install_account():
+    """The install user's entry in the account database (name, uid, home):
+    the one the share helper looks up, whatever $USER and $HOME say."""
+    import pwd
+
+    return pwd.getpwuid(os.getuid())
+
+
 def _packaged_helper() -> Path:
     from vhir_cli import share_helper
 
@@ -1004,12 +1011,15 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _stamp_text() -> str:
-    """What the stamp holds once the packaged helper and its sudoers line
-    are installed."""
+def _stamp_text(doc: dict) -> str:
+    """What the stamp holds once the packaged helper, its sudoers line and the
+    settings `doc` gives are installed. Raises ValueError for settings the
+    helper would refuse."""
+    user = _install_account().pw_name
     return (
         f"helper_sha256={_sha256(_packaged_helper().read_bytes())}\n"
-        f"sudoers_sha256={_sha256(sudoers_entry(getpass.getuser()).encode())}\n"
+        f"sudoers_sha256={_sha256(sudoers_entry(user).encode())}\n"
+        f"conf_sha256={_sha256(root_conf_text(doc).encode())}\n"
     )
 
 
@@ -1030,18 +1040,19 @@ def root_conf_text(doc: dict) -> str:
     helper would refuse."""
     from vhir_cli import share_helper
 
+    account = _install_account()
     name, username, group, hosts = _share_fields(doc)
     fields = {
-        "user": getpass.getuser(),
-        "uid": str(os.getuid()),
+        "user": account.pw_name,
+        "uid": str(account.pw_uid),
         "share_name": name,
         "force_user": username,
         "force_group": group,
         "hosts_allow": hosts,
-        "placeholder": str(Path.home() / ".vhir" / "share-inactive"),
+        "placeholder": str(Path(account.pw_dir) / ".vhir" / "share-inactive"),
     }
     try:
-        share_helper.check_fields(fields, str(Path.home()))
+        share_helper.check_fields(fields, account.pw_dir)
     except share_helper.Refused as e:
         raise ValueError(str(e)) from None
     return "".join(f"{key}={fields[key]}\n" for key in share_helper.KEYS)
@@ -1075,7 +1086,7 @@ def install_share_permission(doc: dict) -> str | None:
     `.new` file visudo has checked. Returns why it stopped, or None."""
     import subprocess
 
-    user = getpass.getuser()
+    user = _install_account().pw_name
     entry = sudoers_entry(user)
     helper = _packaged_helper()
     try:
@@ -1117,7 +1128,7 @@ def install_share_permission(doc: dict) -> str | None:
         if installed.split()[:1] != [_sha256(helper.read_bytes())]:
             return f"{HELPER_PATH} isn't the packaged helper"
         return _install_as_root(
-            SHARE_STAMP, "0644", _stamp_text().encode(), "/dev/stdin"
+            SHARE_STAMP, "0644", _stamp_text(doc).encode(), "/dev/stdin"
         )
     except ValueError as e:
         return str(e)
@@ -1133,8 +1144,13 @@ def ensure_share_permission() -> str | None:
     import subprocess
 
     doc = share_settings()
-    if not doc.get("share_name") or _installed_stamp() == _stamp_text():
+    if not doc.get("share_name"):
         return None
+    try:
+        if _installed_stamp() == _stamp_text(doc):
+            return None
+    except ValueError:
+        pass  # settings the helper would refuse: the install below says why
     if not _at_terminal():
         return PERMISSION_WAITS
     try:
@@ -1257,7 +1273,7 @@ def _setup_samba_share(join_code: str) -> str | None:
         if waits:
             print(waits.strip(), file=sys.stderr)
         return keep_ip
-    username = getpass.getuser()
+    username = _install_account().pw_name
     group = private_primary_group(username)  # before anything is installed or changed
 
     try:
@@ -1316,7 +1332,7 @@ def _setup_samba_share(join_code: str) -> str | None:
     # Add current user to sift group
     try:
         subprocess.run(
-            ["sudo", "usermod", "-aG", "sift", getpass.getuser()],
+            ["sudo", "usermod", "-aG", "sift", username],
             check=True,
             capture_output=True,
             timeout=10,
@@ -1861,7 +1877,19 @@ def _repoint_samba_share(case_dir: Path | None) -> None:
         except (OSError, subprocess.SubprocessError) as e:
             rc, said = 1, str(e).encode()
         if rc != 0:
+            # Exit 2 (refused) writes nothing: the share still serves the
+            # tracked target. After any other result no target is tracked,
+            # so the next activate or close runs the helper again.
+            if rc != 2:
+                doc.pop("active_share_target", None)
+                samba_yaml.write_text(yaml.dump(doc, default_flow_style=False))
             said = said.decode(errors="replace").strip() or f"exit {rc}"
+            if rc == 3:
+                raise RuntimeError(
+                    f"The wintools share's settings name {target}, but Samba"
+                    f" didn't reload them: {said}. The next case activate or"
+                    " close runs the reload again."
+                )
             raise RuntimeError(
                 f"The wintools share wasn't moved: {said}. If the share permission"
                 " is missing, run `vhir update` at a terminal to set it up."
