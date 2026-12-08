@@ -274,7 +274,7 @@ api_keys:
 
 | Client | Platforms | Config file | Extras |
 |--------|-----------|-------------|--------|
-| Claude Code | Linux (SIFT); Linux, macOS, Windows (remote) | SIFT: `~/.claude.json`. Client scripts: `~/vhir/.mcp.json`. `vhir setup client` on another machine: `.mcp.json` in the folder you run it from | `CLAUDE.md`, `settings.json`, skills, sandbox, guard and audit hooks. On a remote machine, the case audit records its MCP calls |
+| Claude Code | Linux (SIFT); Linux, macOS, Windows (remote) | SIFT: `~/.claude.json`. Client scripts: `~/vhir/.mcp.json`. `vhir setup client` on another machine: `.mcp.json` in the folder you run it from | `CLAUDE.md`, `settings.json`, skills, sandbox, guard hook, shell-command audit on the SIFT workstation. On a remote machine, the case audit records its MCP calls |
 | Codex (remote) | Linux, macOS, Windows | The same profile; run `codex -p valhuntir` from `~/vhir` | The case audit records its MCP calls |
 | Other MCP clients | Not supported | Not set up by vhir | A client with Streamable HTTP and Bearer token support can be pointed at the gateway by hand. The gateway's controls apply to it: the gateway audit, the case records' rules and signed approvals |
 
@@ -283,7 +283,7 @@ api_keys:
 `vhir setup client --client=claude-code` deploys:
 
 - `.mcp.json` with Streamable HTTP endpoint
-- `.claude/settings.json` with kernel-level sandbox, case data deny rules, PreToolUse guard hook, and PostToolUse audit hook
+- `.claude/settings.json` with kernel-level sandbox, case data deny rules, PreToolUse guard hook, and PostToolUse audit hook (shell-command audit on the SIFT workstation)
 - `FORENSIC_DISCIPLINE.md` and `TOOL_REFERENCE.md` for LLM context
 - `CLAUDE.md` referencing AGENTS.md
 

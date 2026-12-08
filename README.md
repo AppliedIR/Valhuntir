@@ -357,7 +357,7 @@ Any data loaded into the system or its component VMs, computers, or instances ru
 
 Outgoing Internet connections are used for report-writing guidance (Zeltser IR Writing MCP; reports are built locally without it) and optionally for threat intelligence (OpenCTI, MISP) and documentation (MS Learn MCP). No incoming connections from external systems should be allowed.
 
-Valhuntir is designed so that AI interactions flow through MCP tools, enabling security controls and audit trails. Clients with direct shell access (like Claude Code) get additional forensic controls deployed by `vhir setup client` — sandbox, deny rules, audit hooks, and provenance enforcement. Signed approval (each examiner's key, unlocked by their passphrase) is the primary security control and applies to all clients; what it does and doesn't prove is in the stated limits. Valhuntir is not designed to defend against a malicious AI or to constrain the AI client that you deploy. See the [Security Model](https://appliedir.github.io/Valhuntir/security/) for details.
+Valhuntir is designed so that AI interactions flow through MCP tools, enabling security controls and audit trails. Clients with direct shell access (like Claude Code) get additional forensic controls deployed by `vhir setup client` — sandbox, deny rules, shell-command audit on the SIFT workstation, and provenance enforcement. Signed approval (each examiner's key, unlocked by their passphrase) is the primary security control and applies to all clients; what it does and doesn't prove is in the stated limits. Valhuntir is not designed to defend against a malicious AI or to constrain the AI client that you deploy. See the [Security Model](https://appliedir.github.io/Valhuntir/security/) for details.
 
 ## Commands
 
@@ -640,7 +640,7 @@ Always launch your LLM client from `~/vhir/` or a subdirectory. Forensic control
 
 | Client | Platforms | Config file | Extras |
 |--------|-----------|-------------|--------|
-| Claude Code | Linux, macOS, Windows | `~/vhir/.mcp.json` or `~/.claude.json` (SIFT) | `CLAUDE.md`, `settings.json`, sandbox, audit hooks |
+| Claude Code | Linux, macOS, Windows | `~/vhir/.mcp.json` or `~/.claude.json` (SIFT) | `CLAUDE.md`, `settings.json`, sandbox, shell-command audit on the SIFT workstation |
 | Codex (SIFT) | Linux (SIFT) | `~/.codex/valhuntir.config.toml`; run `codex -p valhuntir` in a case folder | Instructions in the profile, skills in `~/.agents/skills/`, managed requirements in `/etc/codex/requirements.toml` (sandbox on, signing store and tokens unreadable, commands audited) |
 | LibreChat | Self-hosted, any browser | Merge `librechat_mcp.yaml` into `librechat.yaml` | LibreChat v0.8.6 or later. `vhir setup client --client=librechat`, on the SIFT or with `--remote` on another machine, writes the locked file, which sets the allowed addresses, `interface.mcpServers.create: false` and the model settings. The `setup-client-*` scripts write the server list only. See sift-mcp `docs/librechat-setup.md` |
 
