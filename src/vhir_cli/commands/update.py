@@ -1904,6 +1904,7 @@ def _finish_update(
             )
     _offer_signing_key(identity)
     _print_share_rejoin_notice()
+    _update_share_permission()
     if restarted and health.ok:
         human_steps.add(f"  {gateway.RECONNECT_HINT}")
 
@@ -1986,7 +1987,7 @@ def _offer_sift_tools() -> None:
 
 def _print_share_rejoin_notice() -> None:
     """A box joined before vhir had its own share name: say how wintools
-    moves to it. Update adds no Samba changes; join makes them."""
+    moves to it. The share's name changes only at join."""
     from vhir_cli.commands.join import SHARE_NAME, share_needs_rejoin
 
     if share_needs_rejoin():
@@ -2000,6 +2001,17 @@ def _print_share_rejoin_notice() -> None:
             " nothing to the case until SIFT re-joins (or until the case is activated"
             " again here, 'vhir case activate <case>')."
         )
+
+
+def _update_share_permission() -> None:
+    """On a box with the wintools share, install the share helper and its one
+    sudoers line when they aren't the packaged ones. It asks for the sudo
+    password at a terminal; otherwise the steps block says where to run it."""
+    from vhir_cli.commands import join
+
+    waits = join.ensure_share_permission()
+    if waits:
+        human_steps.add(waits)
 
 
 def _git_head(path: Path) -> str:

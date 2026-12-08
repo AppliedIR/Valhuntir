@@ -960,34 +960,194 @@ def private_primary_group(username: str) -> str:
     return group.gr_name
 
 
-def _share_conf(doc: dict, target: str) -> str:
-    """The share's Samba section, under the name `samba.yaml` gives (a box
-    joined before vhir had its own share name keeps its old section)."""
+def _share_fields(doc: dict) -> tuple[str, str, str, str]:
+    """(share name, force user, force group, hosts allow) from `samba.yaml`:
+    a box joined before vhir had its own share name keeps its old section."""
     name = doc.get("share_name") or "cases"
     username = doc.get("force_user") or getpass.getuser()
-    if name != SHARE_NAME:
-        return f"""[{name}]
-    path = {target}
-    valid users = vhir-smb
-    read only = no
-    create mask = 0644
-    directory mask = 0755
-    force user = {username}
-    force group = sift
-    browsable = no
-    hosts allow = {doc.get("wintools_ip", "")}
-"""
-    return f"""[{name}]
-    path = {target}
-    valid users = vhir-smb
-    read only = no
-    create mask = 0664
-    directory mask = 0775
-    force user = {username}
-    force group = {doc.get("force_group") or username}
-    browsable = no
-    hosts allow = {doc.get("wintools_ip", "")}
-"""
+    group = (doc.get("force_group") or username) if name == SHARE_NAME else "sift"
+    return name, username, group, str(doc.get("wintools_ip", ""))
+
+
+def _share_conf(doc: dict, target: str) -> str:
+    """The share's Samba section, the same text the share helper writes."""
+    from vhir_cli import share_helper
+
+    name, username, group, hosts = _share_fields(doc)
+    return share_helper.section(name, target, username, group, hosts)
+
+
+# The share permission: one sudoers line naming only the root-owned share
+# helper, which moves the share among the install user's own cases.
+HELPER_PATH = "/usr/local/libexec/vhir/samba-repoint"
+ROOT_CONF = "/etc/vhir/samba-share.conf"
+SHARE_STAMP = "/etc/vhir/samba-permission"
+SUDOERS_PATH = "/etc/sudoers.d/vhir-samba"
+PERMISSION_WAITS = (
+    "  The wintools share permission is set up at a terminal: run `vhir update` there."
+)
+
+
+def sudoers_entry(user: str) -> str:
+    return f"{user} ALL=(root) NOPASSWD: {HELPER_PATH}\n"
+
+
+def _packaged_helper() -> Path:
+    from vhir_cli import share_helper
+
+    return Path(share_helper.__file__)
+
+
+def _sha256(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def _stamp_text() -> str:
+    """What the stamp holds once the packaged helper and its sudoers line
+    are installed."""
+    return (
+        f"helper_sha256={_sha256(_packaged_helper().read_bytes())}\n"
+        f"sudoers_sha256={_sha256(sudoers_entry(getpass.getuser()).encode())}\n"
+    )
+
+
+def _installed_stamp() -> str | None:
+    try:
+        return Path(SHARE_STAMP).read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _at_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
+
+
+def root_conf_text(doc: dict) -> str:
+    """The share helper's settings: the share's fixed fields, the install
+    user and the inactive placeholder. Raises ValueError for a value the
+    helper would refuse."""
+    from vhir_cli import share_helper
+
+    name, username, group, hosts = _share_fields(doc)
+    fields = {
+        "user": getpass.getuser(),
+        "uid": str(os.getuid()),
+        "share_name": name,
+        "force_user": username,
+        "force_group": group,
+        "hosts_allow": hosts,
+        "placeholder": str(Path.home() / ".vhir" / "share-inactive"),
+    }
+    try:
+        share_helper.check_fields(fields, str(Path.home()))
+    except share_helper.Refused as e:
+        raise ValueError(str(e)) from None
+    return "".join(f"{key}={fields[key]}\n" for key in share_helper.KEYS)
+
+
+def _root(cmd: list[str], data: bytes | None = None):
+    """One command as root; the CompletedProcess, stdout and stderr bytes."""
+    import subprocess
+
+    return subprocess.run(["sudo", *cmd], input=data, capture_output=True, timeout=30)
+
+
+def _install_as_root(dest: str, mode: str, data: bytes | None, src: str) -> str | None:
+    """Write `dest` root-owned through `dest`.new and one rename."""
+    new = dest + ".new"
+    steps = (
+        ["install", "-o", "root", "-g", "root", "-m", mode, src, new],
+        ["mv", "-f", new, dest],
+    )
+    for cmd in steps:
+        result = _root(cmd, data if src == "/dev/stdin" else None)
+        if result.returncode != 0:
+            said = (result.stderr or b"").decode(errors="replace").strip()
+            return f"{cmd[0]} {dest}: {said or 'failed'}"
+    return None
+
+
+def install_share_permission(doc: dict) -> str | None:
+    """Install the share helper, its root-owned settings and the one sudoers
+    line naming it, then the stamp. The sudoers file is replaced only by a
+    `.new` file visudo has checked. Returns why it stopped, or None."""
+    import subprocess
+
+    user = getpass.getuser()
+    entry = sudoers_entry(user)
+    helper = _packaged_helper()
+    try:
+        from vhir_cli import share_helper
+
+        if not share_helper.ACCOUNT_NAME.fullmatch(user):
+            return f"{user!r} isn't an account name sudoers takes"
+        conf = root_conf_text(doc).encode()
+        dirs = ["/usr/local/libexec/vhir", "/etc/vhir"]
+        result = _root(
+            ["install", "-d", "-o", "root", "-g", "root", "-m", "0755", *dirs]
+        )
+        if result.returncode != 0:
+            return "couldn't make /usr/local/libexec/vhir and /etc/vhir"
+        why = _install_as_root(HELPER_PATH, "0755", None, str(helper))
+        why = why or _install_as_root(ROOT_CONF, "0644", conf, "/dev/stdin")
+        if why:
+            return why
+        current = _root(["cat", SUDOERS_PATH])
+        if current.returncode != 0 or current.stdout != entry.encode():
+            new = SUDOERS_PATH + ".new"
+            install = ["install", "-o", "root", "-g", "root", "-m", "0440"]
+            if _root([*install, "/dev/stdin", new], entry.encode()).returncode != 0:
+                return f"couldn't write {new}"
+            if _root(["visudo", "-cf", new]).returncode != 0:
+                _root(["rm", "-f", new])
+                return f"visudo didn't accept {new}; {SUDOERS_PATH} is unchanged"
+            if _root(["mv", "-f", new, SUDOERS_PATH]).returncode != 0:
+                return f"couldn't rename {new} to {SUDOERS_PATH}"
+        # checked as root before the stamp is written
+        if _root(["cat", SUDOERS_PATH]).stdout != entry.encode():
+            return f"{SUDOERS_PATH} doesn't hold the helper line"
+        mode = _root(["stat", "-c", "%U:%G %a", SUDOERS_PATH]).stdout
+        if mode.decode(errors="replace").strip() != "root:root 440":
+            return f"{SUDOERS_PATH} isn't root:root 0440"
+        if _root(["visudo", "-c"]).returncode != 0:
+            return "visudo -c doesn't pass"
+        installed = _root(["sha256sum", HELPER_PATH]).stdout.decode(errors="replace")
+        if installed.split()[:1] != [_sha256(helper.read_bytes())]:
+            return f"{HELPER_PATH} isn't the packaged helper"
+        return _install_as_root(
+            SHARE_STAMP, "0644", _stamp_text().encode(), "/dev/stdin"
+        )
+    except ValueError as e:
+        return str(e)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)
+
+
+def ensure_share_permission() -> str | None:
+    """On a box with the share set up, install the share permission when the
+    stamp doesn't name the packaged helper and its line. It asks for the sudo
+    password once, at a terminal only. Returns the line for the examiner when
+    it waits for one, or None."""
+    import subprocess
+
+    doc = share_settings()
+    if not doc.get("share_name") or _installed_stamp() == _stamp_text():
+        return None
+    if not _at_terminal():
+        return PERMISSION_WAITS
+    try:
+        if subprocess.run(["sudo", "-v"]).returncode != 0:
+            return PERMISSION_WAITS
+    except OSError:
+        return PERMISSION_WAITS
+    why = install_share_permission(doc)
+    if why:
+        return (
+            f"  The wintools share permission isn't set up ({why}).\n{PERMISSION_WAITS}"
+        )
+    return None
 
 
 CASE_MARKER = (
@@ -1093,6 +1253,9 @@ def _setup_samba_share(join_code: str) -> str | None:
     if keep_ip:
         _set_smb_password(join_code)
         _mark_case_for_kept_share()
+        waits = ensure_share_permission()
+        if waits:
+            print(waits.strip(), file=sys.stderr)
         return keep_ip
     username = getpass.getuser()
     group = private_primary_group(username)  # before anything is installed or changed
@@ -1271,29 +1434,14 @@ def _setup_samba_share(join_code: str) -> str | None:
     except subprocess.CalledProcessError as e:
         raise RuntimeError(f"Failed to restart smbd: {e}") from e
 
-    # Create sudoers.d entry for passwordless repoint
-    sudoers_content = (
-        f"{username} ALL=(root) NOPASSWD: /usr/bin/tee {smb_conf_path}\n"
-        f"{username} ALL=(root) NOPASSWD: /usr/bin/smbcontrol smbd reload-config\n"
-        f"{username} ALL=(root) NOPASSWD: /usr/bin/smbcontrol smbd close-share {SHARE_NAME}\n"
-    )
-    try:
-        subprocess.run(
-            ["sudo", "tee", "/etc/sudoers.d/vhir-samba"],
-            input=sudoers_content.encode(),
-            check=True,
-            capture_output=True,
-            timeout=10,
+    # The share permission: the share helper and the one sudoers line naming it
+    why = install_share_permission(share)
+    if why:
+        print(
+            f"Warning: the wintools share permission isn't set up: {why}",
+            file=sys.stderr,
         )
-        subprocess.run(
-            ["sudo", "chmod", "0440", "/etc/sudoers.d/vhir-samba"],
-            check=True,
-            capture_output=True,
-            timeout=10,
-        )
-    except subprocess.CalledProcessError as e:
-        print(f"Warning: Failed to create sudoers entry: {e}", file=sys.stderr)
-        print("Case operations may require sudo password.", file=sys.stderr)
+        print(PERMISSION_WAITS.strip(), file=sys.stderr)
 
     # Write ~/.vhir/samba.yaml
     import datetime
@@ -1702,6 +1850,25 @@ def _repoint_samba_share(case_dir: Path | None) -> None:
         return  # No-op
 
     placeholder.mkdir(parents=True, exist_ok=True)
+
+    if _installed_stamp() is not None:  # the share helper moves it, no password
+        arg = str(case_dir) if case_dir else "--inactive"
+        try:
+            result = subprocess.run(
+                ["sudo", "-n", HELPER_PATH, arg], capture_output=True, timeout=60
+            )
+            rc, said = result.returncode, result.stderr or b""
+        except (OSError, subprocess.SubprocessError) as e:
+            rc, said = 1, str(e).encode()
+        if rc != 0:
+            said = said.decode(errors="replace").strip() or f"exit {rc}"
+            raise RuntimeError(
+                f"The wintools share wasn't moved: {said}. If the share permission"
+                " is missing, run `vhir update` at a terminal to set it up."
+            )
+        doc["active_share_target"] = target
+        samba_yaml.write_text(yaml.dump(doc, default_flow_style=False))
+        return
 
     conf_path = SMB_CONF_PATH
     smb_conf = _share_conf(doc, target)
