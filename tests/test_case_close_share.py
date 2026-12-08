@@ -3,7 +3,7 @@
 The share follows the same rule as active_case: closing the active case, or
 the case the share points at (compared by realpath), moves the share to the
 placeholder. wintools is told its case is deactivated only when no active case
-remains. Closing any other case leaves the share, its conf and wintools alone,
+remains; when another is, one line says how to share it again. Closing any other case leaves the share, its conf and wintools alone,
 so the active case's Windows tools keep working. A missing, empty or
 unreadable active_case pointer is no active case. Every command is recorded,
 none run.
@@ -277,6 +277,19 @@ def test_closing_the_old_case_after_a_failed_move_says_how_to_share_the_new(
     _close(box, "CASE-A")
     assert _target(box) == box.placeholder
     assert SHARE_AGAIN.format("CASE-B") in capsys.readouterr().out.splitlines()
+
+
+def test_the_line_names_the_active_cases_folder_when_it_isnt_the_default(
+    box, capsys
+):
+    """The active case lives in another cases folder: the line gives it."""
+    other = box.home / "elsewhere"
+    (other / "CASE-X").mkdir(parents=True)
+    _share_at(box, box.cases / "CASE-B")
+    box.pointer.write_text(str(other / "CASE-X"))
+    _close(box, "CASE-B")
+    again = f"CASE-X --cases-dir {other}"
+    assert SHARE_AGAIN.format(again) in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize("closed, active", [("CASE-A", "CASE-A"), ("CASE-A", None)])
