@@ -1030,6 +1030,15 @@ def _installed_stamp() -> str | None:
         return None
 
 
+def _installed_helper() -> bytes | None:
+    """The installed share helper's bytes (root's file, readable by all), or
+    None when it can't be read."""
+    try:
+        return Path(HELPER_PATH).read_bytes()
+    except OSError:
+        return None
+
+
 def _at_terminal() -> bool:
     return sys.stdin is not None and sys.stdin.isatty()
 
@@ -1138,16 +1147,19 @@ def install_share_permission(doc: dict) -> str | None:
 
 def ensure_share_permission() -> str | None:
     """On a box with the share set up, install the share permission when the
-    stamp doesn't name the packaged helper and its line. It asks for the sudo
-    password once, at a terminal only. Returns the line for the examiner when
-    it waits for one, or None."""
+    stamp doesn't name the packaged helper and its line, or the installed
+    helper isn't the packaged one. It asks for the sudo password once, at a
+    terminal only. Returns the line for the examiner when it waits for one,
+    or None."""
     import subprocess
 
     doc = share_settings()
     if not doc.get("share_name"):
         return None
     try:
-        if _installed_stamp() == _stamp_text(doc):
+        helper = _installed_helper()
+        packaged = _packaged_helper().read_bytes()
+        if _installed_stamp() == _stamp_text(doc) and helper == packaged:
             return None
     except ValueError:
         pass  # settings the helper would refuse: the install below says why
