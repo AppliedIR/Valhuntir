@@ -40,7 +40,7 @@ def _outside(path) -> str | None:
     for folder in _state["folders"]:
         if path == folder or path.startswith(folder + os.sep):
             return None
-    if f"{os.sep}__pycache__{os.sep}" in path:
+    if f"{os.sep}__pycache__{os.sep}" in path or path == os.devnull:
         return None
     return path
 
