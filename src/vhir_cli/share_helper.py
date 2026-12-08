@@ -182,7 +182,8 @@ def _path_text(path: str) -> None:
 def _own_group(gid: int, account, path: str) -> None:
     """Step 5: a group that may write a folder above the path is the install
     user's own private group: their primary group, no other user's primary
-    group, and with no members listed. Raises Refused."""
+    group, and with no members listed. The check holds at the call, for the
+    local passwd and group databases. Raises Refused."""
     if gid != account.pw_gid:
         raise Refused(
             f"a folder above {path!r} can be written by group {gid},"
