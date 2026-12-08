@@ -5,7 +5,8 @@ writing and every create, rename, remove or mode change of a path while it is
 active. A path outside `folder` is refused with PermissionError, as a host
 whose folders the test may not write would refuse it, and the test then fails
 naming it, even if the code under test swallowed the error. Paths given
-relative to an open folder (dir_fd) and compiled-module caches are not judged.
+relative to an open folder (dir_fd), compiled-module caches, the null device
+and a forked child's own steps before it runs its program are not judged.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ _EVENTS = {
     "os.truncate": ((0,), ()),
     "os.utime": ((0,), (3,)),
 }
-_state: dict = {"folders": (), "outside": []}
+_state: dict = {"folders": (), "outside": [], "pid": None}
 
 
 def _outside(path) -> str | None:
@@ -46,8 +47,8 @@ def _outside(path) -> str | None:
 
 
 def _hook(event: str, args: tuple) -> None:
-    if not _state["folders"]:
-        return
+    if not _state["folders"] or os.getpid() != _state["pid"]:
+        return  # a forked child, before its exec, opening its own terminal
     if event == "open":
         path, mode, flags = args
         if isinstance(path, int):
@@ -77,6 +78,7 @@ def only_under(folder):
     """Refuse, and fail on, any write outside `folder` while active."""
     named = os.path.abspath(folder)
     _state["folders"], _state["outside"] = (named, os.path.realpath(named)), []
+    _state["pid"] = os.getpid()
     try:
         yield
     finally:
