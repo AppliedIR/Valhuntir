@@ -39,7 +39,7 @@ def _writes_stay_in_tmp(tmp_path):
         yield
 
 
-RELOAD ="sudo smbcontrol smbd reload-config"
+RELOAD = "sudo smbcontrol smbd reload-config"
 WARNING = (
     "Samba isn't serving the wintools share: /etc/samba/smb.conf has no "
     f"'{INCLUDE}' line. A SIFT update rewrites /etc/samba/smb.conf; until the "
