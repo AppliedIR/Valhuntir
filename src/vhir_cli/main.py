@@ -1740,19 +1740,20 @@ def _case_close(args, identity: dict) -> None:
     for line in case_copies.summary_lines(case_id, copied):
         print(line)
 
-    if meta.get("status") == "closed":  # a retry of the copy
+    # a retry: of the copy, and of a share step the first close didn't finish
+    already = meta.get("status") == "closed"
+    if already:
         print(f"Case {case_id} is already closed; its ledger copies are up to date.")
-        return
+    else:
+        meta["status"] = "closed"
+        meta["closed"] = datetime.now(timezone.utc).isoformat()
+        summary = getattr(args, "summary", "")
+        if summary:
+            meta["close_summary"] = summary
 
-    meta["status"] = "closed"
-    meta["closed"] = datetime.now(timezone.utc).isoformat()
-    summary = getattr(args, "summary", "")
-    if summary:
-        meta["close_summary"] = summary
+        from vhir_cli.case_io import _atomic_write as _aw
 
-    from vhir_cli.case_io import _atomic_write as _aw
-
-    _aw(meta_file, yaml.dump(meta, default_flow_style=False))
+        _aw(meta_file, yaml.dump(meta, default_flow_style=False))
 
     # The active case, read once: missing, empty or unreadable is none
     active_file = Path.home() / ".vhir" / "active_case"
@@ -1802,7 +1803,8 @@ def _case_close(args, identity: dict) -> None:
         except (OSError, UnicodeDecodeError):
             pass
 
-    print(f"Case {case_id} closed.")
+    if not already:
+        print(f"Case {case_id} closed.")
 
 
 def _case_reopen(args, identity: dict) -> None:

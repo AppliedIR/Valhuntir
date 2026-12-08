@@ -10,7 +10,7 @@ imports from vhir's own environment.
 
 Exit codes: 0 the share was moved; 2 refused, with one line on stderr and
 nothing written; 1 the write failed; 3 the share's file names the path, and
-Samba's reload or close failed.
+a step after the write failed (the folder's sync, Samba's reload or close).
 """
 
 from __future__ import annotations
@@ -46,6 +46,10 @@ ACCOUNT_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}")
 
 class Refused(Exception):
     """A check failed: nothing is written."""
+
+
+class Written(Exception):
+    """The share's file names the new path, but a step after the write failed."""
 
 
 def section(share_name, path, force_user, force_group, hosts_allow) -> str:
@@ -301,7 +305,10 @@ def _write(smb_dir: str, text: str) -> None:
             except OSError:
                 pass
             raise
-        os.fsync(dfd)
+        try:
+            os.fsync(dfd)
+        except OSError as e:  # the file already names the new path
+            raise Written(f"couldn't sync the share's folder: {e}") from None
     finally:
         os.close(dfd)
 
@@ -371,6 +378,9 @@ def main(
     )
     try:
         _write(smb_dir, text)
+    except Written as e:
+        print(f"samba-repoint: wrote the share, but {e}", file=sys.stderr)
+        return 3
     except OSError as e:
         print(f"samba-repoint: couldn't write the share: {e}", file=sys.stderr)
         return 1
