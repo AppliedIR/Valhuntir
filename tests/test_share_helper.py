@@ -218,6 +218,23 @@ def test_a_case_under_a_root_owned_sticky_folder_is_shared(helper, world):
     assert call(helper, world, str(case)) == 0
 
 
+def test_a_case_under_a_sticky_folder_root_doesnt_own_is_refused(
+    helper, world, capsys, monkeypatch
+):
+    # The sticky folder is the install user's, and this test's uid no longer
+    # counts as root's. The settings and helper files are this test's own, so
+    # their root-owner check is set aside here (other tests cover it).
+    monkeypatch.setattr(helper, "_owned_by_root", lambda *a: None)
+    world.root_uids = (0, os.stat("/").st_uid)
+    shared = _dir(world.home / "shared", 0o1777)
+    case = _case(shared)
+    err = refused(helper, world, capsys, str(case))
+    assert "can be written by others" in err
+    shared.chmod(0o755)  # the same folder without others' write is shared
+    world.smb.write_text("[vhir-cases]\n    path = /before\n")
+    assert call(helper, world, str(case)) == 0
+
+
 def test_the_section_text_is_the_one_join_writes(helper):
     from vhir_cli.commands import join
 
