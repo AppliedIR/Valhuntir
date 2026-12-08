@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
 import subprocess
 import types
 
@@ -257,7 +258,7 @@ def test_closing_the_shared_case_while_another_is_active_tells_wintools_nothing(
     assert after == (str(box.cases / "CASE-N"), box.placeholder, box.placeholder, [])
 
 
-SHARE_AGAIN = "Run 'vhir case activate {}' to share it with Windows again."
+SHARE_AGAIN = "To share it with Windows again, run: vhir case activate {}"
 
 
 def test_closing_the_shared_case_while_another_is_active_says_how_to_share_it(
@@ -296,6 +297,21 @@ def test_the_line_names_the_active_cases_folder_when_it_isnt_the_default(box, ca
     _close(box, "CASE-B")
     again = f"CASE-X --cases-dir {other}"
     assert SHARE_AGAIN.format(again) in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("folder", ["Client A", "O'Neil cases", "a;b $(x)"])
+def test_the_line_is_a_command_that_keeps_a_spaced_folder_whole(box, capsys, folder):
+    """The active case's folder has a space, a quote or shell characters: the
+    command the line gives splits back into the same arguments."""
+    other = box.home / folder
+    (other / "CASE-X").mkdir(parents=True)
+    _share_at(box, box.cases / "CASE-B")
+    box.pointer.write_text(str(other / "CASE-X"))
+    _close(box, "CASE-B")
+    lead = SHARE_AGAIN.format("").removesuffix("vhir case activate ")
+    (line,) = [x for x in capsys.readouterr().out.splitlines() if x.startswith(lead)]
+    argv = ["vhir", "case", "activate", "CASE-X", "--cases-dir", str(other)]
+    assert shlex.split(line.removeprefix(lead)) == argv
 
 
 @pytest.mark.parametrize("closed, active", [("CASE-A", "CASE-A"), ("CASE-A", None)])

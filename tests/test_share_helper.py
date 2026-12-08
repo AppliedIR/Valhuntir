@@ -291,6 +291,75 @@ def test_a_folder_sync_that_fails_after_the_rename_exits_3(
     assert world.smb.read_text() == _section(world.case)
 
 
+def test_a_close_after_the_helpers_exit_3_runs_the_share_step_again(
+    helper, world, capsys, monkeypatch
+):
+    """`vhir case close` of the shared, active case, with this helper run for
+    sudo: the first close's reload fails, so the helper exits 3 with the
+    placeholder written. A second close runs the helper again, and the share
+    is then surely off the case."""
+    import argparse
+
+    import yaml
+
+    from vhir_cli import case_copies, main
+    from vhir_cli.commands import join
+
+    case = str(world.case)
+    samba = world.vhir / "samba.yaml"
+    samba.write_text(
+        yaml.dump(
+            {
+                "share_name": "vhir-cases",
+                "wintools_ip": "10.0.0.20",
+                "force_user": USER,
+                "force_group": "examiner",
+                "active_share_target": case,
+            }
+        )
+    )
+    (world.vhir / "active_case").write_text(case)
+    monkeypatch.setenv("HOME", str(world.home))
+    monkeypatch.setenv("VHIR_CASES_DIR", str(world.cases))
+    monkeypatch.delenv("VHIR_CASE_DIR", raising=False)
+    monkeypatch.setattr(join, "_install_account", lambda: world.users[USER])
+    monkeypatch.setattr(join, "_installed_stamp", lambda: "installed")
+    monkeypatch.setattr(join, "notify_wintools_case_deactivated", lambda: True)
+    monkeypatch.setattr(case_copies, "write_case_copies", lambda c, d: {"copies": []})
+    monkeypatch.setattr(case_copies, "summary_lines", lambda c, copied: [])
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    helper_runs = []
+
+    def sudo(cmd, **kwargs):
+        assert cmd[:3] == ["sudo", "-n", join.HELPER_PATH], cmd
+        helper_runs.append(cmd[3:])
+        rc = call(helper, world, *cmd[3:])
+        return subprocess.CompletedProcess(cmd, rc, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", sudo)
+
+    def close():
+        args = argparse.Namespace(case_id="INC-1", summary="")
+        main._case_close(args, {"examiner": "tester"})
+        return yaml.safe_load(samba.read_text())
+
+    world.rc["reload-config"] = 1  # Samba isn't told: the helper exits 3
+    first = close()
+    assert "didn't reload them" in capsys.readouterr().err
+    assert world.smb.read_text() == _section(world.placeholder)
+    assert first["active_share_target"] == case
+    assert first["share_unsure"] is True
+    assert first["share_maybe"] == [case, str(world.placeholder)]
+
+    world.rc.clear()
+    world.ran.clear()
+    second = close()
+    assert helper_runs == [["--inactive"], ["--inactive"]]
+    assert [cmd[2] for cmd, _ in world.ran] == ["reload-config", "close-share"]
+    assert second.get("active_share_target") == str(world.placeholder)
+    assert "share_unsure" not in second and "share_maybe" not in second
+
+
 def test_a_failed_write_exits_1(helper, world, capsys):
     world.smb_dir.chmod(0o555)  # the share's folder can't take the new file
     try:
