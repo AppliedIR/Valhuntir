@@ -249,6 +249,54 @@ def test_closing_the_shared_case_while_another_is_active_tells_wintools_nothing(
     assert after == (str(box.cases / "CASE-N"), box.placeholder, box.placeholder, [])
 
 
+SHARE_AGAIN = "Run 'vhir case activate {}' to share it with Windows again."
+
+
+def test_closing_the_shared_case_while_another_is_active_says_how_to_share_it(
+    box, capsys
+):
+    """N active, the share on B; closing B takes the share off, and one line
+    says how to put it on N."""
+    _share_at(box, box.cases / "CASE-B")
+    _activate(box, "CASE-N")
+    _close(box, "CASE-B")
+    assert SHARE_AGAIN.format("CASE-N") in capsys.readouterr().out.splitlines()
+
+
+def test_closing_the_old_case_after_a_failed_move_says_how_to_share_the_new(
+    box, capsys
+):
+    """A move from A to B whose outcome isn't known leaves both named and B
+    active; closing A takes the share off both, and says how to share B."""
+    _share_at(box, box.cases / "CASE-A")
+    doc = yaml.safe_load((box.home / ".vhir" / "samba.yaml").read_text())
+    b = str(box.cases / "CASE-B")
+    doc.update(share_unsure=True, share_maybe=[doc["active_share_target"], b])
+    (box.home / ".vhir" / "samba.yaml").write_text(yaml.dump(doc))
+    _activate(box, "CASE-B")
+    _close(box, "CASE-A")
+    assert _target(box) == box.placeholder
+    assert SHARE_AGAIN.format("CASE-B") in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("closed, active", [("CASE-A", "CASE-A"), ("CASE-A", None)])
+def test_closing_with_no_other_case_active_says_nothing_about_sharing(
+    box, capsys, closed, active
+):
+    _share_at(box, box.cases / closed)
+    if active:
+        _activate(box, active)
+    _close(box, closed)
+    assert "vhir case activate" not in capsys.readouterr().out
+
+
+def test_closing_a_case_without_the_share_says_nothing_about_sharing(box, capsys):
+    _share_at(box, box.cases / "CASE-A")
+    _activate(box, "CASE-A")
+    _close(box, "CASE-B")
+    assert "vhir case activate" not in capsys.readouterr().out
+
+
 def _undecodable(box):
     box.pointer.write_bytes(b"\xff\xfe/cases/CASE-A")
 
