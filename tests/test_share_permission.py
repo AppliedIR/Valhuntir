@@ -396,14 +396,28 @@ def test_closing_the_case_points_the_share_at_the_placeholder_through_the_helper
     [(1, b"sudo: a password is required\n"), (2, b"samba-repoint: refused: x\n")],
     ids=["no permission", "refused"],
 )
-def test_a_repoint_the_helper_doesnt_make_says_so_and_tracks_no_target(box, answer):
+def test_a_repoint_the_helper_doesnt_make_says_so(box, answer):
     _with_permission(box)
     box.root.helper = answer
+    before = _target(box)
     with pytest.raises(RuntimeError, match="share wasn't moved") as e:
         join._repoint_samba_share(_case(box))
     assert answer[1].decode().strip() in str(e.value)
     assert "vhir update" in str(e.value)
-    assert _target(box) is None
+    # a refusal writes nothing, so the share still serves the tracked target;
+    # after any other failure no target is tracked
+    assert _target(box) == (before if answer[0] == 2 else None)
+
+
+def test_a_refused_move_keeps_the_target_the_share_still_serves(box):
+    # so closing that case still moves the share to the placeholder
+    _with_permission(box)
+    first, second = _case(box, "INC-1"), _case(box, "INC-2")
+    join._repoint_samba_share(first)
+    box.root.helper = (2, b"samba-repoint: refused: x\n")
+    with pytest.raises(RuntimeError):
+        join._repoint_samba_share(second)
+    assert _target(box) == str(first)  # what the share still serves
 
 
 def test_a_helper_that_doesnt_answer_leaves_no_target(box):
@@ -423,7 +437,7 @@ def test_a_share_samba_didnt_reload_says_so_and_tracks_no_target(box):
     assert _target(box) is None
 
 
-@pytest.mark.parametrize("rc", [1, 2, 3])
+@pytest.mark.parametrize("rc", [1, 3])
 def test_after_a_failed_move_the_next_activate_runs_the_helper_again(box, rc):
     _with_permission(box)
     first, second = _case(box, "INC-1"), _case(box, "INC-2")
