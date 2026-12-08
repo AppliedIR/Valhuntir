@@ -404,9 +404,33 @@ def test_a_repoint_the_helper_doesnt_make_says_so(box, answer):
         join._repoint_samba_share(_case(box))
     assert answer[1].decode().strip() in str(e.value)
     assert "vhir update" in str(e.value)
-    # a refusal writes nothing, so the share still serves the tracked target;
-    # after any other failure no target is tracked
-    assert _target(box) == (before if answer[0] == 2 else None)
+    # neither writes the share's file: the share still serves the target
+    assert _target(box) == before
+
+
+def _named(box):
+    """Every folder samba.yaml says the share may be serving."""
+    doc = _doc(box)
+    return {doc.get("active_share_target"), *(doc.get("share_maybe") or [])} - {None}
+
+
+FAILURES = {
+    "write failed": (1, b"samba-repoint: couldn't write the share: x\n"),
+    "didn't reload": (3, b"samba-repoint: smbcontrol smbd reload-config: no smbd\n"),
+    "no answer": subprocess.TimeoutExpired(["sudo"], 60),
+}
+
+
+def _shared_then_failed(box, failure):
+    """INC-1 shared, then a move to INC-2 that fails as `failure` says."""
+    _with_permission(box)
+    first, second = _case(box, "INC-1"), _case(box, "INC-2")
+    join._repoint_samba_share(first)
+    box.root.helper = FAILURES[failure]
+    with pytest.raises(RuntimeError):
+        join._repoint_samba_share(second)
+    box.root.helper = (0, b"")
+    return first, second
 
 
 def test_a_refused_move_keeps_the_target_the_share_still_serves(box):
@@ -420,35 +444,113 @@ def test_a_refused_move_keeps_the_target_the_share_still_serves(box):
     assert _target(box) == str(first)  # what the share still serves
 
 
-def test_a_helper_that_doesnt_answer_leaves_no_target(box):
-    _with_permission(box)
-    box.root.helper = subprocess.TimeoutExpired(["sudo"], 60)
-    with pytest.raises(RuntimeError, match="share wasn't moved"):
-        join._repoint_samba_share(_case(box))
-    assert _target(box) is None
+def test_a_failed_write_keeps_the_old_case_and_marks_the_share_unsure(box):
+    first, _ = _shared_then_failed(box, "write failed")
+    assert _named(box) == {str(first)}
+    assert _doc(box).get("share_unsure") is True
 
 
-def test_a_share_samba_didnt_reload_says_so_and_tracks_no_target(box):
+@pytest.mark.parametrize("failure", ["didn't reload", "no answer"])
+def test_a_move_that_may_have_happened_tracks_both_cases(box, failure):
+    first, second = _shared_then_failed(box, failure)
+    assert _target(box) == str(first)
+    assert _named(box) == {str(first), str(second)}
+    assert _doc(box).get("share_unsure") is True
+
+
+def test_a_share_samba_didnt_reload_says_so(box):
     _with_permission(box)
-    box.root.helper = (3, b"samba-repoint: smbcontrol smbd reload-config: no smbd\n")
+    box.root.helper = FAILURES["didn't reload"]
     with pytest.raises(RuntimeError, match="didn't reload") as e:
         join._repoint_samba_share(_case(box))
     assert "no smbd" in str(e.value)
-    assert _target(box) is None
 
 
-@pytest.mark.parametrize("rc", [1, 3])
-def test_after_a_failed_move_the_next_activate_runs_the_helper_again(box, rc):
+def test_a_helper_that_doesnt_answer_says_so(box):
     _with_permission(box)
-    first, second = _case(box, "INC-1"), _case(box, "INC-2")
-    join._repoint_samba_share(first)
-    box.root.helper = (rc, b"samba-repoint: x\n")
-    with pytest.raises(RuntimeError):
-        join._repoint_samba_share(second)
-    box.root.helper = (0, b"")
-    join._repoint_samba_share(first)  # back to the case the tracker last named
+    box.root.helper = FAILURES["no answer"]
+    with pytest.raises(RuntimeError, match="didn't answer"):
+        join._repoint_samba_share(_case(box))
+
+
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+def test_after_a_failed_move_activating_the_old_case_runs_the_helper(box, failure):
+    first, _ = _shared_then_failed(box, failure)
+    join._repoint_samba_share(first)  # the case the share last surely served
     assert box.root.sudo()[-1] == ["sudo", "-n", HELPER, str(first)]
-    assert _target(box) == str(first)
+    assert _named(box) == {str(first)}
+    assert "share_unsure" not in _doc(box)
+
+
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+def test_a_refusal_after_a_failed_move_keeps_every_case_named(box, failure):
+    first, second = _shared_then_failed(box, failure)
+    before = _doc(box)
+    box.root.helper = (2, b"samba-repoint: refused: x\n")
+    with pytest.raises(RuntimeError):
+        join._repoint_samba_share(_case(box, "INC-3"))
+    assert _doc(box) == before
+    assert str(first) in _named(box)
+
+
+def _close(box, monkeypatch, case, active=None):
+    """`vhir case close` on `case`, with `active` the active case (or none)."""
+    import argparse
+
+    from vhir_cli import case_copies, main
+
+    pointer = box.home / ".vhir" / "active_case"
+    if active is None:
+        pointer.unlink(missing_ok=True)
+    else:
+        pointer.write_text(str(active))
+    (case / "CASE.yaml").write_text(f"case_id: {case.name}\nstatus: open\n")
+    monkeypatch.setenv("VHIR_CASES_DIR", str(case.parent))
+    monkeypatch.delenv("VHIR_CASE_DIR", raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    monkeypatch.setattr(case_copies, "write_case_copies", lambda c, d: {"copies": []})
+    monkeypatch.setattr(case_copies, "summary_lines", lambda c, copied: [])
+    monkeypatch.setattr(join, "notify_wintools_case_deactivated", lambda: None)
+    box.root.ran.clear()
+    main._case_close(
+        argparse.Namespace(case_id=case.name, summary=""), {"examiner": "tester"}
+    )
+
+
+@pytest.mark.parametrize("failure", sorted(FAILURES))
+def test_closing_the_old_case_after_a_failed_move_takes_the_share_off_it(
+    box, monkeypatch, failure
+):
+    # INC-2 is the active case now; the share may still serve INC-1
+    first, second = _shared_then_failed(box, failure)
+    _close(box, monkeypatch, first, active=second)
+    assert box.root.sudo() == [["sudo", "-n", HELPER, "--inactive"]]
+    assert _named(box) == {str(box.home / ".vhir" / "share-inactive")}
+
+
+@pytest.mark.parametrize("failure", ["didn't reload", "no answer"])
+def test_closing_the_new_case_after_a_failed_move_takes_the_share_off_it(
+    box, monkeypatch, failure
+):
+    # no case is active, and the share may serve INC-2
+    first, second = _shared_then_failed(box, failure)
+    _close(box, monkeypatch, second)
+    assert box.root.sudo() == [["sudo", "-n", HELPER, "--inactive"]]
+
+
+def test_the_placeholder_is_in_the_accounts_home_not_homes(box):
+    # $HOME is the test folder; the account database names another home
+    box.account.pw_dir = str(box.home / "account-home")
+    placeholder = box.home / "account-home" / ".vhir" / "share-inactive"
+    _join(box)
+    assert placeholder.is_dir()
+    assert _target(box) == str(placeholder)
+    box.root.put(STAMP, _stamp_text(box))
+    join._repoint_samba_share(_case(box))
+    join._repoint_samba_share(None)
+    assert box.root.sudo()[-1] == ["sudo", "-n", HELPER, "--inactive"]
+    assert _target(box) == str(placeholder)
+    assert not (box.home / ".vhir" / "share-inactive").exists()
 
 
 def test_the_install_user_is_the_accounts_not_the_environments(box, monkeypatch):
