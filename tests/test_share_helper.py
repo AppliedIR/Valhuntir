@@ -81,7 +81,9 @@ def world(tmp_path, helper):
         rc={},
         err=b"",
         env={"SUDO_UID": str(UID)},
-        root_uids=(0, UID),
+        # root, this test's own files, and the owner a user-namespace box
+        # shows for root's files (the overflow uid)
+        root_uids=(0, UID, os.stat("/").st_uid),
         fields={
             "user": USER,
             "uid": str(UID),
