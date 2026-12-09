@@ -160,8 +160,9 @@ def test_vhir_has_one_apt_call_and_it_waits_for_the_lock():
         if '"apt-get"' in line or "'apt-get'" in line
     ]
     assert [f for f, _ in found] == ["src/vhir_cli/commands/join.py"]
-    text = (src / "vhir_cli" / "commands" / "join.py").read_text()
-    assert '"-o",\n' in text and "DPkg::Lock::Timeout=" in text
+    lines = (src / "vhir_cli" / "commands" / "join.py").read_text().splitlines()
+    ((_, n),) = found
+    assert '"-o", f"DPkg::Lock::Timeout={APT_LOCK_WAIT}"' in lines[n - 1]
 
 
 CLIENT_SCRIPTS = ["setup-client-linux.sh", "setup-client-macos.sh"]
