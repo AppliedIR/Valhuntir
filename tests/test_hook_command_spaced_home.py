@@ -41,12 +41,13 @@ def _audit(settings: dict) -> list[tuple[str, str]]:
     ]
 
 
-def _one_word(settings: dict, path: str) -> None:
-    """One audit hook, for every tool, running `path` as one word (an
-    earlier install's Bash entry for it is gone)."""
+def _one_word(settings: dict, path: str, *args: str) -> None:
+    """One audit hook, for every tool, running `path` as one word, then
+    `args` (a remote client's --remote); an earlier install's Bash entry for
+    it is gone."""
     hooks = _audit(settings)
     assert [m for m, _ in hooks] == ["*"], hooks
-    assert all(shlex.split(c) == [path] for _, c in hooks), hooks
+    assert all(shlex.split(c) == [path, *args] for _, c in hooks), hooks
 
 
 def _earlier(path: str) -> dict:
@@ -57,7 +58,7 @@ def _earlier(path: str) -> dict:
 
 @pytest.mark.parametrize("script", [MAC, LINUX], ids=["macos", "linux"])
 def test_the_shell_installers_hook_command_keeps_a_spaced_home_one_path(script):
-    _one_word(_heredoc(script, SPACED), f"{SPACED}/.claude/hooks/{HOOK}")
+    _one_word(_heredoc(script, SPACED), f"{SPACED}/.claude/hooks/{HOOK}", "--remote")
 
 
 @pytest.mark.skipif(shutil.which("python3") is None, reason="python3 not installed")
@@ -78,7 +79,7 @@ def test_a_shell_rerun_quotes_an_earlier_unquoted_hook_once(tmp_path, script):
             SETTINGS_CONTENT=incoming,
         )
         assert rc == 0, out
-        _one_word(json.loads(settings.read_text()), path)
+        _one_word(json.loads(settings.read_text()), path, "--remote")
 
 
 @pytest.mark.skipif(not PWSH, reason="pwsh not installed")
@@ -94,13 +95,13 @@ def test_the_windows_installer_hook_command_keeps_a_spaced_home_one_path(tmp_pat
     )
     rc, out = _pwsh(tmp_path, body, tmp_path / "appdata")  # fresh
     assert rc == 0, out
-    _one_word(json.loads(settings.read_text()), hook.as_posix())
+    _one_word(json.loads(settings.read_text()), hook.as_posix(), "--remote")
 
     settings.write_text(json.dumps(_earlier(hook.as_posix())))
     for _ in range(2):  # merged into an earlier install's file, then a rerun
         rc, out = _pwsh(tmp_path, body, tmp_path / "appdata")
         assert rc == 0, out
-        _one_word(json.loads(settings.read_text()), hook.as_posix())
+        _one_word(json.loads(settings.read_text()), hook.as_posix(), "--remote")
 
 
 def _full_settings(tmp_path):

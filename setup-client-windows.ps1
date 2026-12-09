@@ -1070,7 +1070,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
             }
@@ -1081,7 +1081,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
             }
@@ -1092,7 +1092,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
             }
@@ -1103,7 +1103,7 @@ $settingsObj = @{
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
             }
@@ -1213,16 +1213,24 @@ if (Test-Path $settingsPath) {
                         $keys = @($e.hooks | ForEach-Object { "$($e.matcher)|$($_.command)" })
                         if (-not ($keys | Where-Object { $have[$_] })) { $added += $e }
                     }
-                    # the audit hook under a matcher it no longer has (an earlier
-                    # install's Bash and Skill, now "*") would run twice for one
-                    # call: it goes; the user's own hooks stay
-                    $auditCmd = '"' + $hookPlain + '"'
-                    $given = @($settingsObj.hooks.$hookType | ForEach-Object { $_.matcher })
+                    # the audit hook under a matcher or command it no longer has
+                    # (an earlier install's Bash and Skill entries, without
+                    # --remote) would run twice for one call: it goes; the
+                    # user's own hooks stay
+                    $quotedHook = '"' + $hookPlain + '"'
+                    $newKeys = @{}
+                    foreach ($e in $settingsObj.hooks.$hookType) {
+                        foreach ($h in @($e.hooks)) { $newKeys["$($e.matcher)|$($h.command)"] = $true }
+                    }
                     $kept = @()
                     foreach ($e in $added) {
                         $had = @($e.hooks)
-                        if ($given -notcontains $e.matcher) {
-                            $e.hooks = @($had | Where-Object { $_.command -cne $auditCmd })
+                        if ($had.Count -gt 0) {
+                            $e.hooks = @($had | Where-Object {
+                                $c = "$($_.command)"
+                                $newKeys["$($e.matcher)|$c"] -or -not ($c -ceq $hookPlain -or
+                                    $c.StartsWith($quotedHook, [System.StringComparison]::Ordinal))
+                            })
                         }
                         if (@($e.hooks).Count -gt 0 -or $had.Count -eq 0) { $kept += $e }
                     }
