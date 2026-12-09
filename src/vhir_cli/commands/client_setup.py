@@ -1742,13 +1742,19 @@ def _user_settings_env() -> dict:
 
 
 def _merged_settings(
-    target: Path, source: Path, hooks_dir: Path | None, project_copies: bool = False
+    target: Path,
+    source: Path,
+    hooks_dir: Path | None,
+    project_copies: bool = False,
+    remote: bool = False,
 ) -> dict | None:
     """The settings target would hold after merging source in: lists keep the
     user's order with missing entries appended. hooks_dir rewrites the
     product hooks' commands to it (global deployment). project_copies adds
     the deny rules for a project's own skill and agent copies (the non-SIFT
-    project write). None if unreadable."""
+    project write). remote runs the audit hook with --remote (a client
+    machine, whose case is on the SIFT: the hook's no-case notice says so).
+    None if unreadable."""
     try:
         existing = json.loads(target.read_text()) if target.is_file() else {}
     except json.JSONDecodeError as e:
@@ -1780,6 +1786,8 @@ def _merged_settings(
             h["command"] = f'"{hooks_dir / _hook_script(cmd)}"'
         elif m := _PROJECT_DIR_UNQUOTED.match(cmd):
             h["command"] = '"$CLAUDE_PROJECT_DIR"/' + cmd[m.end() :]
+        if remote and _hook_script(cmd) == "forensic-audit.sh":
+            h["command"] = h["command"].removesuffix(_REMOTE_ARG) + _REMOTE_ARG
 
     for entries in incoming.get("hooks", {}).values():
         for entry in entries:
@@ -1908,7 +1916,8 @@ def settings_applied(target: Path) -> tuple[bool, bool]:
     hooks_dir = None
     if target == Path.home() / ".claude" / "settings.json":
         hooks_dir = Path.home() / ".vhir" / "hooks"  # global: the hooks run from there
-    merged = _merged_settings(target, source, hooks_dir)
+    # a client machine's project settings run the audit hook with --remote
+    merged = _merged_settings(target, source, hooks_dir, remote=not _is_sift())
     off = isinstance(current.get("sandbox"), dict) and (
         current["sandbox"].get("failIfUnavailable") is False
     )
@@ -1923,10 +1932,11 @@ def _merge_settings(
     hooks_dir: Path | None = None,
     project_copies: bool = False,
     remote_ca: str | None = None,
+    remote: bool = False,
 ) -> str:
     """Merge the product's hooks, permissions and sandbox into target, only
     with the user's consent (see _write_user_file). Returns its status."""
-    merged = _merged_settings(target, source, hooks_dir, project_copies)
+    merged = _merged_settings(target, source, hooks_dir, project_copies, remote)
     if merged is None:
         return "kept"
     _add_gateway_ca(merged, remote_ca)
@@ -2085,9 +2095,14 @@ def _drop_moved_product_hooks(
             existing_hooks[event] = kept
 
 
+_REMOTE_ARG = " --remote"  # the audit hook's argument on a client machine
+
+
 def _hook_script(cmd: str) -> str:
     """The file a hook command runs: its path's last part, the path quoted or
-    not (a command with no "/" is itself)."""
+    not, with the audit hook's --remote after it or not (a command with no
+    "/" is itself)."""
+    cmd = cmd.removesuffix(_REMOTE_ARG)
     path = cmd[1:-1] if len(cmd) > 1 and cmd[0] == cmd[-1] == '"' else cmd
     return path.rsplit("/", 1)[-1]
 
@@ -2343,6 +2358,7 @@ def _deploy_claude_code_assets(
                     settings_src,
                     project_copies=True,
                     remote_ca=remote_ca,
+                    remote=True,  # the case is on the SIFT: the hook's notice says so
                 ),
             )
             _report_settings(*settings)

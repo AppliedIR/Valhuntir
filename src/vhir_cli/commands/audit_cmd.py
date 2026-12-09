@@ -178,30 +178,41 @@ def audit_summary_data(case_dir) -> dict:
 
     Returns:
         Dict with total_entries, audit_ids count, by_mcp, by_tool,
-        requested_entries and client_mcp_entries. A client hook's line is
-        listed by its client tool: "Codex (hook)", or Claude Code's tool name
-        ("Bash (hook)", "Read (hook)", "mcp__sift-mcp__run_command (hook)"; a
-        line from before the hook recorded every tool is "Bash"). A
-        "requested" line (written before a call runs, or when a permission
-        prompt is shown) counts only in by_tool and requested_entries, and the
-        client's own line for a call to an MCP server that keeps an audit file
-        in this case only in by_tool and client_mcp_entries, so no call counts
-        twice. Each entry is counted as it is read and never held; the counts
-        are listed by name.
+        requested_entries, client_mcp_entries and client_only_entries. A
+        client hook's line is listed by its client tool: "Codex (hook)", or
+        Claude Code's tool name ("Bash (hook)", "Read (hook)",
+        "mcp__sift-mcp__run_command (hook)"; a line from before the hook
+        recorded every tool is "Bash"). A "requested" line (written before a
+        call runs, or when a permission prompt is shown) counts only in by_tool
+        and requested_entries. The client's own line for an MCP call
+        (mcp__<server>__<tool>) is matched to the backends' own lines by the
+        bare tool name, per tool by count (no per-call key is shared): up to
+        the backends' count for that tool, a client line is the same call and
+        counts only in client_mcp_entries; any more are client-side only (no
+        server line: a call that never reached its server), in
+        client_only_entries and in the total. A backend's line is one in a
+        backend's own audit file (sift-common's list); the gateway's file isn't
+        one (it records calls it refused, never sent). Without sift-common, no
+        line is matched. Each entry is counted as it is read and never held;
+        the counts are listed by name.
     """
+    from collections import Counter
     from pathlib import Path
 
+    from vhir_cli.commands.review import _backend_audit_file
+
     case_dir = Path(case_dir)
-    served = {p.stem for p in (case_dir / "audit").glob("*.jsonl")} - {"claude-code"}
+    is_backend = _backend_audit_file()
 
     mcp_counts: dict[str, int] = {}
     tool_counts: dict[str, dict[str, int]] = {}
     audit_ids: set[str] = set()
     requested = 0
-    client_mcp = 0
+    client_calls: Counter = Counter()  # bare tool -> client lines for MCP calls
+    served_calls: Counter = Counter()  # bare tool -> backends' own lines
 
     def count(e) -> bool:
-        nonlocal requested, client_mcp
+        nonlocal requested
         mcp = e.get("mcp", "unknown")
         hook = e.get("source") == "claude-code-hook"  # a call a client hook logged
         asked = hook and e.get("event") == "requested"
@@ -212,13 +223,17 @@ def audit_summary_data(case_dir) -> dict:
         else:
             tool = e.get("tool", "unknown")
         eid = e.get("audit_id", "")
+        name = str(e.get("tool") or "").split("__", 2)
 
         if asked:
             requested += 1
-        elif hook and str(e.get("mcp_server") or "") in served:
-            client_mcp += 1  # the server's own line counts this call
+        elif hook and e.get("mcp_server") and len(name) == 3 and name[0] == "mcp":
+            client_calls[name[2]] += 1  # matched against the backends' lines below
         else:
             mcp_counts[mcp] = mcp_counts.get(mcp, 0) + 1
+            backend = is_backend and is_backend(f"{mcp}.jsonl")
+            if backend and not hook and mcp != "sift-gateway":
+                served_calls[str(e.get("tool") or "")] += 1
 
         if mcp not in tool_counts:
             tool_counts[mcp] = {}
@@ -230,6 +245,11 @@ def audit_summary_data(case_dir) -> dict:
 
     _load_audit_entries(case_dir, keep=count)
 
+    client_mcp = sum(min(n, served_calls[t]) for t, n in client_calls.items())
+    client_only = sum(client_calls.values()) - client_mcp
+    if client_only:
+        mcp_counts["claude-code"] = mcp_counts.get("claude-code", 0) + client_only
+
     def by_name(counts: dict) -> dict:
         return dict(sorted(counts.items(), key=lambda kv: str(kv[0])))
 
@@ -240,6 +260,7 @@ def audit_summary_data(case_dir) -> dict:
         "by_tool": {m: by_name(t) for m, t in by_name(tool_counts).items()},
         "requested_entries": requested,
         "client_mcp_entries": client_mcp,
+        "client_only_entries": client_only,
     }
 
 
@@ -256,6 +277,11 @@ def _audit_summary(args) -> None:
     print("=" * 50)
     print(f"Total entries: {data['total_entries']}")
     print(f"Audit IDs:     {data['audit_ids']}")
+    if data.get("client_only_entries"):
+        print(
+            f"Client-side only (no server line): {data['client_only_entries']} "
+            "MCP call(s) the AI client logged that no server recorded"
+        )
     print()
 
     print("By MCP:")

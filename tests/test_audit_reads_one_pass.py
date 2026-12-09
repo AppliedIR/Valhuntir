@@ -64,6 +64,7 @@ SUMMARY = {
                 "zeta-mcp": {"run_command": NOISE + 1}},
     "requested_entries": 0,  # no Codex requested line in this trail
     "client_mcp_entries": 0,  # no client line for a call a server logs
+    "client_only_entries": 0,  # nor one for a call no server logged
 }  # fmt: skip
 
 

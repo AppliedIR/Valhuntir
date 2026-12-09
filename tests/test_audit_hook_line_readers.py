@@ -89,6 +89,74 @@ def test_an_mcp_call_with_no_server_log_counts_by_the_hooks_line(tmp_path):
     (case / "audit" / "forensic-mcp.jsonl").unlink()
     s = audit_cmd.audit_summary_data(case)
     assert s["client_mcp_entries"] == 0 and s["by_mcp"]["claude-code"] == 5
+    assert s["client_only_entries"] == 1
+
+
+def _mcp_hook(n, entry, tool):
+    return _common(n, f"mcp__{entry}__{tool}") | {
+        "mcp_server": entry, "args_sha256": "7" * 64}  # fmt: skip
+
+
+def _server(stem, tool, n):
+    return {"ts": f"2026-12-09T10:00:0{n}Z", "mcp": stem, "tool": tool, "params": {},
+            "audit_id": f"{stem}-tester-20261209-00{n}"}  # fmt: skip
+
+
+def _trail(tmp_path, hook_lines, server_lines):
+    case = tmp_path / "INC-2"
+    (case / "audit").mkdir(parents=True)
+    with open(case / "audit" / "claude-code.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in hook_lines)
+    for stem, lines in server_lines.items():
+        with open(case / "audit" / f"{stem}.jsonl", "w") as f:
+            f.writelines(json.dumps(e) + "\n" for e in lines)
+    return case
+
+
+def test_a_client_name_unlike_its_servers_file_still_counts_each_call_once(tmp_path):
+    """A probe: the client's entry names differ from the servers' audit
+    files (threatintel-mcp writes opencti-mcp.jsonl; the gateway's aggregate
+    entry "vhir" serves every backend). Matched by tool, 2 calls count 2."""
+    case = _trail(tmp_path, [
+        _mcp_hook(1, "threatintel-mcp", "lookup_ioc"),
+        _mcp_hook(2, "vhir", "get_findings"),
+    ], {
+        "opencti-mcp": [_server("opencti-mcp", "lookup_ioc", 1)],
+        "forensic-mcp": [_server("forensic-mcp", "get_findings", 2)],
+    })  # fmt: skip
+    s = audit_cmd.audit_summary_data(case)
+    assert s["total_entries"] == 2, s
+    assert s["client_mcp_entries"] == 2 and s["client_only_entries"] == 0
+    assert "claude-code" not in s["by_mcp"]
+
+
+def test_more_client_calls_than_server_lines_are_client_side_only(tmp_path, capsys):
+    """Per tool, by count: 3 client lines for lookup_ioc and 1 server line
+    are 1 call counted once and 2 client-side only, in the total and shown."""
+    case = _trail(tmp_path, [_mcp_hook(n, "threatintel-mcp", "lookup_ioc") for n in (1, 2, 3)],
+                  {"opencti-mcp": [_server("opencti-mcp", "lookup_ioc", 1)]})  # fmt: skip
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["client_mcp_entries"], s["client_only_entries"]) == (1, 2)
+    assert s["total_entries"] == 1 + 2 and s["by_mcp"]["claude-code"] == 2
+
+
+def test_a_call_the_gateway_refused_is_client_side_only_and_shown(
+    tmp_path, capsys, monkeypatch
+):
+    """The gateway's file records a call it refused, never sent: that is not
+    the server's line for it, so the client's line stands alone, and the
+    summary says so."""
+    refused = _server("sift-gateway", "run_command", 1) | {
+        "result_summary": "refused, not sent: x", "source": "gateway_proxy"}  # fmt: skip
+    case = _trail(tmp_path, [_mcp_hook(1, "sift-mcp", "run_command")],
+                  {"sift-gateway": [refused]})  # fmt: skip
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["client_mcp_entries"], s["client_only_entries"]) == (0, 1)
+    assert s["by_mcp"]["claude-code"] == 1
+    monkeypatch.setattr(audit_cmd, "get_case_dir", lambda _c: case)
+    audit_cmd._audit_summary(type("A", (), {"case": None})())
+    out = capsys.readouterr().out
+    assert "Client-side only (no server line): 1 MCP call(s)" in out
 
 
 def test_the_index_and_reviews_evidence_chain_name_each_call(tmp_path, capsys):
