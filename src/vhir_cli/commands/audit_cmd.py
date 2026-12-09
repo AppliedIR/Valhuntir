@@ -194,12 +194,13 @@ def audit_summary_data(case_dir) -> dict:
         - up to the backends' count for that tool, a client line is the same
           call as a backend's line, and counts only in client_mcp_entries (the
           backend's line is in the total);
-        - a lookup (forensic-mcp's and sift-mcp's reference tools) writes no
-          case line by design, but a line naming this case in
-          ~/.vhir/logs/lookups.jsonl: up to that count, a client line is that
-          call, in lookup_entries and in the total (its only case line);
-        - any more are client-side only (no server line: a call that never
-          reached a server, such as one the gateway refused), in
+        - a lookup (a read or reference tool of forensic-mcp, case-mcp,
+          report-mcp or sift-mcp) writes no case line by design, but a line
+          naming this case in ~/.vhir/logs/lookups.jsonl: up to that count, a
+          client line is that call, in lookup_entries and in the total (its
+          only case line);
+        - any more are client-side only: no server or lookup line records
+          them (e.g. a call refused before reaching a server). They are in
           client_only_entries and in the total.
         A backend's line is one in a backend's own audit file (sift-common
         0.6.6.3+'s is_backend_audit_file); the gateway's file isn't one (it
@@ -340,8 +341,8 @@ def _audit_summary(args) -> None:
         )
     elif data.get("client_only_entries"):
         print(
-            f"Client-side only (no server line): {data['client_only_entries']} "
-            "MCP call(s) the AI client logged that no server recorded"
+            f"Client-side only: {data['client_only_entries']} MCP call(s) with no "
+            "server or lookup line (e.g. refused before reaching a server)"
         )
     print()
 

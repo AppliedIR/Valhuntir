@@ -188,15 +188,13 @@ def test_lookups_are_matched_to_the_servers_lookup_lines(
     a line naming the case in ~/.vhir/logs/lookups.jsonl: 2 lookups are 2
     calls, none client-side only, and the summary says where they are."""
     case = _trail(tmp_path, [
-        _mcp_hook(1, "forensic-mcp", "get_findings"),
+        _mcp_hook(1, "forensic-mcp", "get_procedure"),
         _mcp_hook(2, "sift-mcp", "list_available_tools"),
     ], {})  # fmt: skip
     _lookups(
         _home,
-        _lookup("forensic-mcp", "get_findings", "INC-2"),
+        _lookup("forensic-mcp", "get_procedure", "INC-2"),
         _lookup("sift-mcp", "list_available_tools", "INC-2"),
-        _lookup("forensic-mcp", "get_findings", "OTHER"),  # another case's
-        _lookup("claude-code", "list_available_tools", "INC-2"),  # the client's own
     )
     s = audit_cmd.audit_summary_data(case)
     assert (s["lookup_entries"], s["client_only_entries"]) == (2, 0), s
@@ -206,10 +204,47 @@ def test_lookups_are_matched_to_the_servers_lookup_lines(
     assert "Client-side only" not in out
 
 
+def test_reads_that_now_log_a_lookup_line_are_not_client_side_only(tmp_path, _home):
+    """forensic-mcp's get_findings and case-mcp's case_status write their
+    lookup line (the sift-mcp repo's tests/test_every_tool_leaves_a_line.py
+    checks every tool of the three servers):
+    2 calls, 0 client-side only."""
+    case = _trail(tmp_path, [
+        _mcp_hook(1, "forensic-mcp", "get_findings"),
+        _mcp_hook(2, "case-mcp", "case_status"),
+    ], {})  # fmt: skip
+    _lookups(
+        _home,
+        _lookup("forensic-mcp", "get_findings", "INC-2"),
+        _lookup("case-mcp", "case_status", "INC-2"),
+    )
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["lookup_entries"], s["client_only_entries"]) == (2, 0), s
+    assert s["total_entries"] == 2
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _lookup("forensic-mcp", "get_procedure", "OTHER"),  # another case's
+        _lookup("claude-code", "get_procedure", "INC-2"),  # the client's own
+    ],
+    ids=["another case", "the client's own"],
+)
+def test_a_lookup_line_not_this_case_s_servers_is_no_match(tmp_path, _home, line):
+    """Only a server's lookup line naming this case is the server side of a
+    lookup: with only another case's line, or only the client's own, the
+    call is client-side only."""
+    case = _trail(tmp_path, [_mcp_hook(1, "forensic-mcp", "get_procedure")], {})
+    _lookups(_home, line)
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["lookup_entries"], s["client_only_entries"]) == (0, 1), s
+
+
 def test_lookups_beyond_the_servers_lookup_lines_are_client_side_only(tmp_path, _home):
-    case = _trail(tmp_path, [_mcp_hook(n, "forensic-mcp", "get_findings") for n in (1, 2)],
+    case = _trail(tmp_path, [_mcp_hook(n, "forensic-mcp", "get_procedure") for n in (1, 2)],
                   {})  # fmt: skip
-    _lookups(_home, _lookup("forensic-mcp", "get_findings", "INC-2"))
+    _lookups(_home, _lookup("forensic-mcp", "get_procedure", "INC-2"))
     s = audit_cmd.audit_summary_data(case)
     assert (s["lookup_entries"], s["client_only_entries"]) == (1, 1)
     assert s["total_entries"] == 2
@@ -227,7 +262,7 @@ def test_without_backend_matching_the_summary_says_so(tmp_path, monkeypatch, cap
     assert s["total_entries"] == 2
     out = _printed(case, monkeypatch, capsys)
     assert "Client/server line matching unavailable (needs sift-common 0.6.6.3+)" in out
-    assert "Client-side only (no server line)" not in out
+    assert "Client-side only:" not in out
 
 
 @MATCHING
@@ -245,7 +280,8 @@ def test_a_call_the_gateway_refused_is_client_side_only_and_shown(
     assert (s["client_mcp_entries"], s["client_only_entries"]) == (0, 1)
     assert s["by_mcp"]["claude-code"] == 1
     out = _printed(case, monkeypatch, capsys)
-    assert "Client-side only (no server line): 1 MCP call(s)" in out
+    said = "Client-side only: 1 MCP call(s) with no server or lookup line"
+    assert said + " (e.g. refused before reaching a server)" in out
 
 
 def test_the_index_and_reviews_evidence_chain_name_each_call(tmp_path, capsys):
