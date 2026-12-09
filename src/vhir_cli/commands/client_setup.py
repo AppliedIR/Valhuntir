@@ -1819,6 +1819,7 @@ def _merged_settings(
                             matched = True
                     if not matched:
                         existing_hooks[hook_type].append(entry)
+        _drop_moved_product_hooks(existing_hooks, incoming["hooks"], target, hooks_dir)
 
     # Remove deprecated hooks from existing settings
     _DEPRECATED_HOOKS = {"pre-bash-guard.sh"}
@@ -2046,6 +2047,42 @@ def _hook_cmds(settings: dict) -> list[tuple[str, str, str]]:
                 if isinstance(cmd, str) and (event, matcher, cmd) not in out:
                     out.append((event, matcher, cmd))
     return out
+
+
+def _drop_moved_product_hooks(
+    existing_hooks: dict, template_hooks: dict, target: Path, hooks_dir: Path | None
+) -> None:
+    """The template decides which tools each of our hooks runs for. Our hook
+    under a matcher the template no longer gives it, for an event the template
+    names (the audit hook under "Bash" and "Skill" before it ran for every
+    tool, "*"), is removed, so one call never runs it twice. A user's own
+    script with one of our names, and an event the template doesn't name,
+    are left as they are."""
+    for event, entries in template_hooks.items():
+        wanted = {
+            (e.get("matcher", ""), _hook_script(h.get("command", "")))
+            for e in entries
+            for h in e.get("hooks", [])
+            if isinstance(h.get("command"), str)
+        }
+        names = {name for _, name in wanted if name in _PRODUCT_HOOKS}
+
+        def moved(matcher: str, h: dict, names=names, wanted=wanted) -> bool:
+            cmd = h.get("command", "")
+            if not isinstance(cmd, str) or _hook_script(cmd) not in names:
+                return False
+            return (matcher, _hook_script(cmd)) not in wanted and _our_hook(
+                cmd, target, hooks_dir
+            )
+
+        kept = []
+        for entry in existing_hooks.get(event, []):
+            hooks = entry.get("hooks", [])
+            left = [h for h in hooks if not moved(entry.get("matcher", ""), h)]
+            if left or not hooks:
+                kept.append(entry if left == hooks else {**entry, "hooks": left})
+        if event in existing_hooks:
+            existing_hooks[event] = kept
 
 
 def _hook_script(cmd: str) -> str:

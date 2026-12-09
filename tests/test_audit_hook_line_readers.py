@@ -1,0 +1,120 @@
+"""Every vhir reader of a case's audit/claude-code.jsonl reads the audit hook's
+new lines as it read the old ones.
+
+Since the hook records every tool, a line can have no "command" (a Read, a
+Write, an MCP call), every line has "tool", and a permission prompt is a
+"requested" line with no audit id. The lines here have the hook's shapes
+beside a Bash line as the hook wrote it before ("tool" absent). Readers:
+the audit loader and summary (labels by client tool; a requested line and
+the client's line for a call the MCP server logs itself don't add to the
+total), the audit index and review's evidence chain (a non-shell call shows
+its tool and what it acted on), review's audit listing, the approval line
+check, evidence outputs, withdrawals and refusals. Values are synthetic.
+"""
+
+import json
+
+from vhir_cli import approval_checks, case_io
+from vhir_cli.commands import audit_cmd, evidence, review
+
+DAY = "20261209"
+OLD_ID = f"hook-tester-{DAY}-01k9x3m5q7r8s9t0v1w2x3y4z0"
+
+
+def _id(n):
+    return f"hook-tester-{DAY}-01k9x3m5q7r8s9t0v1w2x3y4z{n}"
+
+
+def _common(n, tool):
+    return {"ts": f"2026-12-09T10:00:0{n}Z", "source": "claude-code-hook",
+            "tool_use_id": f"t{n}", "audit_id": _id(n), "cwd": "/w",
+            "session_id": "s1", "tool": tool}  # fmt: skip
+
+
+OLD = {"ts": "2026-12-09T09:00:00Z", "source": "claude-code-hook", "tool_use_id": "t0",
+       "audit_id": OLD_ID, "command": "ls -la", "output_hash": "0" * 64,
+       "output_excerpt": "x", "output_bytes": 1, "cwd": "/w", "session_id": "s0"}  # fmt: skip
+BASH = _common(1, "Bash") | {"command": "vol -f m.raw windows.pslist",
+                             "output_hash": "1" * 64, "output_excerpt": "x",
+                             "output_bytes": 1}  # fmt: skip
+READ = _common(2, "Read") | {"path": "/case/a.txt", "output_hash": "2" * 64,
+                             "output_bytes": 9}  # fmt: skip
+WRITE = _common(3, "Write") | {"path": "/case/out.md", "content_sha256": "3" * 64}
+GATEWAY = _common(4, "mcp__forensic-mcp__get_findings") | {
+    "mcp_server": "forensic-mcp", "args_sha256": "4" * 64, "output_hash": "5" * 64,
+    "output_bytes": 2}  # fmt: skip
+ASKED = {k: v for k, v in _common(5, "Write").items() if k != "audit_id"} | {
+    "path": "/case/w.md", "content_sha256": "6" * 64, "call": "write",
+    "event": "requested"}  # fmt: skip
+HOOK_LINES = [OLD, BASH, READ, WRITE, GATEWAY, ASKED]
+SERVER = {"ts": "2026-12-09T10:00:04Z", "audit_id": "forensic-tester-20261209-001",
+          "tool": "get_findings", "mcp": "forensic-mcp", "params": {},
+          "result_summary": {"count": 0}}  # fmt: skip
+IDS = [e["audit_id"] for e in HOOK_LINES if "audit_id" in e]
+
+
+def _case(tmp_path):
+    case = tmp_path / "INC-1"
+    (case / "audit").mkdir(parents=True)
+    (case / "CASE.yaml").write_text("case_id: INC-1\n")
+    with open(case / "audit" / "claude-code.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in HOOK_LINES)
+    (case / "audit" / "forensic-mcp.jsonl").write_text(json.dumps(SERVER) + "\n")
+    return case
+
+
+def test_the_loader_reads_every_line(tmp_path):
+    entries = audit_cmd._load_audit_entries(_case(tmp_path))
+    hook = [e for e in entries if e.get("source") == "claude-code-hook"]
+    assert len(hook) == len(HOOK_LINES) and {e["mcp"] for e in hook} == {"claude-code"}
+
+
+def test_the_summary_labels_hook_lines_by_tool_and_counts_each_call_once(tmp_path):
+    s = audit_cmd.audit_summary_data(_case(tmp_path))
+    assert s["by_tool"]["claude-code"] == {
+        "Bash (hook)": 2,  # the old line and the new
+        "Read (hook)": 1,
+        "Write (hook)": 1,
+        "Write (hook, requested)": 1,
+        "mcp__forensic-mcp__get_findings (hook)": 1,
+    }
+    assert s["requested_entries"] == 1 and s["client_mcp_entries"] == 1
+    # the get_findings call counts once, by the server's line
+    assert s["total_entries"] == 4 + 1 and s["by_mcp"]["claude-code"] == 4
+    assert s["audit_ids"] == len(IDS) + 1
+
+
+def test_an_mcp_call_with_no_server_log_counts_by_the_hooks_line(tmp_path):
+    case = _case(tmp_path)
+    (case / "audit" / "forensic-mcp.jsonl").unlink()
+    s = audit_cmd.audit_summary_data(case)
+    assert s["client_mcp_entries"] == 0 and s["by_mcp"]["claude-code"] == 5
+
+
+def test_the_index_and_reviews_evidence_chain_name_each_call(tmp_path, capsys):
+    index = case_io.load_audit_index(_case(tmp_path))
+    assert set(IDS) <= set(index)
+    review._print_evidence_chain(IDS, index)
+    out = capsys.readouterr().out
+    assert '"ls -la"' in out and '"vol -f m.raw windows.pslist"' in out
+    assert '"Read /case/a.txt"' in out and '"Write /case/out.md"' in out
+    assert '"mcp__forensic-mcp__get_findings"' in out and '"?"' not in out
+
+
+def test_reviews_audit_listing_reads_every_line(tmp_path, capsys):
+    review._show_audit(_case(tmp_path), 50)
+    out = capsys.readouterr().out
+    assert "Read" in out and "mcp__forensic-mcp__get_findings" in out
+
+
+def test_the_approval_check_sees_each_id_on_one_line(tmp_path):
+    lines = approval_checks.audit_lines(_case(tmp_path))
+    assert all(lines[i][1] == 1 for i in IDS), lines
+
+
+def test_no_hook_line_is_an_evidence_output_a_withdrawal_or_a_refusal(tmp_path):
+    case = _case(tmp_path)
+    outputs, unread, failed = evidence._recorded_outputs(case, {"/case/out.md"})
+    assert outputs == {} and unread == [] and failed == {}
+    assert case_io.load_withdrawals(case) == []
+    assert case_io.load_no_terminal(case) == []

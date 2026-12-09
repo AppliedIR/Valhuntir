@@ -70,8 +70,20 @@ def test_the_codex_guard_row_claims_no_relative_path_rule_and_names_apply_patch(
 
 
 def test_the_audit_row_lists_a_deny_rules_refusal_as_not_recorded():
-    (audit,) = [r for r in controls.ROWS if r[0] == "Audit"]
-    assert "a deny rule's refusal" in audit[3] and "refused ones" not in audit[2]
+    rows = [r for r in controls.ROWS if r[0] == "Audit"]
+    assert [r[1] for r in rows] == [("claude-code",), ("codex",)]
+    for audit in rows:
+        assert "a deny rule's refusal" in audit[3] and "refused ones" not in audit[2]
+
+
+def test_claude_codes_audit_row_names_every_tool_and_the_no_case_log():
+    claude = "\n".join(controls.block_lines("claude-code"))
+    assert "Audit: every tool call, recorded in the active case" in claude
+    assert "Codex's typed shell input" not in claude
+    codex = "\n".join(controls.block_lines("codex"))
+    assert "Audit: each shell command" in codex and "Codex's typed shell" in codex
+    for text in (claude, codex):
+        assert "~/.vhir/logs/no-case-audit.jsonl" in text
 
 
 @pytest.mark.parametrize("client", ["librechat", "other"])

@@ -54,9 +54,24 @@ ROWS = (
     ),
     (
         "Audit",
-        (CLAUDE, CODEX),
+        (CLAUDE,),
+        "every tool call, recorded in the active case: shell commands, file reads "
+        "and changes, web fetches and searches, subagents, skills and MCP calls, "
+        "failed ones, permission prompts (a refused one has no result line) and the "
+        "case-data guard's refusals; with no case to write to, each call is "
+        "recorded in ~/.vhir/logs/no-case-audit.jsonl, and the AI and vhir say so",
+        "a deny rule's refusal (no hook runs for it); another OS user's sessions; "
+        "a session after the active case was switched "
+        "through MCP; two sessions at once can share an audit id; a command "
+        "with an MCP route is marked only when it's the first one (not later in a "
+        "pipe or chain, or inside a script)",
+    ),
+    (
+        "Audit",
+        (CODEX,),
         "each shell command, recorded in the active case, failed ones and the "
-        "case-data guard's refusals too",
+        "case-data guard's refusals too; with no case to write to, each call is "
+        "recorded in ~/.vhir/logs/no-case-audit.jsonl, and the AI and vhir say so",
         "a deny rule's refusal (no hook runs for it); another OS user's sessions; "
         "a session after the active case was switched "
         "through MCP; two sessions at once can share an audit id; Codex's typed shell "

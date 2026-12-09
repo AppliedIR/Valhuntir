@@ -283,7 +283,7 @@ api_keys:
 `vhir setup client --client=claude-code` deploys:
 
 - `.mcp.json` with Streamable HTTP endpoint
-- `.claude/settings.json` with kernel-level sandbox, case data deny rules, PreToolUse guard hook, and PostToolUse audit hook (shell-command audit on the SIFT workstation)
+- `.claude/settings.json` with kernel-level sandbox, case data deny rules, PreToolUse guard hook, and the audit hook (every tool call audited on the SIFT workstation)
 - `FORENSIC_DISCIPLINE.md` and `TOOL_REFERENCE.md` for LLM context
 - `CLAUDE.md` referencing AGENTS.md
 

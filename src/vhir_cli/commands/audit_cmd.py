@@ -177,34 +177,47 @@ def audit_summary_data(case_dir) -> dict:
         case_dir: Path to the active case directory.
 
     Returns:
-        Dict with total_entries, audit_ids count, by_mcp, by_tool and
-        requested_entries. A Codex call's "requested" line (written before it
-        runs) counts only in by_tool and requested_entries, so no call counts twice.
-        Each entry is counted as it is read and never held; the counts are
-        listed by name.
+        Dict with total_entries, audit_ids count, by_mcp, by_tool,
+        requested_entries and client_mcp_entries. A client hook's line is
+        listed by its client tool: "Codex (hook)", or Claude Code's tool name
+        ("Bash (hook)", "Read (hook)", "mcp__sift-mcp__run_command (hook)"; a
+        line from before the hook recorded every tool is "Bash"). A
+        "requested" line (written before a call runs, or when a permission
+        prompt is shown) counts only in by_tool and requested_entries, and the
+        client's own line for a call to an MCP server that keeps an audit file
+        in this case only in by_tool and client_mcp_entries, so no call counts
+        twice. Each entry is counted as it is read and never held; the counts
+        are listed by name.
     """
     from pathlib import Path
 
     case_dir = Path(case_dir)
+    served = {p.stem for p in (case_dir / "audit").glob("*.jsonl")} - {"claude-code"}
 
     mcp_counts: dict[str, int] = {}
     tool_counts: dict[str, dict[str, int]] = {}
     audit_ids: set[str] = set()
     requested = 0
+    client_mcp = 0
 
     def count(e) -> bool:
-        nonlocal requested
+        nonlocal requested, client_mcp
         mcp = e.get("mcp", "unknown")
-        if e.get("source") == "claude-code-hook" and e.get("event") == "requested":
-            tool = "Codex (hook, requested)"
-            requested += 1
-        elif e.get("source") == "claude-code-hook":  # a command a client hook logged
-            tool = "Codex (hook)" if e.get("client") == "codex" else "Bash (hook)"
+        hook = e.get("source") == "claude-code-hook"  # a call a client hook logged
+        asked = hook and e.get("event") == "requested"
+        if hook:
+            client = str(e.get("tool") or "Bash")
+            client = "Codex" if e.get("client") == "codex" else client
+            tool = f"{client} (hook, requested)" if asked else f"{client} (hook)"
         else:
             tool = e.get("tool", "unknown")
         eid = e.get("audit_id", "")
 
-        if tool != "Codex (hook, requested)":
+        if asked:
+            requested += 1
+        elif hook and str(e.get("mcp_server") or "") in served:
+            client_mcp += 1  # the server's own line counts this call
+        else:
             mcp_counts[mcp] = mcp_counts.get(mcp, 0) + 1
 
         if mcp not in tool_counts:
@@ -226,6 +239,7 @@ def audit_summary_data(case_dir) -> dict:
         "by_mcp": by_name(mcp_counts),
         "by_tool": {m: by_name(t) for m, t in by_name(tool_counts).items()},
         "requested_entries": requested,
+        "client_mcp_entries": client_mcp,
     }
 
 

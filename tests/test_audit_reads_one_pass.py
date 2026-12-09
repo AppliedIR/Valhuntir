@@ -63,6 +63,7 @@ SUMMARY = {
                 "vhir-cli": {"approval": 1},
                 "zeta-mcp": {"run_command": NOISE + 1}},
     "requested_entries": 0,  # no Codex requested line in this trail
+    "client_mcp_entries": 0,  # no client line for a call a server logs
 }  # fmt: skip
 
 

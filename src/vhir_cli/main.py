@@ -819,11 +819,26 @@ def _warn_if_update_incomplete() -> None:
         print(f"{bar}\n{body}\n{bar}", file=sys.stderr)
 
 
+def _warn_if_unrecorded() -> None:
+    """Tell the examiner how many AI tool calls the audit hook couldn't record
+    in a case since the last case activation (never stops the command)."""
+    from vhir_cli.no_case_audit import notice
+
+    try:
+        text = notice()
+    except Exception:  # a status line never costs the command
+        return
+    if text:
+        bar = "=" * 72
+        print(f"{bar}\n  {text}\n{bar}", file=sys.stderr)
+
+
 def main() -> None:
     parser = build_parser()
     argcomplete.autocomplete(parser)
     args = parser.parse_args()
 
+    _warn_if_unrecorded()
     if not args.command:
         parser.print_help()
         sys.exit(0)
