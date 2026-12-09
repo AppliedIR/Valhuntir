@@ -212,8 +212,8 @@ def test_the_state_lines_say_codex_controls_off_after_the_opt_out(box):
     cc.deploy_codex_controls(consent=True)
     assert "in effect" in cc.state_lines(["codex"])[0]
     cc.REQUIREMENTS.rename(cc.REQUIREMENTS.with_name("requirements.toml.off"))
-    (line, again) = cc.state_lines(["codex"])
-    assert line.startswith("    CODEX CONTROLS OFF") and "--client=codex" in again
+    off = "\n".join(cc.state_lines(["codex"]))
+    assert "  !! CODEX CONTROLS OFF" in off and "--client=codex" in off
 
 
 def test_setup_test_reports_codex_controls_off(box, monkeypatch, capsys):

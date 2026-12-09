@@ -171,8 +171,27 @@ OFF_SIFT = (
 )
 
 
+def off_lines(client: str, why: str) -> list[str]:
+    """The framed warning for a client whose controls aren't in effect: its
+    sessions run, but not within Valhuntir's design. Nothing is refused."""
+    import textwrap
+
+    name = {CLAUDE: "Claude Code", CODEX: "Codex"}[client]
+    title = f"{name.upper()} CONTROLS OFF"
+    text = (
+        f"{name} sessions on this machine are NOT running within Valhuntir's "
+        "design: its controls aren't in effect as shipped, so the case-data guard "
+        "and the case audit of its calls can't be relied on. "
+        + why.removeprefix(f"{title}: ")
+    )
+    bar = "  " + "!" * 76
+    body = textwrap.wrap(text, 70, break_long_words=False, break_on_hyphens=False)
+    return [bar, f"  !! {title}", *(f"  !! {ln}" for ln in body), bar]
+
+
 def print_block(client: str, settings_path=None, sift: bool = True) -> None:
-    """Print `client`'s controls block as installed now. Off the SIFT box
+    """Print `client`'s controls block as installed now, and the framed
+    CONTROLS OFF warning when its controls aren't in effect. Off the SIFT box
     (Claude Code on a laptop), only the gateway's rows and why."""
     if client == CLAUDE and not sift:
         sandbox_off, why = False, OFF_SIFT
@@ -180,6 +199,9 @@ def print_block(client: str, settings_path=None, sift: bool = True) -> None:
         sandbox_off, why = applied(client, settings_path)
     for line in block_lines(client, sandbox_off, why):
         print(line)
+    if why and why != OFF_SIFT and client in (CLAUDE, CODEX):
+        for line in off_lines(client, why):
+            print(line)
 
 
 def markdown() -> str:

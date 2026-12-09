@@ -23,6 +23,7 @@ import urllib.error
 
 import pytest
 
+from vhir_cli import controls
 from vhir_cli.commands import codex_controls as cc
 from vhir_cli.commands import setup
 
@@ -58,6 +59,7 @@ def box(request, tmp_path, monkeypatch):
     req.parent.mkdir()
     req.write_text(cc.MARKER + "\n")
     monkeypatch.setattr(cc, "REQUIREMENTS", req)
+    monkeypatch.setattr(controls, "_codex_not_applied", lambda: "")  # as shipped
     monkeypatch.setattr(cc, "USERNS", tmp_path / "userns")
     cc.USERNS.write_text(sysctl + "\n")
     monkeypatch.setattr(cc, "BWRAP", tmp_path / "no-bwrap")

@@ -1140,17 +1140,18 @@ def _redeploy_clients(manifest: dict) -> list[str]:
         from vhir_cli.commands.codex_controls import (
             codex_controls_state,
             deploy_codex_controls,
-            state_lines,
+            userns_notice,
         )
 
         print("  Redeploying Codex's profile, skills and managed requirements...")
         deploy_codex_assets()
-        if codex_controls_state(clients) == "off":  # the opt-out: said, not undone
-            for line in state_lines(clients):
-                print(line)
+        if codex_controls_state(clients) == "off":  # the opt-out: not undone
+            notice = userns_notice()
+            if notice:
+                print("  NOTE: " + notice)
         else:
             deploy_codex_controls()
-        print_block("codex")
+        print_block("codex")  # with CODEX CONTROLS OFF, framed, when they're off
     for other in [
         c for c in clients if c not in ("claude-code", "codex", "claude-desktop")
     ]:

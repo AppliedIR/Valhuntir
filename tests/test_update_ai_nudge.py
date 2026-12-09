@@ -111,7 +111,7 @@ def bed(tmp_path, monkeypatch, stub_check):  # noqa: F811 (the fixture)
         lambda *a, **k: [{"name": n, "started": True} for n in BACKENDS],
     )
     stub(monkeypatch, cc, "codex_controls_state", lambda *a, **kw: "off")
-    stub(monkeypatch, cc, "state_lines", lambda *a, **kw: [])
+    stub(monkeypatch, cc, "userns_notice", lambda *a, **kw: "")
 
     def run(source, sift_mcp_dir):
         """Step 5 of an update that pulled `source`."""
