@@ -8,6 +8,8 @@ test_codex_controls' stand-in; nothing is installed."""
 
 from __future__ import annotations
 
+import types
+
 import pytest
 
 from vhir_cli import controls
@@ -76,6 +78,22 @@ def test_an_admins_file_gets_its_hooks_on_enter_and_stays_theirs(box, capsys):  
 def test_without_a_terminal_the_commands_and_the_frame_are_printed(box, capsys):  # noqa: F811
     assert cc.deploy_codex_controls() == "printed" and box.ran == []
     assert f"sudo tee {cc.REQUIREMENTS}" in capsys.readouterr().out
+    assert FRAME in _block(capsys)
+
+
+def test_a_failed_sudo_prints_the_commands_and_the_frame(box, capsys, monkeypatch):  # noqa: F811
+    ran = []
+
+    def refused(cmd, timeout=None):
+        ran.append(cmd)
+        return types.SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(cc.subprocess, "run", refused)
+    box.tty.update(on=True, answer="")  # Enter: yes
+    assert cc.deploy_codex_controls() == "printed" and len(ran) == 1
+    out = capsys.readouterr().out
+    assert "Codex controls NOT installed" in out
+    assert f"sudo tee {cc.REQUIREMENTS}" in out
     assert FRAME in _block(capsys)
 
 
