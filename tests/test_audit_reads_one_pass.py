@@ -25,7 +25,7 @@ import os
 import pytest
 
 from vhir_cli.case_io import load_no_terminal, no_terminal_line
-from vhir_cli.commands import audit_cmd, evidence
+from vhir_cli.commands import audit_cmd, evidence, review
 from vhir_cli.commands.evidence import register_evidence_data
 
 from .test_audit_summary_requested import _line as _codex
@@ -64,7 +64,10 @@ SUMMARY = {
                 "zeta-mcp": {"run_command": NOISE + 1}},
     "requested_entries": 0,  # no Codex requested line in this trail
     "client_mcp_entries": 0,  # no client line for a call a server logs
+    "lookup_entries": 0,  # nor a lookup's
     "client_only_entries": 0,  # nor one for a call no server logged
+    # sift-common 0.6.6.3+ names the backends' files
+    "mcp_matching": review._backend_audit_file() is not None,
 }  # fmt: skip
 
 

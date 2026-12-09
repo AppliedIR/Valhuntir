@@ -14,8 +14,27 @@ check, evidence outputs, withdrawals and refusals. Values are synthetic.
 
 import json
 
+import pytest
+
 from vhir_cli import approval_checks, case_io
 from vhir_cli.commands import audit_cmd, evidence, review
+
+# Matching a client line to a backend's needs sift-common 0.6.6.3+
+# (is_backend_audit_file); older, the summary says matching is unavailable
+MATCHING = pytest.mark.skipif(
+    review._backend_audit_file() is None,
+    reason="needs sift-common 0.6.6.3+ (is_backend_audit_file)",
+)
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    """A HOME of its own: the summary reads ~/.vhir/logs/lookups.jsonl."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
 
 DAY = "20261209"
 OLD_ID = f"hook-tester-{DAY}-01k9x3m5q7r8s9t0v1w2x3y4z0"
@@ -40,7 +59,7 @@ BASH = _common(1, "Bash") | {"command": "vol -f m.raw windows.pslist",
 READ = _common(2, "Read") | {"path": "/case/a.txt", "output_hash": "2" * 64,
                              "output_bytes": 9}  # fmt: skip
 WRITE = _common(3, "Write") | {"path": "/case/out.md", "content_sha256": "3" * 64}
-GATEWAY = _common(4, "mcp__forensic-mcp__get_findings") | {
+GATEWAY = _common(4, "mcp__forensic-mcp__add_todo") | {
     "mcp_server": "forensic-mcp", "args_sha256": "4" * 64, "output_hash": "5" * 64,
     "output_bytes": 2}  # fmt: skip
 ASKED = {k: v for k, v in _common(5, "Write").items() if k != "audit_id"} | {
@@ -48,7 +67,7 @@ ASKED = {k: v for k, v in _common(5, "Write").items() if k != "audit_id"} | {
     "event": "requested"}  # fmt: skip
 HOOK_LINES = [OLD, BASH, READ, WRITE, GATEWAY, ASKED]
 SERVER = {"ts": "2026-12-09T10:00:04Z", "audit_id": "forensic-tester-20261209-001",
-          "tool": "get_findings", "mcp": "forensic-mcp", "params": {},
+          "tool": "add_todo", "mcp": "forensic-mcp", "params": {},
           "result_summary": {"count": 0}}  # fmt: skip
 IDS = [e["audit_id"] for e in HOOK_LINES if "audit_id" in e]
 
@@ -69,6 +88,7 @@ def test_the_loader_reads_every_line(tmp_path):
     assert len(hook) == len(HOOK_LINES) and {e["mcp"] for e in hook} == {"claude-code"}
 
 
+@MATCHING
 def test_the_summary_labels_hook_lines_by_tool_and_counts_each_call_once(tmp_path):
     s = audit_cmd.audit_summary_data(_case(tmp_path))
     assert s["by_tool"]["claude-code"] == {
@@ -76,10 +96,10 @@ def test_the_summary_labels_hook_lines_by_tool_and_counts_each_call_once(tmp_pat
         "Read (hook)": 1,
         "Write (hook)": 1,
         "Write (hook, requested)": 1,
-        "mcp__forensic-mcp__get_findings (hook)": 1,
+        "mcp__forensic-mcp__add_todo (hook)": 1,
     }
     assert s["requested_entries"] == 1 and s["client_mcp_entries"] == 1
-    # the get_findings call counts once, by the server's line
+    # the add_todo call counts once, by the server's line
     assert s["total_entries"] == 4 + 1 and s["by_mcp"]["claude-code"] == 4
     assert s["audit_ids"] == len(IDS) + 1
 
@@ -113,16 +133,18 @@ def _trail(tmp_path, hook_lines, server_lines):
     return case
 
 
+@MATCHING
 def test_a_client_name_unlike_its_servers_file_still_counts_each_call_once(tmp_path):
     """A probe: the client's entry names differ from the servers' audit
     files (threatintel-mcp writes opencti-mcp.jsonl; the gateway's aggregate
-    entry "vhir" serves every backend). Matched by tool, 2 calls count 2."""
+    entry "vhir" serves every backend). Matched by tool, 2 calls count 2.
+    add_todo is a forensic-mcp tool that writes its own case line."""
     case = _trail(tmp_path, [
         _mcp_hook(1, "threatintel-mcp", "lookup_ioc"),
-        _mcp_hook(2, "vhir", "get_findings"),
+        _mcp_hook(2, "vhir", "add_todo"),
     ], {
         "opencti-mcp": [_server("opencti-mcp", "lookup_ioc", 1)],
-        "forensic-mcp": [_server("forensic-mcp", "get_findings", 2)],
+        "forensic-mcp": [_server("forensic-mcp", "add_todo", 2)],
     })  # fmt: skip
     s = audit_cmd.audit_summary_data(case)
     assert s["total_entries"] == 2, s
@@ -130,6 +152,7 @@ def test_a_client_name_unlike_its_servers_file_still_counts_each_call_once(tmp_p
     assert "claude-code" not in s["by_mcp"]
 
 
+@MATCHING
 def test_more_client_calls_than_server_lines_are_client_side_only(tmp_path, capsys):
     """Per tool, by count: 3 client lines for lookup_ioc and 1 server line
     are 1 call counted once and 2 client-side only, in the total and shown."""
@@ -140,6 +163,74 @@ def test_more_client_calls_than_server_lines_are_client_side_only(tmp_path, caps
     assert s["total_entries"] == 1 + 2 and s["by_mcp"]["claude-code"] == 2
 
 
+def _printed(case, monkeypatch, capsys):
+    monkeypatch.setattr(audit_cmd, "get_case_dir", lambda _c: case)
+    audit_cmd._audit_summary(type("A", (), {"case": None})())
+    return capsys.readouterr().out
+
+
+def _lookups(home, *lines):
+    logs = home / ".vhir" / "logs"
+    logs.mkdir(parents=True)
+    with open(logs / "lookups.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in lines)
+
+
+def _lookup(source, tool, case):
+    return {"ts": "2026-12-09T10:00:00Z", "source": source, "lookup": tool,
+            "case": case, "args": {}}  # fmt: skip
+
+
+def test_lookups_are_matched_to_the_servers_lookup_lines(
+    tmp_path, _home, monkeypatch, capsys
+):
+    """forensic-mcp's and sift-mcp's lookups write no case line by design, but
+    a line naming the case in ~/.vhir/logs/lookups.jsonl: 2 lookups are 2
+    calls, none client-side only, and the summary says where they are."""
+    case = _trail(tmp_path, [
+        _mcp_hook(1, "forensic-mcp", "get_findings"),
+        _mcp_hook(2, "sift-mcp", "list_available_tools"),
+    ], {})  # fmt: skip
+    _lookups(
+        _home,
+        _lookup("forensic-mcp", "get_findings", "INC-2"),
+        _lookup("sift-mcp", "list_available_tools", "INC-2"),
+        _lookup("forensic-mcp", "get_findings", "OTHER"),  # another case's
+        _lookup("claude-code", "list_available_tools", "INC-2"),  # the client's own
+    )
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["lookup_entries"], s["client_only_entries"]) == (2, 0), s
+    assert s["total_entries"] == 2 and s["by_mcp"] == {"claude-code": 2}
+    out = _printed(case, monkeypatch, capsys)
+    assert "Lookups (recorded outside the case by design): 2" in out
+    assert "Client-side only" not in out
+
+
+def test_lookups_beyond_the_servers_lookup_lines_are_client_side_only(tmp_path, _home):
+    case = _trail(tmp_path, [_mcp_hook(n, "forensic-mcp", "get_findings") for n in (1, 2)],
+                  {})  # fmt: skip
+    _lookups(_home, _lookup("forensic-mcp", "get_findings", "INC-2"))
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["lookup_entries"], s["client_only_entries"]) == (1, 1)
+    assert s["total_entries"] == 2
+
+
+def test_without_backend_matching_the_summary_says_so(tmp_path, monkeypatch, capsys):
+    """sift-common before 0.6.6.3 (or none) has no is_backend_audit_file: no
+    crash, nothing matched to a backend's line, and a stated line."""
+    monkeypatch.setattr(review, "_backend_audit_file", lambda: None)
+    case = _trail(tmp_path, [_mcp_hook(1, "threatintel-mcp", "lookup_ioc")],
+                  {"opencti-mcp": [_server("opencti-mcp", "lookup_ioc", 1)]})  # fmt: skip
+    s = audit_cmd.audit_summary_data(case)
+    assert s["mcp_matching"] is False
+    assert (s["client_mcp_entries"], s["client_only_entries"]) == (0, 1)
+    assert s["total_entries"] == 2
+    out = _printed(case, monkeypatch, capsys)
+    assert "Client/server line matching unavailable (needs sift-common 0.6.6.3+)" in out
+    assert "Client-side only (no server line)" not in out
+
+
+@MATCHING
 def test_a_call_the_gateway_refused_is_client_side_only_and_shown(
     tmp_path, capsys, monkeypatch
 ):
@@ -153,9 +244,7 @@ def test_a_call_the_gateway_refused_is_client_side_only_and_shown(
     s = audit_cmd.audit_summary_data(case)
     assert (s["client_mcp_entries"], s["client_only_entries"]) == (0, 1)
     assert s["by_mcp"]["claude-code"] == 1
-    monkeypatch.setattr(audit_cmd, "get_case_dir", lambda _c: case)
-    audit_cmd._audit_summary(type("A", (), {"case": None})())
-    out = capsys.readouterr().out
+    out = _printed(case, monkeypatch, capsys)
     assert "Client-side only (no server line): 1 MCP call(s)" in out
 
 
@@ -166,13 +255,13 @@ def test_the_index_and_reviews_evidence_chain_name_each_call(tmp_path, capsys):
     out = capsys.readouterr().out
     assert '"ls -la"' in out and '"vol -f m.raw windows.pslist"' in out
     assert '"Read /case/a.txt"' in out and '"Write /case/out.md"' in out
-    assert '"mcp__forensic-mcp__get_findings"' in out and '"?"' not in out
+    assert '"mcp__forensic-mcp__add_todo"' in out and '"?"' not in out
 
 
 def test_reviews_audit_listing_reads_every_line(tmp_path, capsys):
     review._show_audit(_case(tmp_path), 50)
     out = capsys.readouterr().out
-    assert "Read" in out and "mcp__forensic-mcp__get_findings" in out
+    assert "Read" in out and "mcp__forensic-mcp__add_todo" in out
 
 
 def test_the_approval_check_sees_each_id_on_one_line(tmp_path):
