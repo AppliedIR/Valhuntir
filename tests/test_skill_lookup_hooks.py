@@ -1,9 +1,9 @@
-"""Wherever vhir writes forensic-audit.sh's hook entries, a "Skill"
-PostToolUse entry runs it too, so Claude Code logs each skill load to the
-lookups log: SIFT's settings merge, and each remote
-script's settings, fresh or merged into an existing file. The merges key a
-hook by matcher and command: the Skill entry runs the same script as the
-Bash one, and keying by command alone never added it to an existing file.
+"""Wherever vhir writes forensic-audit.sh's hook entries, it runs for every
+tool ("*"), Skill included, so Claude Code logs each skill load to the
+lookups log and every call to the case audit: SIFT's settings merge, and
+each remote script's settings, fresh or merged into an existing file. An
+earlier install's entries for the hook under "Bash" and "Skill" go, so it
+never runs twice for one call; a user's own hook under "Bash" stays.
 Only the scripts' own blocks run, in a scratch HOME; values are synthetic."""
 
 from __future__ import annotations
@@ -28,14 +28,35 @@ from .test_client_scripts_no_loss import (
 from .test_remote_settings_union import _win_settings_block
 
 HOOK = "forensic-audit.sh"
+EVENTS = ("PostToolUse", "PostToolUseFailure", "PermissionDenied", "PermissionRequest")
+EVERY = {event: [("*", HOOK)] for event in EVENTS}
+MINE = "/home/u/my-bash-hook.sh"
+# over an earlier install: the user's own Bash hook stays, the audit is "*" only
+AFTER = EVERY | {"PostToolUse": [("Bash", "my-bash-hook.sh"), ("*", HOOK)]}
 
 
-def _post(settings: dict) -> list[tuple[str, str]]:
-    return [
-        (e.get("matcher", ""), h["command"].strip('"').rsplit("/", 1)[-1])
-        for e in settings["hooks"]["PostToolUse"]
-        for h in e["hooks"]
-    ]
+def _audit(settings: dict) -> dict[str, list[tuple[str, str]]]:
+    """Each audit event's (matcher, script) pairs, the user's own included."""
+    return {
+        event: [
+            (e.get("matcher", ""), h["command"].strip('"').rsplit("/", 1)[-1])
+            for e in settings["hooks"].get(event, [])
+            for h in e["hooks"]
+        ]
+        for event in EVENTS
+    }
+
+
+def _earlier(hook: str, mine: bool = False) -> dict:
+    """An earlier install's file: the hook under Bash and Skill (and, with
+    `mine`, the user's own hook beside it under Bash)."""
+    bash = [{"type": "command", "command": hook}]
+    if mine:
+        bash.append({"type": "command", "command": MINE})
+    return {"hooks": {"PostToolUse": [
+        {"matcher": "Bash", "hooks": bash},
+        {"matcher": "Skill", "hooks": [{"type": "command", "command": hook}]},
+    ]}}  # fmt: skip
 
 
 def _heredoc(script: str, deploy: str) -> dict:
@@ -47,33 +68,29 @@ def _heredoc(script: str, deploy: str) -> dict:
 
 
 @pytest.mark.parametrize("script", [MAC, LINUX], ids=["macos", "linux"])
-def test_a_fresh_remote_settings_runs_the_hook_for_bash_and_skill(script):
-    assert _post(_heredoc(script, "/proj")) == [("Bash", HOOK), ("Skill", HOOK)]
+def test_a_fresh_remote_settings_runs_the_hook_for_every_tool_and_event(script):
+    assert _audit(_heredoc(script, "/proj")) == EVERY
 
 
 @pytest.mark.skipif(shutil.which("python3") is None, reason="python3 not installed")
 @pytest.mark.parametrize("script", [MAC, LINUX], ids=["macos", "linux"])
-def test_a_rerun_adds_the_skill_entry_to_an_existing_file_once(tmp_path, script):
+@pytest.mark.parametrize("quoted", [True, False], ids=["quoted", "unquoted"])
+def test_a_rerun_moves_an_earlier_install_to_every_tool_once(tmp_path, script, quoted):
     settings = tmp_path / "settings.json"
-    bash_only = {"hooks": {"PostToolUse": [
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": f"/proj/.claude/hooks/{HOOK}"}]},
-    ]}}  # fmt: skip
-    settings.write_text(json.dumps(bash_only))
+    hook = f"/proj/.claude/hooks/{HOOK}"
+    settings.write_text(json.dumps(_earlier(f'"{hook}"' if quoted else hook, True)))
     incoming = json.dumps(_heredoc(script, "/proj"))
-    for _ in range(2):  # a second run adds nothing
+    for _ in range(2):  # a second run changes nothing
         rc, out = _bash(
             script, _settings_block(script), tmp_path, _bin(tmp_path, SH_TOOLS + ["python3"]),
             SETTINGS_FILE=str(settings), SETTINGS_CONTENT=incoming,
         )  # fmt: skip
         assert rc == 0, out
-        assert _post(json.loads(settings.read_text())) == [
-            ("Bash", HOOK),
-            ("Skill", HOOK),
-        ]
+        assert _audit(json.loads(settings.read_text())) == AFTER
 
 
 @pytest.mark.skipif(not PWSH, reason="pwsh not installed")
-def test_windows_adds_the_skill_entry_fresh_and_to_an_existing_file_once(tmp_path):
+def test_windows_runs_the_hook_for_every_tool_fresh_and_over_an_earlier(tmp_path):
     claude = tmp_path / "proj" / ".claude"
     claude.mkdir(parents=True)
     settings = claude / "settings.json"
@@ -85,34 +102,24 @@ def test_windows_adds_the_skill_entry_fresh_and_to_an_existing_file_once(tmp_pat
     )
     rc, out = _pwsh(tmp_path, body, tmp_path / "appdata")  # fresh
     assert rc == 0, out
-    assert _post(json.loads(settings.read_text())) == [("Bash", HOOK), ("Skill", HOOK)]
+    assert _audit(json.loads(settings.read_text())) == EVERY
 
-    bash_only = {"hooks": {"PostToolUse": [
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": hook}]},
-    ]}}  # fmt: skip
-    settings.write_text(json.dumps(bash_only))
-    for _ in range(2):  # merged into an existing file, then a re-run
+    settings.write_text(json.dumps(_earlier(hook, True)))
+    for _ in range(2):  # merged into an earlier install's file, then a re-run
         rc, out = _pwsh(tmp_path, body, tmp_path / "appdata")
         assert rc == 0, out
-        assert _post(json.loads(settings.read_text())) == [
-            ("Bash", HOOK),
-            ("Skill", HOOK),
-        ]
+        assert _audit(json.loads(settings.read_text())) == AFTER
 
 
-def test_sift_s_settings_merge_adds_the_skill_entry_to_an_existing_file(tmp_path):
-    """SIFT merges sift-mcp's full/settings.json, which now carries the Skill
-    entry, into ~/.claude/settings.json: a (matcher, script) pair it lacks is
-    appended, so no code change is needed there."""
+def test_sift_s_settings_merge_moves_an_earlier_install_to_every_tool(tmp_path):
+    """SIFT merges sift-mcp's full/settings.json, which registers the hook
+    under "*", into ~/.claude/settings.json: the earlier Bash and Skill
+    entries for it go, and the user's own hook stays."""
     hooks = tmp_path / "hooks"
     target = tmp_path / "settings.json"
-    target.write_text(json.dumps({"hooks": {"PostToolUse": [
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{hooks}/{HOOK}"}]},
-    ]}}))  # fmt: skip
+    target.write_text(json.dumps(_earlier(f"{hooks}/{HOOK}", True)))
     source = tmp_path / "full-settings.json"
-    source.write_text(json.dumps({"hooks": {"PostToolUse": [
-        {"matcher": m, "hooks": [{"type": "command", "command": f"$CLAUDE_PROJECT_DIR/.claude/hooks/{HOOK}"}]}
-        for m in ("Bash", "Skill")
-    ]}}))  # fmt: skip
-    merged = cs._merged_settings(target, source, hooks)
-    assert _post(merged) == [("Bash", HOOK), ("Skill", HOOK)]
+    source.write_text(json.dumps({"hooks": {event: [
+        {"matcher": "*", "hooks": [{"type": "command", "command": f"$CLAUDE_PROJECT_DIR/.claude/hooks/{HOOK}"}]},
+    ] for event in EVENTS}}))  # fmt: skip
+    assert _audit(cs._merged_settings(target, source, hooks)) == AFTER

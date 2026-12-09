@@ -1066,16 +1066,40 @@ $settingsObj = @{
         )
         PostToolUse = @(
             @{
-                matcher = "Bash"
+                matcher = "*"
                 hooks = @(
                     @{
                         type = "command"
                         command = '"' + $hookPath.Replace('\', '/') + '"'
                     }
                 )
-            },
+            }
+        )
+        PostToolUseFailure = @(
             @{
-                matcher = "Skill"
+                matcher = "*"
+                hooks = @(
+                    @{
+                        type = "command"
+                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                    }
+                )
+            }
+        )
+        PermissionDenied = @(
+            @{
+                matcher = "*"
+                hooks = @(
+                    @{
+                        type = "command"
+                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                    }
+                )
+            }
+        )
+        PermissionRequest = @(
+            @{
+                matcher = "*"
                 hooks = @(
                     @{
                         type = "command"
@@ -1165,7 +1189,8 @@ if (Test-Path $settingsPath) {
         if (-not $existing.hooks) {
             $existing | Add-Member -NotePropertyName hooks -NotePropertyValue $settingsObj.hooks
         } else {
-            foreach ($hookType in @("UserPromptSubmit", "PreToolUse", "PostToolUse")) {
+            foreach ($hookType in @("UserPromptSubmit", "PreToolUse", "PostToolUse",
+                    "PostToolUseFailure", "PermissionDenied", "PermissionRequest")) {
                 if (-not $settingsObj.hooks.$hookType) { continue }
                 if (-not $existing.hooks.$hookType) {
                     $existing.hooks | Add-Member -NotePropertyName $hookType -NotePropertyValue $settingsObj.hooks.$hookType
@@ -1188,6 +1213,20 @@ if (Test-Path $settingsPath) {
                         $keys = @($e.hooks | ForEach-Object { "$($e.matcher)|$($_.command)" })
                         if (-not ($keys | Where-Object { $have[$_] })) { $added += $e }
                     }
+                    # the audit hook under a matcher it no longer has (an earlier
+                    # install's Bash and Skill, now "*") would run twice for one
+                    # call: it goes; the user's own hooks stay
+                    $auditCmd = '"' + $hookPlain + '"'
+                    $given = @($settingsObj.hooks.$hookType | ForEach-Object { $_.matcher })
+                    $kept = @()
+                    foreach ($e in $added) {
+                        $had = @($e.hooks)
+                        if ($given -notcontains $e.matcher) {
+                            $e.hooks = @($had | Where-Object { $_.command -cne $auditCmd })
+                        }
+                        if (@($e.hooks).Count -gt 0 -or $had.Count -eq 0) { $kept += $e }
+                    }
+                    $added = $kept
                     $existing.hooks.$hookType = $added
                 }
             }

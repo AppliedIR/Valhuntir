@@ -1336,16 +1336,40 @@ SETTINGS_CONTENT=$(cat << SETTINGS
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
             "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
           }
         ]
-      },
+      }
+    ],
+    "PostToolUseFailure": [
       {
-        "matcher": "Skill",
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
@@ -1482,6 +1506,19 @@ if "hooks" in incoming:
                 new_keys = [(entry.get("matcher", ""), h.get("command", "")) for h in entry.get("hooks", [])]
                 if not any(k in existing_keys for k in new_keys):
                     existing_hooks[hook_type].append(entry)
+    # our hook under a matcher it no longer has (an earlier install's Bash and
+    # Skill, now "*") would run twice for one call: it goes; the user's own stay
+    for hook_type, entries in incoming["hooks"].items():
+        ours = {h.get("command", "").strip('"') for e in entries for h in e.get("hooks", [])}
+        given = {e.get("matcher", "") for e in entries}
+        kept = []
+        for entry in existing_hooks.get(hook_type, []):
+            had = entry.get("hooks", [])
+            if entry.get("matcher", "") not in given:
+                entry["hooks"] = [h for h in had if h.get("command", "").strip('"') not in ours]
+            if entry.get("hooks") or not had:
+                kept.append(entry)
+        existing_hooks[hook_type] = kept
 
 if "permissions" in incoming:
     existing_perms = existing.setdefault("permissions", {})

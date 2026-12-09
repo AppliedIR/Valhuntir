@@ -42,10 +42,10 @@ def _audit(settings: dict) -> list[tuple[str, str]]:
 
 
 def _one_word(settings: dict, path: str) -> None:
-    """One audit hook for Bash and one for Skill, each running `path` as one
-    word."""
+    """One audit hook, for every tool, running `path` as one word (an
+    earlier install's Bash entry for it is gone)."""
     hooks = _audit(settings)
-    assert [m for m, _ in hooks] == ["Bash", "Skill"], hooks
+    assert [m for m, _ in hooks] == ["*"], hooks
     assert all(shlex.split(c) == [path] for _, c in hooks), hooks
 
 
@@ -107,10 +107,7 @@ def _full_settings(tmp_path):
     """sift-mcp's full/settings.json as far as the audit hook goes."""
     source = tmp_path / "full-settings.json"
     command = f"$CLAUDE_PROJECT_DIR/.claude/hooks/{HOOK}"
-    hooks = [
-        {"matcher": m, "hooks": [{"type": "command", "command": command}]}
-        for m in ("Bash", "Skill")
-    ]
+    hooks = [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]
     source.write_text(json.dumps({"hooks": {"PostToolUse": hooks}}))
     return source
 
