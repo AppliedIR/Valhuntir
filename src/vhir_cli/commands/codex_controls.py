@@ -9,9 +9,10 @@ shell), the start-up check and the finding-skeptic's tool check. The hooks run f
 
 The file is ours when it carries the marker line. An administrator's own
 file is never changed: the block to merge is printed, and the controls are
-reported as not in effect. Installing takes sudo and the examiner's consent;
-otherwise the exact commands are printed. The documented opt-out moves the
-file away, and `codex_controls_state` then reports CODEX CONTROLS OFF.
+reported as not in effect. Installing takes sudo; the question defaults to
+yes. Declined, or without a terminal, the exact commands are printed and the
+controls block says CODEX CONTROLS OFF loudly. The documented opt-out moves
+the file away, and `codex_controls_state` then reports CODEX CONTROLS OFF.
 """
 
 from __future__ import annotations
@@ -73,25 +74,28 @@ def installed_clients() -> list[str]:
 
 
 def state_lines(clients=None) -> list[str]:
-    """What `vhir setup test` and the controls blocks say about Codex; nothing
-    on a box not set up for Codex."""
+    """What `vhir setup test` says about Codex: in effect, or the framed
+    CODEX CONTROLS OFF warning when the managed requirements are missing, an
+    administrator's own file, or edited. Nothing on a box not set up for Codex."""
+    from vhir_cli.controls import CODEX, _codex_not_applied, off_lines
+
     state = codex_controls_state(installed_clients() if clients is None else clients)
-    lines = {
-        "on": [f"    Managed requirements: in effect ({REQUIREMENTS})"],
-        "off": [
-            f"    {OFF}: {REQUIREMENTS} isn't there (the documented opt-out): Codex's "
-            "sandbox limits, case-data guard and audit don't apply",
-            "    To turn them back on: vhir setup client --client=codex",
-        ],
-        "admin-file": [
-            f"    NOT in effect: {REQUIREMENTS} is an administrator's own file; "
-            "re-run vhir setup client --client=codex for the block to merge into it",
-        ],
-    }.get(state, [])
-    notice = userns_notice() if lines else None
+    if state == "absent":
+        return []
+    why = _codex_not_applied()
+    if why:
+        lines = off_lines(CODEX, why)
+    else:
+        lines = [f"    Managed requirements: in effect ({REQUIREMENTS})"]
+    notice = userns_notice()
     if notice:
         lines.append("    " + notice)
     return lines
+
+
+def _yes(prompt: str) -> bool:
+    """A question that defaults to yes: Enter, or anything but n/no, is yes."""
+    return input(prompt).strip().lower() not in ("n", "no")
 
 
 def ours(text: str) -> bool:
@@ -225,11 +229,8 @@ def _admin_file(text: str, hooks, consent: bool | None) -> str:
     print("\n".join(ln for ln in text.splitlines() if ln != MARKER) + "\n")
     cmds = _commands(Path("<unused>"), hooks)[:-1]
     if consent is None and sys.stdin.isatty():
-        consent = (
-            input(f"  Install the hooks it names in {HOOKS_DIR}/ (needs sudo)? [y/N] ")
-            .strip()
-            .lower()
-            == "y"
+        consent = _yes(
+            f"  Install the hooks it names in {HOOKS_DIR}/ (needs sudo)? [Y/n] "
         )
     if consent and (_same_hooks(hooks) or _run(cmds)):
         print(f"  The hooks the block names are installed in {HOOKS_DIR}/")
@@ -248,10 +249,11 @@ def _same_hooks(hooks) -> bool:
 
 
 def deploy_codex_controls(consent: bool | None = None) -> str:
-    """Install or update the managed layer. consent=None asks on a terminal
-    (and prints the commands without one); True installs (sudo may ask for a
-    password); False prints the commands. Returns "installed", "updated",
-    "unchanged", "admin-file", "printed" or "missing" (no sift-mcp assets)."""
+    """Install or update the managed layer. consent=None asks on a terminal,
+    where Enter installs (and prints the commands without one); True installs
+    (sudo may ask for a password); False prints the commands. Returns
+    "installed", "updated", "unchanged", "admin-file", "printed" or "missing"
+    (no sift-mcp assets)."""
     notice = userns_notice()
     if notice:
         print("  NOTE: " + notice)
@@ -295,7 +297,7 @@ def deploy_codex_controls(consent: bool | None = None) -> str:
                 "  This applies to every Codex session on this machine. To turn it "
                 "off later, see sift-mcp/docs/codex.md#opt-out."
             )
-            consent = input("  Install it (needs sudo)? [y/N] ").strip().lower() == "y"
+            consent = _yes("  Install it (needs sudo)? [Y/n] ")
         if consent and _run(cmds):
             print(f"  Codex controls installed: {REQUIREMENTS}, {HOOKS_DIR}/")
             print(
