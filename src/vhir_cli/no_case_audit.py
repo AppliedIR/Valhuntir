@@ -53,32 +53,38 @@ def _calls(hook_lines: list[dict]) -> int:
     """The tool calls these hook lines (in file order) are of: one per call.
     Lines with the same tool_use_id in a session are one call (a call about
     to run, then its result). A result line with no tool_use_id is a call.
-    A "requested" line with no tool_use_id (a permission prompt) joins the
-    next line of its session with the same tool and input that has a call
-    (a tool_use_id, or a result) no other such line joined; with none
-    (refused, or never run) it is a call of its own."""
+    A "requested" line with no tool_use_id (a permission prompt) is of one
+    call of its session with the same tool and input: the nearest open one
+    before it (about to run, no result yet), else the next one after it. A
+    call takes one such line at most; a line with no call to take it
+    (refused before the call had a line) is a call of its own."""
     calls: set = set()
-    joined: set = set()  # calls a prompt line joined
-    later: dict = {}  # (session, tool and input) -> calls after, nearest last
-    for n, e in reversed(list(enumerate(hook_lines))):
+    prompted: set = set()  # calls a prompt line is of
+    done: set = set()  # calls with a result line
+    open_: dict = {}  # (session, tool and input) -> open calls, nearest last
+    waiting: dict = {}  # (session, tool and input) -> prompt lines waiting
+    for n, e in enumerate(hook_lines):
         session = e.get("session_id")
         key = (session, *(e.get(k) for k in _INPUT))
         if e.get("tool_use_id") or e.get("event") != "requested":
             call = (session, e.get("tool_use_id") or n)
             calls.add(call)
-            ahead = later.setdefault(key, {})
-            ahead.pop(call, None)
-            ahead[call] = None  # now the nearest
+            if call not in prompted and waiting.get(key):
+                waiting[key].pop(0)  # the call after it
+                prompted.add(call)
+            if e.get("event") == "requested":
+                if call not in done and call not in prompted:
+                    open_.setdefault(key, {})[call] = None
+            else:
+                done.add(call)
+                open_.get(key, {}).pop(call, None)
             continue
-        ahead = later.get(key, {})
-        while ahead:
-            call = ahead.popitem()[0]
-            if call not in joined:
-                joined.add(call)
-                break
+        before = open_.get(key, {})
+        if before:
+            prompted.add(before.popitem()[0])  # the open call before it
         else:
-            calls.add((session, ("prompt", n)))
-    return len(calls)
+            waiting.setdefault(key, []).append(n)
+    return len(calls) + sum(len(w) for w in waiting.values())
 
 
 def _counts(home: Path | None = None) -> tuple[int, int, str | None]:

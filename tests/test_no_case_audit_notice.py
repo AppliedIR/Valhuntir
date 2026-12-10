@@ -237,6 +237,10 @@ POST_B = POST | {"tool_use_id": "call_B", "audit_id": "hook-x-3"}
         ([PRE, POST, PROMPT], 2),
         ([PRE, PROMPT, PRE_B, POST, POST_B], 2),
         ([PROMPT, PRE, PROMPT, PRE_B, POST, POST_B], 2),
+        ([PRE, PROMPT], 1),
+        ([PRE_B, POST_B, PRE, PROMPT], 2),
+        ([PROMPT, PRE, POST, PRE_B, PROMPT, POST_B], 2),
+        ([PRE, PROMPT, PRE_B, POST_B], 2),
     ],
     ids=["about to run, then its result", "about to run, nothing after",
          "a result alone", "prompted, then its result", "prompted, nothing after",
@@ -249,7 +253,11 @@ POST_B = POST | {"tool_use_id": "call_B", "audit_id": "hook-x-3"}
          "a call, then another prompted call",
          "a call, then the same command prompted and refused",
          "the same command twice at once, the second prompted",
-         "the same command twice at once, both prompted"],
+         "the same command twice at once, both prompted",
+         "Codex about to run, then prompted, declined",
+         "a call, then the same command about to run, prompted, declined",
+         "two calls of one command, each prompted, one in each order",
+         "about to run, prompted, declined, then the same command run"],
 )  # fmt: skip
 def test_a_tool_call_counts_once_whatever_lines_it_has(tmp_path, lines, calls):
     """One per tool call: a "requested" line and the result line of the same
