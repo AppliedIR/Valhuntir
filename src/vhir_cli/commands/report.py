@@ -17,6 +17,7 @@ import io
 import json
 import os
 import secrets
+import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -261,10 +262,23 @@ def _save_output(
         out.parent.mkdir(parents=True, exist_ok=True)
         # a new file renamed over the old one: a write that raises leaves it whole
         tmp = resolved.parent / f".{resolved.name}.{secrets.token_hex(4)}.tmp"
+        # a report saved over another keeps that one's mode: its new file is
+        # made 0600 and given the old mode before it takes the old one's place
         try:
-            with open(tmp, "x") as f:
+            kept = stat.S_IMODE(os.stat(resolved).st_mode)
+        except FileNotFoundError:
+            kept = None
+        try:
+            if kept is None:
+                f = open(tmp, "x")
+            else:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                f = os.fdopen(os.open(tmp, flags, 0o600), "w")
+            with f:
                 f.write(content)
                 f.flush()
+                if kept is not None:
+                    os.fchmod(f.fileno(), kept)
                 os.fsync(f.fileno())
             os.replace(tmp, resolved)
         except BaseException:
