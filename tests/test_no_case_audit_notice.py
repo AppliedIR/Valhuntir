@@ -4,9 +4,9 @@ With no case to write to, the client's audit hook writes the call's line to
 ~/.vhir/logs/no-case-audit.jsonl, and a Valhuntir server its own. Every vhir
 command (bare `vhir` and `vhir case status` included) prints, on stderr, how
 many actions there are since the last case activation (the active case
-pointer's last write), or in all with no active case: each server line, and
-each hook line for a tool whose server writes none. With none, nothing is
-printed. Values are synthetic.
+pointer's last write), or in all with no active case: the AI client hook's
+lines; servers' lines are their own record. With none, nothing is printed.
+Values are synthetic.
 """
 
 import json
@@ -68,7 +68,8 @@ def test_with_no_active_case_every_line_counts(tmp_path):
 
 def test_an_mcp_call_and_a_bash_command_count_as_two_of_three_lines(tmp_path):
     """One Valhuntir MCP call (its hook line and its server's line) and one
-    Bash command (its hook line only), with no case: 3 lines, 2 actions."""
+    Bash command (its hook line), with no case: 3 lines, 2 actions (the hook's
+    lines)."""
     log = tmp_path / ".vhir" / "logs" / "no-case-audit.jsonl"
     log.parent.mkdir(parents=True)
     log.write_text("".join(x + "\n" for x in (
@@ -86,24 +87,53 @@ def test_an_mcp_call_and_a_bash_command_count_as_two_of_three_lines(tmp_path):
         (_line("t", "Bash"), 1),
         (_line("t", "Bash", source="hook-codex"), 1),
         (_line("t", "Read", source="claude-code-hook"), 1),  # before 0.6.6.3
-        (_line("t", "mcp__forensic-mcp__get_findings"), 0),
-        (_line("t", "mcp__case-mcp__case_status", source="hook-codex"), 0),
-        (_line("t", "mcp__report-mcp__generate_report", source="claude-code-hook"), 0),
-        (_line("t", "mcp__sift-mcp__get_sift_run"), 0),
-        (_line("t", "mcp__sift-mcp__run_command"), 1),  # sift-mcp writes none
+        (_line("t", "mcp__forensic-mcp__get_findings"), 1),
+        (_line("t", "mcp__vhir__get_findings"), 1),  # the aggregate entry
         (_line("t", "mcp__opensearch-mcp__idx_search"), 1),
-        (_server_line("t"), 1),
-        (_server_line("t", "sift-mcp", "get_sift_run"), 1),
+        (_server_line("t"), 0),
+        (_server_line("t", "opensearch-mcp", "idx_ingest"), 0),
     ],
 )
-def test_each_line_counts_as_an_action_once(tmp_path, line, counts):
-    """A server's line counts; a hook's line counts unless its tool's server
-    writes a line of its own there (forensic-mcp, case-mcp and report-mcp for
-    every call, sift-mcp for get_sift_run)."""
+def test_only_the_hook_s_lines_count(tmp_path, line, counts):
+    """The notice counts the AI client hook's lines, one per tool call;
+    servers' lines are their own record."""
     log = tmp_path / ".vhir" / "logs" / "no-case-audit.jsonl"
     log.parent.mkdir(parents=True)
     log.write_text(line + "\n")
     assert no_case_audit.unrecorded(tmp_path) == (counts, None)
+
+
+def _write(home, *lines):
+    log = home / ".vhir" / "logs" / "no-case-audit.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(x + "\n" for x in lines))
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_servers_lines_with_no_hook_line_say_so_loudly(tmp_path, n):
+    """Servers wrote lines with no case active and the hook wrote none: the
+    notice says so, and to check the hook."""
+    _write(tmp_path, *[_server_line("2026-12-10T10:00:00Z")] * n)
+    actions = "action" if n == 1 else "actions"
+    assert no_case_audit.notice(tmp_path) == (
+        f"Valhuntir recorded {n} {actions} outside any case, and the AI client's "
+        "audit hook recorded none. Check the client's audit hook setup."
+    )
+
+
+def test_a_hook_line_beside_servers_lines_gives_the_usual_notice(tmp_path):
+    _write(tmp_path, _server_line("t"), _server_line("t"), _line("t", "Bash"))
+    assert no_case_audit.notice(tmp_path).startswith("1 action was recorded")
+
+
+def test_a_server_line_made_in_an_active_case_is_not_a_missing_hook_line(tmp_path):
+    """A server's line for a call made while a case was active (a named case
+    that doesn't exist, a failed write) names it in active_case: that call's
+    hook line is in the case, so it is no sign of a missing hook."""
+    line = json.loads(_server_line("t", "case-mcp", "case_status"))
+    _write(tmp_path, json.dumps(line | {"not_recorded": "case_gone",
+                                        "active_case": "INC-7"}))  # fmt: skip
+    assert no_case_audit.notice(tmp_path) is None
 
 
 def test_only_lines_since_the_last_activation_count(tmp_path):
