@@ -512,7 +512,8 @@ def _prompt_windows_token() -> str:
     print("  Wintools requires a bearer token for HTTPS connections.")
     print("  Find it:  On the Windows box, check the installer output or")
     print("            C:\\ProgramData\\vhir\\config.yaml (bearer_token field)")
-    return _prompt("\nWindows bearer token", "")
+    print()
+    return _prompt_secret("Windows bearer token")
 
 
 def _resolve_remnux(args, auto: bool) -> tuple[str, str]:
@@ -554,7 +555,13 @@ def _prompt_remnux_token() -> str:
     print()
     print("  REMnux requires a bearer token for HTTP connections.")
     print("  Find it:  On the REMnux box, run: echo $MCP_TOKEN")
-    return _prompt("\nREMnux bearer token", "")
+    print()
+    return _prompt_secret("REMnux bearer token")
+
+
+def _prompt_gateway_token() -> str:
+    """Prompt for the remote gateway's bearer token."""
+    return _prompt_secret("Bearer token")
 
 
 def _resolve_internet_mcps(args, auto: bool) -> tuple[bool, bool]:
@@ -616,6 +623,19 @@ def _prompt(message: str, default: str = "") -> str:
         return input(f"{message}: ").strip()
     except EOFError:
         return default
+
+
+def _prompt_secret(message: str) -> str:
+    """Ask for a secret: typed unseen on a terminal, read as a line when
+    stdin is not one (a pipe)."""
+    try:
+        if sys.stdin.isatty():
+            import getpass
+
+            return getpass.getpass(f"{message}: ").strip()
+        return input(f"{message}: ").strip()
+    except EOFError:
+        return ""
 
 
 def _prompt_yn(message: str, default: bool = True) -> bool:
@@ -4950,7 +4970,7 @@ def _cmd_setup_client_remote(args, identity: dict) -> None:
         if auto:
             print("ERROR: --token is required with --remote -y", file=sys.stderr)
             sys.exit(1)
-        token = _prompt("Bearer token", "")
+        token = _prompt_gateway_token()
 
     # 3. Test connectivity, verifying the gateway as the client scripts do
     from vhir_cli.gateway import GatewayCertError, remote_ssl_context
