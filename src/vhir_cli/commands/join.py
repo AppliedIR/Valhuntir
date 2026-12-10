@@ -1247,6 +1247,57 @@ def _mark_case_for_kept_share() -> None:
             )
 
 
+# Seconds apt waits for another package manager (an unattended upgrade of a
+# fresh image takes minutes), and the most the install itself may take after.
+APT_LOCK_WAIT = 600
+APT_INSTALL_TIME = 600
+
+
+def _apt_tail(output: bytes | str | None, lines: int = 5) -> str:
+    """apt's last lines, indented under the error, or "" when it said nothing."""
+    if isinstance(output, bytes):
+        output = output.decode(errors="replace")
+    said = [ln.rstrip() for ln in (output or "").splitlines() if ln.strip()]
+    return "".join(f"\n    {ln}" for ln in said[-lines:])
+
+
+def _apt_said(stdout: bytes | str | None, stderr: bytes | str | None) -> str:
+    """apt's last lines on stdout (where it lists unmet dependencies), then its
+    last lines on stderr: each stream's own tail, whichever said something."""
+    return _apt_tail(stdout) + _apt_tail(stderr)
+
+
+def _apt_install(*packages: str) -> None:
+    """Install packages with apt-get, waiting up to APT_LOCK_WAIT for another
+    package manager. A failure, or a wait and install that never end, raises a
+    RuntimeError with apt's last lines."""
+    import subprocess
+
+    print(
+        f"Installing {' '.join(packages)}: waiting up to {APT_LOCK_WAIT // 60} "
+        "min if another package manager is running...",
+        file=sys.stderr,
+    )
+    argv = ["sudo", "apt-get", "-o", f"DPkg::Lock::Timeout={APT_LOCK_WAIT}"]
+    argv += ["install", "-y", *packages]
+    name = " ".join(packages)
+    try:
+        subprocess.run(
+            argv,
+            check=True,
+            capture_output=True,
+            timeout=APT_LOCK_WAIT + APT_INSTALL_TIME,
+        )
+    except subprocess.CalledProcessError as e:
+        tail = _apt_said(e.stdout, e.stderr)
+        raise RuntimeError(f"Failed to install {name}: {e}{tail}") from e
+    except subprocess.TimeoutExpired as e:
+        tail = _apt_said(e.stdout, e.stderr)
+        raise RuntimeError(
+            f"Failed to install {name}: apt-get didn't finish in {e.timeout:g} s{tail}"
+        ) from e
+
+
 def _setup_samba_share(join_code: str) -> str | None:
     """Set up Samba share with PBKDF2-derived credentials. Returns wintools IP.
     A blank Windows IP keeps a configured share's IP (a share under an old
@@ -1288,15 +1339,7 @@ def _setup_samba_share(join_code: str) -> str | None:
     username = _install_account().pw_name
     group = private_primary_group(username)  # before anything is installed or changed
 
-    try:
-        subprocess.run(
-            ["sudo", "apt-get", "install", "-y", "samba"],
-            check=True,
-            capture_output=True,
-            timeout=120,
-        )
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(f"Failed to install samba: {e}") from e
+    _apt_install("samba")
 
     try:
         subprocess.run(
