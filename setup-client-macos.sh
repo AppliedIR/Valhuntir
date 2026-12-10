@@ -1336,20 +1336,44 @@ SETTINGS_CONTENT=$(cat << SETTINGS
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\" --remote"
           }
         ]
-      },
+      }
+    ],
+    "PostToolUseFailure": [
       {
-        "matcher": "Skill",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\""
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\" --remote"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\" --remote"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$DEPLOY_DIR/.claude/hooks/forensic-audit.sh\" --remote"
           }
         ]
       }
@@ -1482,6 +1506,28 @@ if "hooks" in incoming:
                 new_keys = [(entry.get("matcher", ""), h.get("command", "")) for h in entry.get("hooks", [])]
                 if not any(k in existing_keys for k in new_keys):
                     existing_hooks[hook_type].append(entry)
+    # the audit hook under a matcher or command it no longer has (an earlier
+    # install's Bash and Skill entries, without --remote) would run twice for
+    # one call: it goes; the user's own hooks stay
+    def _script(c):  # the path a command runs, quoted or not (a home can have a space)
+        c = c.strip()
+        if c.endswith(" --remote"):
+            c = c[: -len(" --remote")].rstrip()
+        return c.strip('"')
+
+    for hook_type, entries in incoming["hooks"].items():
+        new = {(e.get("matcher", ""), h.get("command", "")) for e in entries for h in e.get("hooks", [])}
+        ours = {_script(c) for _, c in new if _script(c).endswith("/forensic-audit.sh")}
+        kept = []
+        for entry in existing_hooks.get(hook_type, []):
+            had = entry.get("hooks", [])
+            m = entry.get("matcher", "")
+            if had:
+                entry["hooks"] = [h for h in had if (m, h.get("command", "")) in new
+                                  or _script(h.get("command", "")) not in ours]
+            if entry.get("hooks") or not had:
+                kept.append(entry)
+        existing_hooks[hook_type] = kept
 
 if "permissions" in incoming:
     existing_perms = existing.setdefault("permissions", {})

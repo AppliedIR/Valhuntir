@@ -1066,20 +1066,44 @@ $settingsObj = @{
         )
         PostToolUse = @(
             @{
-                matcher = "Bash"
+                matcher = "*"
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
-            },
+            }
+        )
+        PostToolUseFailure = @(
             @{
-                matcher = "Skill"
+                matcher = "*"
                 hooks = @(
                     @{
                         type = "command"
-                        command = '"' + $hookPath.Replace('\', '/') + '"'
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
+                    }
+                )
+            }
+        )
+        PermissionDenied = @(
+            @{
+                matcher = "*"
+                hooks = @(
+                    @{
+                        type = "command"
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
+                    }
+                )
+            }
+        )
+        PermissionRequest = @(
+            @{
+                matcher = "*"
+                hooks = @(
+                    @{
+                        type = "command"
+                        command = '"' + $hookPath.Replace('\', '/') + '" --remote'
                     }
                 )
             }
@@ -1165,7 +1189,8 @@ if (Test-Path $settingsPath) {
         if (-not $existing.hooks) {
             $existing | Add-Member -NotePropertyName hooks -NotePropertyValue $settingsObj.hooks
         } else {
-            foreach ($hookType in @("UserPromptSubmit", "PreToolUse", "PostToolUse")) {
+            foreach ($hookType in @("UserPromptSubmit", "PreToolUse", "PostToolUse",
+                    "PostToolUseFailure", "PermissionDenied", "PermissionRequest")) {
                 if (-not $settingsObj.hooks.$hookType) { continue }
                 if (-not $existing.hooks.$hookType) {
                     $existing.hooks | Add-Member -NotePropertyName $hookType -NotePropertyValue $settingsObj.hooks.$hookType
@@ -1188,6 +1213,28 @@ if (Test-Path $settingsPath) {
                         $keys = @($e.hooks | ForEach-Object { "$($e.matcher)|$($_.command)" })
                         if (-not ($keys | Where-Object { $have[$_] })) { $added += $e }
                     }
+                    # the audit hook under a matcher or command it no longer has
+                    # (an earlier install's Bash and Skill entries, without
+                    # --remote) would run twice for one call: it goes; the
+                    # user's own hooks stay
+                    $quotedHook = '"' + $hookPlain + '"'
+                    $newKeys = @{}
+                    foreach ($e in $settingsObj.hooks.$hookType) {
+                        foreach ($h in @($e.hooks)) { $newKeys["$($e.matcher)|$($h.command)"] = $true }
+                    }
+                    $kept = @()
+                    foreach ($e in $added) {
+                        $had = @($e.hooks)
+                        if ($had.Count -gt 0) {
+                            $e.hooks = @($had | Where-Object {
+                                $c = "$($_.command)"
+                                $newKeys["$($e.matcher)|$c"] -or -not ($c -ceq $hookPlain -or
+                                    $c.StartsWith($quotedHook, [System.StringComparison]::Ordinal))
+                            })
+                        }
+                        if (@($e.hooks).Count -gt 0 -or $had.Count -eq 0) { $kept += $e }
+                    }
+                    $added = $kept
                     $existing.hooks.$hookType = $added
                 }
             }

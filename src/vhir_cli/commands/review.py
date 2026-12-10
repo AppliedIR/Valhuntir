@@ -202,7 +202,11 @@ def _print_evidence_chain(audit_ids: list, audit_index: dict) -> None:
             source_file = entry.get("_source_file", "")
             ts = entry.get("ts", "")[:19]
             if source_file == "claude-code.jsonl":
-                cmd = entry.get("command", "?")
+                cmd = entry.get("command", "?") if "command" in entry else None
+                if cmd is None:  # another tool's call: its tool and what it acted on
+                    keys = ("path", "pattern", "url", "query", "skill", "description")
+                    on = next((entry[k] for k in keys if entry.get(k)), "")
+                    cmd = f"{entry.get('tool', '?')} {on}".strip()
                 print(f'    [HOOK]  {eid} {_EM_DASH} "{cmd}" @ {ts}')
             elif raw_eid.startswith("hook-"):  # only the hooks mint these
                 where = f"recorded in audit/{source_file}, not the hook's file"
