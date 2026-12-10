@@ -335,7 +335,9 @@ def _scan_steps(monkeypatch, kind: str, starts=None) -> list[int]:
     it starts to the end of what it finds, or to the text's end; a
     startswith, its prefix's), and each occurrence it yields counts one.
     defang._defanged, called once per span, counts the characters it is
-    given. `starts` replaces defang._starts (a test double); None keeps it."""
+    given (its own steps are linear in them: see
+    test_defanging_one_span_is_linear_in_its_length). `starts` replaces
+    defang._starts (a test double); None keeps it."""
     from vhir_cli import defang
 
     steps = [0]
@@ -411,6 +413,92 @@ def test_the_step_count_finds_a_quadratic_scan(kind, monkeypatch):
     doubling multiplies the steps by more than 2.5."""
     counts = _scan_steps(monkeypatch, kind, _each_from_the_start)
     assert max(_ratios(counts)) > 2.5, counts
+
+
+class _CountingPattern:
+    """A compiled pattern whose calls count the characters they may read: a
+    match, fullmatch or search, its range; a finditer, the text up to each
+    match's end and one per match, then the rest once it runs out; a sub, the
+    whole text."""
+
+    def __init__(self, pattern, steps: list[int]):
+        self._p, self._steps = pattern, steps
+
+    @staticmethod
+    def _end(s, endpos):
+        return len(s) if endpos is None else min(endpos, len(s))
+
+    def match(self, s, pos=0, endpos=None):
+        end = self._end(s, endpos)
+        self._steps[0] += max(0, end - pos)
+        return self._p.match(s, pos, end)
+
+    def fullmatch(self, s, pos=0, endpos=None):
+        end = self._end(s, endpos)
+        self._steps[0] += max(0, end - pos)
+        return self._p.fullmatch(s, pos, end)
+
+    def search(self, s, pos=0, endpos=None):
+        end = self._end(s, endpos)
+        self._steps[0] += max(0, end - pos)
+        return self._p.search(s, pos, end)
+
+    def finditer(self, s, pos=0, endpos=None):
+        end, at = self._end(s, endpos), pos
+        for m in self._p.finditer(s, pos, end):
+            self._steps[0] += m.end() - at + 1
+            at = m.end()
+            yield m
+        self._steps[0] += max(0, end - at)
+
+    def sub(self, repl, s, count=0):
+        self._steps[0] += len(s)
+        return self._p.sub(repl, s, count)
+
+
+# Each kind of span defang_iocs hands _defanged, as a function of its size: a
+# URL nested in its own path, again and again; nested URLs with userinfo and
+# a dotted host each; a dotted name (no scheme).
+DEFANGED_SPANS = {
+    "nested-urls": lambda u: "http://a/" * u,
+    "dotted-authorities": lambda u: "http://u.v@a.b.c/" * u,
+    "dotted-name": lambda u: "a." * u + "b",
+}
+
+
+@pytest.mark.parametrize("kind", DEFANGED_SPANS)
+def test_defanging_one_span_is_linear_in_its_length(kind, monkeypatch):
+    """_defanged's own steps, counted, not timed: each doubling of a span at
+    most multiplies them by 2.5. The seams are the patterns it calls
+    (defang._URL, defang._SCHEME, defang._AUTH, each a _CountingPattern) and
+    the span itself, a str whose slices count their length and whose replace
+    counts the span's. The chain test above counts a span as its length; this
+    measures that."""
+    from vhir_cli import defang
+
+    spans = [DEFANGED_SPANS[kind](u) for u in SCALING_UNITS]
+    written = [defang._defanged(s) for s in spans]
+    steps = [0]
+
+    class _Counted(str):
+        def __getitem__(self, key):
+            got = str.__getitem__(self, key)
+            steps[0] += len(got)
+            return got
+
+        def replace(self, old, new, count=-1):
+            steps[0] += len(self)
+            return str.replace(self, old, new, count)
+
+    for name in ("_URL", "_SCHEME", "_AUTH"):
+        counting = _CountingPattern(getattr(defang, name), steps)
+        monkeypatch.setattr(defang, name, counting)
+    counts = []
+    for span, expected in zip(spans, written, strict=True):
+        steps[0] = 0
+        assert defang._defanged(_Counted(span)) == expected
+        counts.append(steps[0])
+    assert max(_ratios(counts)) <= 2.5, counts
 
 
 def _walked_and_naive(text: str, ioc: str) -> tuple[list[int], list[int]]:
