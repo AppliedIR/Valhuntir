@@ -208,6 +208,10 @@ RAN = {"ts": "2026-12-10T10:00:01Z", "source": "hook-claude-code",
        "tool_use_id": "toolu_1", "audit_id": "hook-x-2", "mcp_server": "case-mcp",
        "args_sha256": "a", "output_hash": "h", "output_bytes": 2,
        "tool": "mcp__case-mcp__case_status"} | _NC  # fmt: skip
+# Codex's permission prompt line for PRE's call: no tool_use_id
+PROMPT = PRE | {"tool_use_id": "", "hook_event": "PermissionRequest"}
+PRE_B = PRE | {"tool_use_id": "call_B"}
+POST_B = POST | {"tool_use_id": "call_B", "audit_id": "hook-x-3"}
 
 
 @pytest.mark.parametrize(
@@ -225,13 +229,27 @@ RAN = {"ts": "2026-12-10T10:00:01Z", "source": "hook-claude-code",
         ([ASK, ASK, RAN], 2),
         ([ASK, RAN | {"session_id": "s2"}], 2),
         ([PRE, POST, ASK, RAN, ASK], 3),
+        ([PROMPT, PRE, POST], 1),
+        ([PRE, PROMPT, POST], 1),
+        ([PROMPT], 1),
+        ([PROMPT, PRE, POST, PRE_B | {"command": "id"}, POST_B | {"command": "id"}], 2),
+        ([PRE_B | {"command": "id"}, POST_B | {"command": "id"}, PROMPT, PRE, POST], 2),
+        ([PRE, POST, PROMPT], 2),
+        ([PRE, PROMPT, PRE_B, POST, POST_B], 2),
+        ([PROMPT, PRE, PROMPT, PRE_B, POST, POST_B], 2),
     ],
     ids=["about to run, then its result", "about to run, nothing after",
          "a result alone", "prompted, then its result", "prompted, nothing after",
          "no prompt", "prompted, a result with other input",
          "a result with another id", "two prompted, two results",
          "two prompted, one result", "a result in another session",
-         "three calls"],
+         "three calls", "Codex prompted, then about to run, then its result",
+         "Codex about to run, then prompted, then its result",
+         "Codex prompted, refused", "a prompted call, then another call",
+         "a call, then another prompted call",
+         "a call, then the same command prompted and refused",
+         "the same command twice at once, the second prompted",
+         "the same command twice at once, both prompted"],
 )  # fmt: skip
 def test_a_tool_call_counts_once_whatever_lines_it_has(tmp_path, lines, calls):
     """One per tool call: a "requested" line and the result line of the same

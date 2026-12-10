@@ -51,29 +51,34 @@ _INPUT = ("tool", "command", "path", "pattern", "glob", "url", "query", "skill",
 
 def _calls(hook_lines: list[dict]) -> int:
     """The tool calls these hook lines (in file order) are of: one per call.
-    A "requested" line (a permission prompt, or a call about to run) is the
-    same call as a later result line with its tool_use_id, or, when it has
-    none, as the next result line of its session with the same tool and
-    input; a requested line with no such result line (refused, or never
-    run) is a call of its own."""
-    count = 0
-    pending: list[dict] = []  # requested lines not yet matched
-    for e in hook_lines:
-        if e.get("event") == "requested":
-            pending.append(e)
+    Lines with the same tool_use_id in a session are one call (a call about
+    to run, then its result). A result line with no tool_use_id is a call.
+    A "requested" line with no tool_use_id (a permission prompt) joins the
+    next line of its session with the same tool and input that has a call
+    (a tool_use_id, or a result) no other such line joined; with none
+    (refused, or never run) it is a call of its own."""
+    calls: set = set()
+    joined: set = set()  # calls a prompt line joined
+    later: dict = {}  # (session, tool and input) -> calls after, nearest last
+    for n, e in reversed(list(enumerate(hook_lines))):
+        session = e.get("session_id")
+        key = (session, *(e.get(k) for k in _INPUT))
+        if e.get("tool_use_id") or e.get("event") != "requested":
+            call = (session, e.get("tool_use_id") or n)
+            calls.add(call)
+            ahead = later.setdefault(key, {})
+            ahead.pop(call, None)
+            ahead[call] = None  # now the nearest
             continue
-        count += 1
-        same = next(
-            (r for r in pending
-             if r.get("session_id") == e.get("session_id")
-             and (r["tool_use_id"] == e.get("tool_use_id")
-                  if r.get("tool_use_id")
-                  else all(r.get(k) == e.get(k) for k in _INPUT))),
-            None,
-        )  # fmt: skip
-        if same is not None:
-            pending.remove(same)
-    return count + len(pending)
+        ahead = later.get(key, {})
+        while ahead:
+            call = ahead.popitem()[0]
+            if call not in joined:
+                joined.add(call)
+                break
+        else:
+            calls.add((session, ("prompt", n)))
+    return len(calls)
 
 
 def _counts(home: Path | None = None) -> tuple[int, int, str | None]:
