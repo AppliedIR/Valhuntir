@@ -22,17 +22,40 @@ def _s(value) -> str:
     return one_line(str(value))
 
 
+def registrant(entry: dict) -> str:
+    """Who registered an evidence entry: "ai", "examiner" or "unknown".
+    registered_via says it: "mcp" for the AI's tools, "cli" for the examiner
+    at the terminal. Without it, a folder is the examiner's (the AI's have
+    always recorded "mcp"); any other entry doesn't say who registered it:
+    entries from before this release don't record who registered them."""
+    via = entry.get("registered_via")
+    if via == "mcp":
+        return "ai"
+    if via == "cli" or (via is None and entry.get("kind") == "folder"):
+        return "examiner"
+    return "unknown"
+
+
+def registered_by_text(entry: dict) -> str:
+    """Who registered an evidence entry, as shown: "AI (for <examiner>)", the
+    examiner, or "unknown (stored: <registered_by>)"."""
+    by = str(entry.get("registered_by") or "?")
+    who = registrant(entry)
+    if who == "ai":
+        return f"AI (for {by})"
+    return by if who == "examiner" else f"unknown (stored: {by})"
+
+
 def root_label(root: dict) -> str:
-    """Who registered a root: its stored label, else AI-registered or
-    examiner-registered, or a folder with its file count."""
+    """Who registered a root: its stored label, else AI-registered,
+    examiner-registered or registrant unknown, or a folder with its file
+    count."""
     if root.get("label"):
         return str(root["label"])
     if root.get("kind") == "folder":
         return f"folder ({root.get('file_count', '?')} files)"
-    return (
-        "AI-registered"
-        if root.get("registered_via") == "mcp"
-        else "examiner-registered"
+    return {"ai": "AI-registered", "examiner": "examiner-registered"}.get(
+        registrant(root), "registrant unknown"
     )
 
 

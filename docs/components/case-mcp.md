@@ -54,7 +54,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#case-mcp).
 ## Security controls
 
 - The tool descriptions for `case_init`, `case_activate`, `import_bundle` and `backup_case` tell the AI to confirm with the examiner before calling them.
-- Evidence registered through case-mcp is marked as registered by the AI. A file the case's own tools made, under `extractions/` or recorded as a run's output, is refused as an original, except the output of a live acquisition, which registers labelled with the run that acquired it.
+- Evidence registered through case-mcp is marked as registered by the AI (`registered_via` is `mcp`; `vhir evidence register` records `cli`, the examiner). A file the case's own tools made, under `extractions/` or recorded as a run's output, is refused as an original, except the output of a live acquisition, which registers labelled with the run that acquired it.
 - `import_bundle` reads bundles only from inside the case folder or `/tmp`, and merges under the case lock. Approved and rejected items are kept, and an item recorded in this case is never replaced.
 - `log_external_action` entries are recorded as declared by the AI, never upgraded to the strength of a hook entry.
 - `case_status` and `export_bundle` mark approved items whose approval doesn't verify.

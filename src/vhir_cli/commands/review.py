@@ -46,7 +46,7 @@ from vhir_cli.ioc_groups import (
     record_status,
 )
 from vhir_cli.ioc_scope import SCOPE_NOTES, scope_iocs
-from vhir_cli.provenance_view import finding_lines, grade_label
+from vhir_cli.provenance_view import finding_lines, grade_label, registered_by_text
 
 _EM_DASH = "\u2014"
 
@@ -557,7 +557,7 @@ def _show_evidence(case_dir: Path) -> None:
         print(f"    SHA256: {_hash_shown(case_dir, raw)}")
         print(f"    Description: {indent_lines(raw.get('description', ''), ' ' * 17)}")
         print(
-            f"    Registered: {e.get('registered_at', '?')} by {e.get('registered_by', '?')}"
+            f"    Registered: {e.get('registered_at', '?')} by {registered_by_text(e)}"
         )
 
     # Show access log if exists

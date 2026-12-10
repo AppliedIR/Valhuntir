@@ -32,6 +32,7 @@ from vhir_cli.approval_auth import require_tty_confirmation
 from vhir_cli.case_io import CaseError, case_lines, get_case_dir, read_regular
 from vhir_cli.display import display_safe
 from vhir_cli.display import lines as indent_lines
+from vhir_cli.provenance_view import registered_by_text
 
 _MODE_FILE_LOCKED = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH  # 444
 _MODE_DIR_LOCKED = (
@@ -174,6 +175,8 @@ def register_evidence_data(
         force_reregister: Allow re-registering a file whose hash changed.
         registered_via: "mcp" when the AI registered it (case-mcp passes it);
             host names from such a file are the AI's, never artifact evidence.
+            "cli" when the examiner registered it at the terminal (the CLI
+            passes it).
         folder_hasher: for a folder, (case_dir, paths) -> (hashes, job_id).
             Defaults to hashing every file now; case-mcp passes one that hashes
             large files in the background, and a job id means nothing is
@@ -1035,6 +1038,7 @@ def cmd_register_evidence(args, identity: dict) -> None:
             examiner=identity.get("examiner", identity.get("analyst", "")),
             description=args.description,
             force_reregister=force,
+            registered_via="cli",
         )
     # each can carry a path or a record from the case: its controls shown as
     # "?", a line break in it starts an indented line
@@ -1152,18 +1156,19 @@ def cmd_list_evidence(args, identity: dict) -> None:
         print("No evidence files registered.")
         return
 
-    print(f"{'#':<4} {'SHA256':<20} {'Registered By':<15} Path")
-    print("-" * 80)
-    for i, raw in enumerate(files, 1):
-        entry = display_safe(raw)  # for printing inline
+    shown = [display_safe(raw) for raw in files]  # for printing inline
+    by_texts = [registered_by_text(entry) for entry in shown]
+    width = max(15, *map(len, by_texts))
+    print(f"{'#':<4} {'SHA256':<20} {'Registered By':<{width}} Path")
+    print("-" * (width + 65))
+    for i, (raw, entry, by) in enumerate(zip(files, shown, by_texts, strict=True), 1):
         state = raw.get("hash_status")  # recorded pending: no hash yet
         if state:
             sha = "ERROR" if state == "ERROR" else "hashing"
         else:
             sha = entry.get("sha256", "?")[:16] + "..."
-        by = entry.get("registered_by", "?")
         path = entry.get("path", "?")
-        print(f"{i:<4} {sha:<20} {by:<15} {path}")
+        print(f"{i:<4} {sha:<20} {by:<{width}} {path}")
         if entry.get("description"):
             print(f"     Description: {indent_lines(raw['description'], ' ' * 18)}")
         if state and entry.get("error"):

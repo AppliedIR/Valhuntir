@@ -310,7 +310,8 @@ def test_a_root_s_label_comes_from_how_it_was_registered():
     from vhir_cli.provenance_view import root_label
 
     assert root_label({"path": "/e", "registered_via": "mcp"}) == "AI-registered"
-    assert root_label({"path": "/e"}) == "examiner-registered"
+    assert root_label({"path": "/e", "registered_via": "cli"}) == "examiner-registered"
+    assert root_label({"path": "/e"}) == "registrant unknown"
     assert (
         root_label({"path": "/e", "kind": "folder", "file_count": 3})
         == "folder (3 files)"

@@ -237,11 +237,13 @@ vhir evidence register /path/to/disk.E01 --description "Workstation image"
 
 ### `vhir evidence list`
 
-List registered evidence files with hashes.
+List registered evidence files with hashes, and who registered each one.
 
 ```bash
 vhir evidence list
 ```
+
+Registered By shows the examiner for a file registered with `vhir evidence register`, and `AI (for <examiner>)` for one the AI registered through case-mcp. A file shows `unknown (stored: <examiner>)` when its entry doesn't say who registered it: entries from before this release don't record who registered them, except folders. Each entry records this as `registered_via` in `evidence.json`: `cli` for the examiner, `mcp` for the AI.
 
 ### `vhir evidence verify`
 
