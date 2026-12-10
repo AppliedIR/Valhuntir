@@ -48,7 +48,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#opensearch-mcp).
 
 - Docker, for OpenSearch; the project's README recommends 8 GB of RAM or more.
 - The [gateway](gateway.md), with windows-triage and threatintel-mcp, for enrichment. It runs the Zimmerman tools itself, with `dotnet`; [wintools-mcp](wintools-mcp.md) runs Windows Timeline (WxTCmd), and is tried first for Prefetch and SRUM, with Plaso as the fallback.
-- Programs it runs when present: Hayabusa, Volatility 3, Plaso (`log2timeline.py`, `psort.py`), 7z, `ewfmount` and `qemu-nbd`.
+- Programs it runs when present: Hayabusa, Volatility 3, plaso (`log2timeline.py`, `psort.py`) and 7z. For disk images: qemu-utils (`qemu-nbd`, `qemu-img`), sleuthkit (`mmls`, `tsk_recover`) and ewf-tools (`ewfmount`). A dry run of an image lists any it needs that aren't installed.
 - sift-common, opensearch-py, evtx, regipy, defusedxml, python-dateutil, PyYAML and the `mcp` Python SDK.
 
 ## Configuration
