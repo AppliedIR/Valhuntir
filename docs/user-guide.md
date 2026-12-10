@@ -309,7 +309,7 @@ Live threat intelligence from your configured OpenCTI instance, and MISP if conf
 
 ### Malware Analysis (remnux-mcp)
 
-When connected to a REMnux VM, ask the LLM to upload and analyze suspicious files. For example: "Upload this binary to REMnux and analyze it" or "Extract IOCs from the suspect executable." Analysis depth tiers: `quick` (initial triage), `standard` (default), `deep` (known-malicious or evasive).
+When connected to a REMnux VM, ask the LLM to upload and analyze suspicious files. For example: "Upload this binary to REMnux and analyze it" or "Extract IOCs from the suspect executable." Analysis depth tiers: `quick` (initial triage), `standard` (default), `deep` (known-malicious or evasive). On the REMnux VM, create the samples folder `/home/remnux/files/samples` (remnux-mcp's default) before first use.
 
 ## Recording Findings
 

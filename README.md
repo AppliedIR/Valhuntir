@@ -55,7 +55,7 @@ Without OpenSearch, steps 3-6 are replaced by the LLM doing direct tool executio
 | **Valhuntir Lite** (deprecated; removed in 0.7.0) | Stdio MCPs only, no gateway | 8 GB | 16 GB | 30 GB + evidence/extractions | No OpenSearch. Direct MCP from LLM client. |
 | **OpenSearch (remote)** | Dedicated indexing host | 12 GB | 16 GB | 100 GB + indices | Alternative to co-located. Connects via HTTPS. |
 | **wintools-mcp** | Windows forensic tools | 8 GB | 16 GB | 60 GB | Separate Windows VM to run Windows-only tools. |
-| **REMnux** | Malware analysis | 4 GB | 8 GB | 100 GB | Optional. Separate VM. [Docs](https://docs.remnux.org). |
+| **REMnux** | Malware analysis | 4 GB | 8 GB | 100 GB | Optional. Separate VM. Before first use, create the samples folder `/home/remnux/files/samples` (remnux-mcp's default). [Docs](https://docs.remnux.org). |
 | **OpenCTI** | Threat intelligence | 16 GB | 32 GB | 50 GB SSD | Optional. Separate host. [Docs](https://docs.opencti.io). |
 
 These figures are guidance; the database download stops when free disk space is short, and changes nothing.
