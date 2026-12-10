@@ -151,6 +151,38 @@ def test_a_wait_that_runs_out_is_a_named_install_failure(box, capsys, partial):
     assert [a[:2] for a, _ in box.calls] == [["sudo", "apt-get"]]
 
 
+UNMET = [
+    "Reading package lists...",
+    "Building dependency tree...",
+    "Some packages could not be installed.",
+    "The following packages have unmet dependencies:",
+    " samba : Depends: samba-common (= 2:4.19.5) but 2:4.19.4 is to be installed",
+    "         Depends: python3-samba (= 2:4.19.5) but it is not going to be installed",
+    " samba-common-bin : Depends: libwbclient0 (= 2:4.19.5)",
+]
+BROKEN = "E: Unable to correct problems, you have held broken packages."
+
+
+@pytest.mark.parametrize("kind", ["failed", "timed out"])
+def test_apts_stdout_and_stderr_both_show_stdout_first(box, capsys, kind):
+    # apt prints the unmet dependencies on stdout and its E: line on stderr
+    stdout, stderr = "\n".join(UNMET).encode(), f"{BROKEN}\n".encode()
+    if kind == "failed":
+        box.apt["answer"] = lambda argv: subprocess.CalledProcessError(
+            100, argv, output=stdout, stderr=stderr
+        )
+    else:
+        box.apt["answer"] = lambda argv: subprocess.TimeoutExpired(
+            argv, LOCK_WAIT + 600, output=stdout, stderr=stderr
+        )
+    _out, err = _join_code(capsys)
+    shown = [ln.strip() for ln in err.splitlines()]
+    assert UNMET[-1].strip() in shown and BROKEN in shown, err
+    assert shown.index(UNMET[-1].strip()) < shown.index(BROKEN)
+    # each stream's tail is bounded as before: its last 5 lines
+    assert UNMET[2] in shown and UNMET[1] not in shown, err
+
+
 def test_vhir_has_one_apt_call_and_it_waits_for_the_lock():
     src = REPO / "src"
     found = [
