@@ -4805,29 +4805,42 @@ def _ensure_mcp_path(url: str) -> str:
 
 
 def _test_remnux_connection(base_url: str, token: str) -> None:
-    """Test REMnux connectivity and token validity.
-
-    A 401/403 means bad token.  Any other response (200, 400, 405)
-    means the server is reachable and the token is accepted.
-    """
+    """Test REMnux connectivity and token validity, with an MCP initialize
+    request as an MCP client sends it. A 2xx answer: connected. The token is
+    wrong only when the server says so (401 with "invalid_token"); any other
+    answer is reachable, with the token not verified."""
     import urllib.request
 
     url = f"{base_url.rstrip('/')}/mcp"
-    req = urllib.request.Request(url, method="POST", data=b"{}")
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "vhir", "version": __version__},
+        },
+    }
+    req = urllib.request.Request(url, method="POST", data=json.dumps(body).encode())
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
     try:
         with urllib.request.urlopen(req, timeout=5):
             pass
         print(f"  REMnux: connected to {base_url}")
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
+        said = str(e.headers.get("WWW-Authenticate", "") if e.headers else "")
+        with contextlib.suppress(OSError, ValueError):
+            said += e.read(4096).decode("utf-8", "replace")
+        if e.code == 401 and "invalid_token" in said:
             print(
-                f"  WARNING: REMnux returned {e.code} — token may be incorrect",
+                f"  WARNING: REMnux says the token is wrong ({e.code} invalid_token)",
                 file=sys.stderr,
             )
         else:
-            print(f"  REMnux: reachable ({e.code})")
+            print(f"  REMnux: reachable; couldn't verify the token ({e.code})")
     except OSError as e:
         print(f"  WARNING: Cannot reach REMnux at {base_url}: {e}", file=sys.stderr)
 
