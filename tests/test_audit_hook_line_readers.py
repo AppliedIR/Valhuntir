@@ -247,6 +247,14 @@ def _unrecorded(source, tool, active, kind="case_gone"):
         "active_case": active}  # fmt: skip
 
 
+def _no_case_lines(home, *lines):
+    """The servers' lines for calls no case recorded, in the no-case log."""
+    logs = home / ".vhir" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "no-case-audit.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in lines)
+
+
 def test_calls_a_server_refused_or_could_not_record_are_not_client_side_only(
     tmp_path, _home, monkeypatch, capsys
 ):
@@ -260,7 +268,7 @@ def test_calls_a_server_refused_or_could_not_record_are_not_client_side_only(
         _mcp_hook(2, "case-mcp", "case_activate"),
         _mcp_hook(3, "case-mcp", "log_reasoning"),
     ], {})  # fmt: skip
-    _lookups(
+    _no_case_lines(
         _home,
         _unrecorded("report-mcp", "generate_report", "INC-2"),
         _unrecorded("case-mcp", "case_activate", "INC-2"),
@@ -290,9 +298,18 @@ def test_only_a_no_case_line_with_a_kind_made_in_this_case_is_not_recorded(
     tmp_path, _home, line
 ):
     case = _trail(tmp_path, [_mcp_hook(1, "report-mcp", "generate_report")], {})
-    _lookups(_home, line)
+    _no_case_lines(_home, line)
     s = audit_cmd.audit_summary_data(case)
     assert s["not_recorded_entries"] == 0, s
+
+
+def test_a_not_recorded_line_counts_only_from_the_no_case_log(tmp_path, _home):
+    """The servers' no-case lines are read from no-case-audit.jsonl only: the
+    same line in lookups.jsonl is no match, and the call is client-side only."""
+    case = _trail(tmp_path, [_mcp_hook(1, "report-mcp", "generate_report")], {})
+    _lookups(_home, _unrecorded("report-mcp", "generate_report", "INC-2"))
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["not_recorded_entries"], s["client_only_entries"]) == (0, 1), s
 
 
 def test_lookups_beyond_the_servers_lookup_lines_are_client_side_only(tmp_path, _home):
