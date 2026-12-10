@@ -67,6 +67,19 @@ def _print_sift_tools_warning() -> None:
         human_steps.add(step)
 
 
+def _print_claude_code_controls() -> None:
+    """Print Claude Code's controls block as installed now (the block vhir
+    update and vhir setup client print), on a box set up for Claude Code."""
+    from vhir_cli.commands.client_setup import _is_sift
+    from vhir_cli.commands.codex_controls import installed_clients
+    from vhir_cli.controls import CLAUDE, print_block
+
+    if CLAUDE not in installed_clients():
+        return
+    print("\n  Claude Code controls:")
+    print_block(CLAUDE, sift=_is_sift())
+
+
 def _print_codex_controls() -> None:
     """Print Codex's managed-layer state, on a box set up for Codex."""
     from vhir_cli.commands.codex_controls import state_lines
@@ -127,6 +140,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             "OpenSearch snapshots and the gateway aren't checked from here. "
             "The MCP tools in this session are the gateway check."
         )
+        _print_claude_code_controls()
         _print_codex_controls()
         if sift_tools:
             _print_sift_tools_warning()
@@ -263,7 +277,8 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
     elif bwrap and socat:
         print("    socat: OK")
 
-    # --- Codex's managed layer (a box set up for Codex) ---
+    # --- Each client's controls (a box set up for that client) ---
+    _print_claude_code_controls()
     _print_codex_controls()
 
     # --- OpenSearch snapshots: what vhir backup needs to save the indices ---
