@@ -909,7 +909,20 @@ switch ($clientType) {
             mcpServers = $lcServers
             interface = @{ mcpServers = @{ create = $false } }
         }
-        if ($gatewayAllowed) { $librechatConfig.mcpSettings = @{ allowedAddresses = @($gatewayAddress) } }
+        # allowedAddresses: the gateway's entry, then each internet MCP's host and
+        # port, the scheme's when the URL has none (LibreChat reaches only a listed
+        # host through a proxy), each also named for allowedDomains, as vhir setup
+        # client does
+        $lcAllowed = @()
+        if ($gatewayAllowed) { $lcAllowed += $gatewayAddress }
+        foreach ($lcName in @('zeltser-ir-writing', 'microsoft-learn')) {
+            if (-not $lcServers.ContainsKey($lcName)) { continue }
+            $lcUri = [System.Uri]$lcServers[$lcName].url
+            $lcRemote = "$($lcUri.Host.ToLowerInvariant()):$($lcUri.Port)"
+            $lcAllowed += $lcRemote
+            [Console]::Error.WriteLine("If LibreChat's allowedDomains is set, add $lcRemote to it by hand")
+        }
+        if ($lcAllowed.Count) { $librechatConfig.mcpSettings = @{ allowedAddresses = @($lcAllowed) } }
         try { Protect-OwnerOnly $configPath } catch {  # it holds the gateway token
             Write-Warn "Could not make $configPath only yours: $($_.Exception.Message). NOT written."
             break

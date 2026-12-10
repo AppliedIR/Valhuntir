@@ -1156,6 +1156,10 @@ case "$CLIENT" in
         lc_json_text "$GW_GATEWAY"
         GW_TO="\"$GW_JSON/"
         GW_ENTRIES=""
+        # each internet MCP listed, name=host:port: its host and port, the
+        # scheme's when the URL has none, as vhir setup client lists it
+        LC_REMOTE=""
+        LC_REMOTE_RE='"(zeltser-ir-writing|microsoft-learn)": \{[^}]*"url": "([a-z]+)://([^/:"]+)(:([0-9]+))?[/"]'
         GW_ITEM=""
         GW_DEPTH=0
         GW_QUOTED=no
@@ -1168,6 +1172,14 @@ case "$CLIENT" in
                 if [[ "$GW_ITEM" == *"$GW_FROM"* ]]; then  # a gateway server
                     if [[ -n "$GW_WHY" ]]; then GW_ITEM=""; fi
                     GW_ITEM=${GW_ITEM//"$GW_FROM"/"$GW_TO"}
+                elif [[ "$GW_ITEM" =~ $LC_REMOTE_RE ]]; then  # an internet MCP
+                    LC_PORT=${BASH_REMATCH[5]}
+                    if [[ -z "$LC_PORT" ]]; then
+                        LC_PORT=443
+                        if [[ "${BASH_REMATCH[2]}" == http ]]; then LC_PORT=80; fi
+                    fi
+                    LC_HOST=$(printf '%s' "${BASH_REMATCH[3]}" | tr '[:upper:]' '[:lower:]')
+                    LC_REMOTE="$LC_REMOTE ${BASH_REMATCH[1]}=$LC_HOST:$LC_PORT"
                 fi
                 if [[ -n "${GW_ITEM//[[:space:]]/}" ]]; then
                     GW_ENTRIES="${GW_ENTRIES:+$GW_ENTRIES,}$GW_ITEM"
@@ -1191,10 +1203,22 @@ case "$CLIENT" in
                 GW_DEPTH=$(( GW_DEPTH - 1 ))
             fi
         done
+        # allowedAddresses: the gateway's entry, then each internet MCP's (LibreChat
+        # reaches only a listed host through a proxy), each also named for
+        # allowedDomains, as vhir setup client does
+        LC_ALLOWED=""
+        if [[ "$GW_ALLOWED" == yes ]]; then LC_ALLOWED="\"$GW_ADDRESS\""; fi
+        for LC_NAME in zeltser-ir-writing microsoft-learn; do
+            for LC_PAIR in $LC_REMOTE; do
+                if [[ "${LC_PAIR%%=*}" != "$LC_NAME" ]]; then continue; fi
+                LC_ALLOWED="${LC_ALLOWED:+$LC_ALLOWED, }\"${LC_PAIR#*=}\""
+                echo "If LibreChat's allowedDomains is set, add ${LC_PAIR#*=} to it by hand" >&2
+            done
+        done
         GW_SETTINGS=""
-        if [[ "$GW_ALLOWED" == yes ]]; then
+        if [[ -n "$LC_ALLOWED" ]]; then
             GW_SETTINGS=",
-  \"mcpSettings\": {\"allowedAddresses\": [\"$GW_ADDRESS\"]}"
+  \"mcpSettings\": {\"allowedAddresses\": [$LC_ALLOWED]}"
         fi
         # interface.mcpServers.create false, as vhir setup client writes it:
         # users can't add their own MCP servers

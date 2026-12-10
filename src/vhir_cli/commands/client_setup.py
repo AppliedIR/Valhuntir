@@ -4275,6 +4275,21 @@ def _librechat_entry(parts: dict, addresses: list[str]) -> list[str]:
     return notes
 
 
+def _librechat_remote(url: str) -> str:
+    """An internet MCP's allowedAddresses entry: its host and port, the scheme's
+    when the URL has none. LibreChat sends a request through a proxy only to an
+    IP literal or a host listed with its port (packages/api/src/mcp/connection.ts
+    :857-:877, the port from getUrlPort :556-:562, an entry host:port as
+    allowedAddresses.ts :71-:95 reads it, at LibreChat v0.8.6, 566e20b6; v0.8.9:
+    connection.ts :979-:999, allowedAddresses.ts :80-:104), and v0.8.6's schema
+    takes a hostname entry (config.ts :144-:173)."""
+    from urllib.parse import urlsplit
+
+    u = urlsplit(url)
+    port = u.port or (80 if u.scheme == "http" else 443)
+    return f"{u.hostname}:{port}"
+
+
 def _yaml_quoted(text: str) -> str:
     """`text` as a YAML double-quoted scalar: "\\" and '"' escaped, as JSON
     escapes them, so a URL with either is read back exactly."""
@@ -4284,7 +4299,7 @@ def _yaml_quoted(text: str) -> str:
 def _write_librechat_yaml(path: Path, servers: dict) -> None:
     """Write LibreChat mcpServers YAML snippet with model settings."""
     lines = ["# Valhuntir MCP servers — merge into your librechat.yaml", "mcpServers:"]
-    addresses: list[str] = []  # host:port of each Valhuntir server (not internet)
+    addresses: list[str] = []  # host:port of each server LibreChat reaches
     said: list[str] = []  # each line for the examiner, on stderr once
     for name, info in servers.items():
         if "url" not in info:  # stdio entries aren't for LibreChat
@@ -4334,13 +4349,24 @@ def _write_librechat_yaml(path: Path, servers: dict) -> None:
         lines.append("    serverInstructions: true")
     if lines[-1] == "mcpServers:":  # no server written: an empty mapping, not null
         lines[-1] = "mcpServers: {}"
+    # each internet MCP listed: its host:port, after the gateway's
+    for name in _INTERNET_MCPS:
+        if "url" not in servers.get(name, {}):
+            continue
+        address = _librechat_remote(servers[name]["url"])
+        if address not in addresses:
+            addresses.append(address)
+        note = LIBRECHAT_DOMAINS.format(address=address)
+        if note not in said:
+            said.append(note)
+            print(note, file=sys.stderr)
 
-    # LibreChat blocks private addresses by default. allowedAddresses opens
-    # just these; allowedDomains would be a whitelist that blocks the
-    # internet MCPs listed above.
+    # LibreChat blocks private addresses by default, and through a proxy reaches
+    # only a listed host. allowedAddresses opens just these; allowedDomains
+    # would be a whitelist that blocks every server not in it.
     if addresses:
         lines.append("")
-        lines.append("# Required: LibreChat blocks private addresses by default")
+        lines.append("# Required: the addresses LibreChat reaches these servers at")
         lines.append("mcpSettings:")
         lines.append("  allowedAddresses:")
         lines.extend(f'    - "{a}"' for a in addresses)

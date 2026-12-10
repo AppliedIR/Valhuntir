@@ -479,9 +479,10 @@ class TestCmdSetupClient:
     def test_librechat_allows_only_valhuntir_s_private_addresses_and_no_user_servers(
         self, tmp_path, monkeypatch, capsys
     ):
-        """allowedAddresses opens the gateway and wintools (host:port) and
-        leaves the internet MCPs reachable; allowedDomains, a whitelist,
-        blocked them. Users can't add their own MCP servers."""
+        """allowedAddresses opens the gateway and wintools (host:port), then
+        lists each internet MCP's host:port, which LibreChat needs to reach it
+        through a proxy; allowedDomains, a whitelist, isn't written. Users
+        can't add their own MCP servers."""
         import yaml
 
         monkeypatch.chdir(tmp_path)
@@ -493,13 +494,37 @@ class TestCmdSetupClient:
         cmd_setup_client(args, {"examiner": "testuser"})
         doc = yaml.safe_load((tmp_path / "librechat_mcp.yaml").read_text())
         assert doc["mcpSettings"] == {
-            "allowedAddresses": ["127.0.0.1:9", "192.168.1.20:4624"]
+            "allowedAddresses": [
+                "127.0.0.1:9",
+                "192.168.1.20:4624",
+                "website-mcp.zeltser.com:443",
+                "learn.microsoft.com:443",
+            ]
         }
+        assert "allowedDomains" not in doc["mcpSettings"]
         assert doc["interface"] == {"mcpServers": {"create": False}}
         assert doc["modelSpecs"]["list"][0]["label"] == "Valhuntir Investigation"
         assert all(e["requiresOAuth"] is False for e in doc["mcpServers"].values())
         assert "zeltser-ir-writing" in doc["mcpServers"]
         assert "Admin Panel" in capsys.readouterr().out
+
+    def test_librechat_lists_no_entry_for_an_internet_mcp_it_leaves_out(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        import yaml
+
+        monkeypatch.chdir(tmp_path)
+        self._isolate_home(monkeypatch, tmp_path)
+        args = self._make_args(client="librechat", no_mslearn=True)
+        cmd_setup_client(args, {"examiner": "testuser"})
+        doc = yaml.safe_load((tmp_path / "librechat_mcp.yaml").read_text())
+        assert "microsoft-learn" not in doc["mcpServers"]
+        assert doc["mcpSettings"] == {
+            "allowedAddresses": ["127.0.0.1:9", "website-mcp.zeltser.com:443"]
+        }
+        err = capsys.readouterr().err
+        assert "add website-mcp.zeltser.com:443 to it by hand" in err
+        assert "learn.microsoft.com" not in err
 
     @pytest.mark.parametrize(
         "sift, said",

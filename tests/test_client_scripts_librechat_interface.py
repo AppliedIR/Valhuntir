@@ -68,6 +68,18 @@ ALLOWED = {
 }
 GATEWAYS = {**PUBLIC, **ALLOWED}
 ZELTSER = "https://website-mcp.zeltser.com/mcp"
+MSLEARN = "https://learn.microsoft.com/api/mcp"
+INTERNET = {"zeltser-ir-writing": ZELTSER, "microsoft-learn": MSLEARN}
+# Each internet MCP's allowedAddresses entry: its host and its scheme's port.
+# LibreChat sends a request through a proxy only to an IP literal or a host
+# listed with its port (packages/api/src/mcp/connection.ts :857-:877, the port
+# from getUrlPort :556-:562; an entry is host:port, allowedAddresses.ts
+# :71-:95; v0.8.6's schema takes a hostname entry, config.ts :144-:173; the same
+# at v0.8.9, connection.ts :979-:999, allowedAddresses.ts :80-:104)
+REMOTE = {
+    "zeltser-ir-writing": "website-mcp.zeltser.com:443",
+    "microsoft-learn": "learn.microsoft.com:443",
+}
 STUBS = "ok(){ :; }\ninfo(){ :; }\n"
 PWSH = shutil.which("pwsh")
 WRITERS = ["python", *SCRIPTS, "pwsh"]
@@ -352,9 +364,20 @@ READ.update(
 )
 
 
-def _python_doc(tmp_path: Path, gateway: str, internet: bool = True) -> dict:
-    """librechat_mcp.yaml as the Python writer writes it for `gateway`, with an
-    internet MCP listed unless `internet` is False; a writer that raises gives
+ONE = ("zeltser-ir-writing",)  # the internet MCPs a run lists unless told
+
+
+def _gateway_only(settings: dict | None) -> dict | None:
+    """mcpSettings without the internet MCPs' entries; None when none is left."""
+    if settings is None:
+        return None
+    left = [a for a in settings["allowedAddresses"] if a not in REMOTE.values()]
+    return {"allowedAddresses": left} if left else None
+
+
+def _python_doc(tmp_path: Path, gateway: str, internet: tuple = ONE) -> dict:
+    """librechat_mcp.yaml as the Python writer writes it for `gateway`, with the
+    internet MCPs named in `internet` listed; a writer that raises gives
     {"raised": ...}, which no row takes for a file."""
     path = tmp_path / "python" / "librechat_mcp.yaml"
     path.parent.mkdir(exist_ok=True)
@@ -364,8 +387,8 @@ def _python_doc(tmp_path: Path, gateway: str, internet: bool = True) -> dict:
             "url": f"{gateway}/mcp/forensic-mcp",
         },
     }
-    if internet:
-        servers["zeltser-ir-writing"] = {"type": "streamable-http", "url": ZELTSER}
+    for name in internet:
+        servers[name] = {"type": "streamable-http", "url": INTERNET[name]}
     try:
         _write_librechat_yaml(path, servers)
     except Exception as err:
@@ -409,7 +432,7 @@ def _mcp_json_block(script: str) -> str:
 
 
 def _python_run(
-    tmp_path: Path, gateway: str, internet: bool = True
+    tmp_path: Path, gateway: str, internet: tuple = ONE
 ) -> tuple[dict, str]:
     """The Python writer's file for `gateway`, and what it printed on stderr."""
     err = io.StringIO()
@@ -426,11 +449,11 @@ def _script_doc(tmp_path: Path, script: str, gateway: str) -> tuple[dict, str]:
 
 
 def _script_run(
-    tmp_path: Path, script: str, gateway: str, internet: bool = True
+    tmp_path: Path, script: str, gateway: str, internet: tuple = ONE
 ) -> tuple[dict, str, str]:
-    """Run the script's librechat block for `gateway`, with an internet MCP
-    listed unless `internet` is False; the file it writes, loaded and as text,
-    and what the block printed on stderr."""
+    """Run the script's librechat block for `gateway`, with the internet MCPs
+    named in `internet` listed; the file it writes, loaded and as text, and
+    what the block printed on stderr."""
     # the entries as the script builds them, with its own build_mcp_entry_noauth
     text = (REPO / script).read_text()
     entries = (
@@ -439,10 +462,10 @@ def _script_run(
         + 'MCP_ENTRIES="$(build_mcp_entry_noauth forensic-mcp'
         + ' "$GATEWAY_URL/mcp/forensic-mcp")"\n'
     )
-    if internet:
+    for name in internet:
         entries += (
             'MCP_ENTRIES="$MCP_ENTRIES,\n'
-            '$(build_mcp_entry_noauth zeltser-ir-writing "$ZELTSER")"\n'
+            f'$(build_mcp_entry_noauth {name} "{INTERNET[name]}")"\n'
         )
     # the display helper and the owner-only helper the block uses
     shown = _function(text, "vhir_shown() {") + _function(text, "owner_only() {")
@@ -495,7 +518,7 @@ def test_the_python_writer_allows_a_gateway_in_librechat_s_ranges(tmp_path, gate
     u = urlparse(gateway)
     port = u.port or 443
     host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
-    settings = _python_doc(tmp_path, gateway).get("mcpSettings")
+    settings = _gateway_only(_python_doc(tmp_path, gateway).get("mcpSettings"))
     assert settings == {"allowedAddresses": [f"{host}:{port}"]}, settings
 
 
@@ -506,7 +529,8 @@ def test_the_python_writer_gives_a_public_ip_gateway_no_allowed_address(
     tmp_path, gateway
 ):
     doc = _python_doc(tmp_path, gateway)
-    assert "mcpSettings" not in doc and "raised" not in doc, doc
+    assert "raised" not in doc, doc
+    assert _gateway_only(doc.get("mcpSettings")) is None, doc
 
 
 @pytest.mark.parametrize("gateway", list(PUBLIC.values()), ids=list(PUBLIC))
@@ -515,7 +539,7 @@ def test_the_librechat_file_gives_a_public_ip_gateway_no_allowed_address(
     tmp_path, script, gateway
 ):
     doc, _ = _script_doc(tmp_path, script, gateway)
-    assert "mcpSettings" not in doc, doc
+    assert _gateway_only(doc.get("mcpSettings")) is None, doc
 
 
 def _ps1(value) -> str:
@@ -563,11 +587,13 @@ def test_the_windows_librechat_file_allows_the_gateway_as_the_python_writer_does
     assert list(settings) == ["allowedAddresses"], settings
     for gateway in PUBLIC.values():
         python = _python_doc(tmp_path, gateway)
-        assert "mcpSettings" not in python and "raised" not in python, python
+        assert "raised" not in python, python
+        assert _gateway_only(python.get("mcpSettings")) is None, python
     block, doc = _windows()
     var = re.search(r"(\$\w+) \| ConvertTo-Json", block)[1]
-    want = f"{var}.mcpSettings = @{{ allowedAddresses = @($gatewayAddress) }}"
-    assert f"if ($gatewayAllowed) {{ {want} }}" in block, block
+    assert "if ($gatewayAllowed) { $lcAllowed += $gatewayAddress }" in block, block
+    want = f"{var}.mcpSettings = @{{ allowedAddresses = @($lcAllowed) }}"
+    assert f"if ($lcAllowed.Count) {{ {want} }}" in block, block
     table = doc.split(" if ($gatewayAllowed)")[0]  # the hashtable literal alone
     assert "mcpSettings" not in table, doc  # only when allowed
     for line in (
@@ -634,10 +660,10 @@ def test_each_writer_has_no_character_outside_ascii_but_the_named_ones(path):
     assert {c for c in text if not c.isascii()} <= OUTSIDE_ASCII[path]
 
 
-def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
+def _pwsh_run(tmp_path: Path, gateway: str, internet: tuple = ONE) -> tuple[dict, str]:
     """The Windows block's own lines, from its first text constant to the
-    hashtable it writes, run under pwsh for `gateway`: the document, and its
-    stderr."""
+    hashtable it writes, run under pwsh for `gateway`, with the internet MCPs
+    named in `internet` listed: the document, and its stderr."""
     text = (REPO / "setup-client-windows.ps1").read_text()
     start = '$lcFloor = "'
     # up to the file's write, which starts by making the file only the user's
@@ -652,6 +678,11 @@ def _pwsh_run(tmp_path: Path, gateway: str) -> tuple[dict, str]:
         "$mcpServers = @{ 'forensic-mcp' = @{ type = 'streamable-http';"
         ' url = "$gatewayUrl/mcp/forensic-mcp" } }\n'
     )
+    for name in internet:  # as the script adds them, after the gateway's
+        head += (
+            f"$mcpServers['{name}'] = @{{ type = 'streamable-http';"
+            f" url = '{INTERNET[name]}' }}\n"
+        )
     script.write_text(head + block + "\n$librechatConfig | ConvertTo-Json -Depth 5\n")
     r = subprocess.run(
         [PWSH, "-NoProfile", "-NonInteractive", "-File", str(script)],
@@ -685,11 +716,10 @@ def test_the_windows_librechat_block_run_by_pwsh_allows_what_the_python_writer_d
 
 
 def _run(
-    tmp_path: Path, writer: str, gateway: str, internet: bool = True
+    tmp_path: Path, writer: str, gateway: str, internet: tuple = ONE
 ) -> tuple[dict, str]:
-    """One writer's LibreChat file for `gateway`, and what it printed on stderr.
-    The pwsh run lists no internet MCP either way: its servers are set before
-    the block it runs."""
+    """One writer's LibreChat file for `gateway`, with the internet MCPs named
+    in `internet` listed, and what it printed on stderr."""
     if writer == "python":
         doc, err = _python_run(tmp_path, gateway, internet)
         assert "raised" not in doc, doc
@@ -697,7 +727,7 @@ def _run(
     if writer == "pwsh":
         if PWSH is None:
             pytest.skip("pwsh is not installed")
-        return _pwsh_run(tmp_path, gateway)
+        return _pwsh_run(tmp_path, gateway, internet)
     doc, _, err = _script_run(tmp_path, writer, gateway, internet)
     return doc, err
 
@@ -708,7 +738,7 @@ def test_every_server_dropped_and_no_internet_mcp_leaves_an_empty_server_map(
 ):
     """A gateway LibreChat can't use, and no internet MCP: the file still parses,
     and mcpServers is an empty mapping, not null, which LibreChat won't load."""
-    doc, _ = _run(tmp_path, writer, SPELLINGS["port past 65535"][0], internet=False)
+    doc, _ = _run(tmp_path, writer, SPELLINGS["port past 65535"][0], internet=())
     assert isinstance(doc, dict), doc
     assert doc["mcpServers"] == {}, doc
 
@@ -732,7 +762,10 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
 ):
     doc, err = _run(tmp_path, writer, gateway)
     assert "unparsed" not in doc, doc  # a file LibreChat can't load fails any row
-    settings = doc.get("mcpSettings")
+    settings = _gateway_only(doc.get("mcpSettings"))  # the internet MCP's: below
+    err = "\n".join(
+        ln for ln in err.splitlines() if not any(a in ln for a in REMOTE.values())
+    )
     server = (doc.get("mcpServers") or {}).get("forensic-mcp")
     if want == "dropped":  # a URL LibreChat can't use is never written
         assert server is None, doc
@@ -775,3 +808,40 @@ def test_every_writer_does_with_a_gateway_what_librechat_s_checks_call_for(
     if settings is not None:
         address = settings["allowedAddresses"][0]
         assert domains[0] == f"{DOMAINS}{address} to it by hand", domains
+
+
+LISTS = {"none": (), "zeltser": ONE, "both": tuple(INTERNET)}
+
+
+@pytest.mark.parametrize("internet", list(LISTS.values()), ids=list(LISTS))
+@pytest.mark.parametrize("writer", WRITERS)
+def test_every_writer_allows_each_internet_mcp_it_lists(tmp_path, writer, internet):
+    """After the gateway's entry, unchanged, an entry for each internet MCP the
+    file lists, and none for one it doesn't; each also named in the line about
+    allowedDomains, which no writer touches."""
+    doc, err = _run(tmp_path, writer, GATEWAY, internet)
+    want = ["10.0.0.5:4508", *(REMOTE[n] for n in INTERNET if n in internet)]
+    assert doc["mcpSettings"] == {"allowedAddresses": want}, doc
+    assert set(doc["mcpServers"]) == {"forensic-mcp", *internet}, doc
+    domains = [ln for ln in err.splitlines() if ln.startswith(DOMAINS)]
+    assert domains == [f"{DOMAINS}{a} to it by hand" for a in want], err
+    assert "allowedDomains" not in json.dumps(doc), doc
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_internet_mcps_are_allowed_when_the_gateway_has_no_entry(tmp_path, writer):
+    """A public IP gateway gets no entry; the internet MCPs still get theirs."""
+    doc, _ = _run(tmp_path, writer, PUBLIC["public IPv4"], tuple(INTERNET))
+    assert doc["mcpSettings"] == {"allowedAddresses": list(REMOTE.values())}, doc
+
+
+@pytest.mark.parametrize("writer", WRITERS)
+def test_a_dropped_gateway_leaves_the_internet_mcps_allowed(tmp_path, writer):
+    doc, _ = _run(tmp_path, writer, SPELLINGS["port past 65535"][0], tuple(INTERNET))
+    assert set(doc["mcpServers"]) == set(INTERNET), doc
+    assert doc["mcpSettings"] == {"allowedAddresses": list(REMOTE.values())}, doc
+
+
+def test_the_internet_mcps_entries_are_the_hosts_of_their_urls():
+    for name, url in INTERNET.items():
+        assert REMOTE[name] == f"{urlparse(url).hostname}:443"
