@@ -2,7 +2,8 @@
 
 After a rebind that restarted the gateway, join-code waits for /health on one
 240 s budget (vhir_cli.gateway.wait_for_health). With no rebind to do, it
-checks /health once. A restart that failed, or a gateway that never passes,
+checks /health once, or waits on that budget while the gateway answers that
+its backends are still starting. A restart that failed, or a gateway that never passes,
 ends the run with exit 1, a reason, a fix and the line that says to run
 join-code again; no code is requested. A declined rebind and a failed
 gateway.yaml write go on to the request as before: the gateway itself is
@@ -267,6 +268,80 @@ def test_no_rebind_and_health_up_requests_the_code_at_once(
     assert len(run.posts) == 1
     assert run.prompts == [] and _restarts(run) == []
     assert len(run.done) == 1
+
+
+# --- a gateway whose backends are still starting --------------------------------
+
+STARTING = (
+    200,
+    health_stand_in.body(
+        "starting",
+        {
+            "forensic-mcp": {"status": "ok"},
+            "windows-triage": {"status": "starting"},
+            "forensic-rag": {"status": "starting"},
+        },
+    ),
+)
+STILL_STARTING = (
+    "the gateway is still starting: forensic-rag, windows-triage hadn't finished"
+    " starting"
+)
+FOREIGN = "something on port 4508 answered /health, but not as the Valhuntir gateway"
+
+
+def _starting_until(seconds):
+    def answer(h):
+        return health_stand_in.PASS if h.waited() >= seconds else STARTING
+
+    return answer
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.1"], ids=["no-rebind", "rebind"])
+def test_a_starting_gateway_is_waited_for_and_the_code_follows(
+    tmp_path, monkeypatch, capsys, host
+):
+    run = _join_code(
+        tmp_path, monkeypatch, capsys, host=host, health=_starting_until(30)
+    )
+    assert run.rc is None, run.err
+    assert FOREIGN not in run.err, run.err
+    assert len(run.posts) == 1, run.posts
+    assert run.posts[0][1] >= T0 + 30, (run.posts, run.health.calls)
+    assert len(run.health.calls) > 1, run.health.calls
+    assert len(run.done) == 1
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.1"], ids=["no-rebind", "rebind"])
+def test_a_gateway_still_starting_at_the_limit_names_its_backends(
+    tmp_path, monkeypatch, capsys, host
+):
+    run = _join_code(tmp_path, monkeypatch, capsys, host=host, health=STARTING)
+    assert run.rc == 1, run.out + run.err
+    assert run.posts == [], run.posts
+    assert STILL_STARTING in run.err, run.err
+    assert "vhir service status" in run.err and RERUN in run.err, run.err
+    assert FOREIGN not in run.err, run.err
+    assert len(run.health.calls) > 1
+    assert all(at < T0 + 240 for _, _, at in run.health.calls)
+    assert run.health.waited() <= 240
+    assert run.done == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html><body>It works!</body></html>", b'{"status": "starting"}', b"{}"],
+    ids=["html-page", "json-without-backends", "empty-json"],
+)
+def test_a_200_that_isnt_the_gateways_says_something_else_holds_the_port(
+    tmp_path, monkeypatch, capsys, body
+):
+    run = _join_code(tmp_path, monkeypatch, capsys, host="0.0.0.0", health=(200, body))
+    assert run.rc == 1, run.out + run.err
+    assert run.posts == [], run.posts
+    assert FOREIGN in run.err and RERUN in run.err, run.err
+    assert len(run.health.calls) == 1  # no wait on something that isn't the gateway
+    assert run.done == []
 
 
 # --- unchanged: a declined rebind, a failed write -----------------------------

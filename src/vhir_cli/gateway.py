@@ -209,6 +209,7 @@ class HealthAnswer:
     reason: str = ""
     fix: str = ""
     backends: dict | None = None
+    starting: bool = False  # the gateway answered, its backends still starting
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -259,6 +260,21 @@ def _health(send, url, context, timeout, port, host) -> HealthAnswer:
         if isinstance(data, dict) and data.get("status") in ("ok", "degraded"):
             b = data.get("backends")
             return HealthAnswer(True, backends=b if isinstance(b, dict) else None)
+        b = data.get("backends") if isinstance(data, dict) else None
+        if isinstance(b, dict) and data.get("status") == "starting":
+            names = [
+                str(n)
+                for n, v in b.items()
+                if isinstance(v, dict) and v.get("status") == "starting"
+            ]
+            why = "the gateway is still starting: "
+            why += ", ".join(sorted(names)) or "its backends"
+            why += " hadn't finished starting"
+            fix = "give them time to start (vhir service status shows each one)"
+            return HealthAnswer(False, why, fix, backends=b, starting=True)
+        if isinstance(b, dict) and isinstance(data.get("status"), str):
+            why = f"the gateway answered /health with status {data['status']!r}"
+            return HealthAnswer(False, why, "systemctl --user status vhir-gateway")
         why = f"something on port {port} answered /health, but not as the"
         why += " Valhuntir gateway"
         fix = f"find what holds port {port} (ss -ltnp), stop it, then: {RESTART_FIX}"
@@ -273,8 +289,10 @@ def wait_for_health(
 ) -> HealthAnswer:
     """Poll /health every POLL s until a pass (HTTP 200, a JSON object whose
     status is "ok" or "degraded") or the budget is spent; returns the last
-    answer. once: one call. until(backends) on a pass: True done, False stop,
-    None keep polling (the last pass is returned if time runs out)."""
+    answer. A gateway whose backends are still starting is not ready yet:
+    it is polled until it passes, also with once. once: one call to any
+    other answer. until(backends) on a pass: True done, False stop, None
+    keep polling (the last pass is returned if time runs out)."""
     gw = _read_gateway_config().get("gateway")
     gw = gw if isinstance(gw, dict) else {}
     port, host = gw.get("port", 4508), gw.get("host")
@@ -288,7 +306,7 @@ def wait_for_health(
         if answer.ok and (until is None or until(answer.backends) is not None):
             return answer
         left = budget.left()
-        if once or left <= 0:
+        if (once and not answer.starting) or left <= 0:
             return answer
         if (waited := int(budget.seconds - left)) // 10 > shown:
             shown = waited // 10

@@ -664,6 +664,7 @@ def _ensure_remote_binding() -> None:
 
     # Only rebind if bound to localhost; don't touch 0.0.0.0, custom IPs, or TLS
     if not isinstance(gw, dict) or gw.get("host") != "127.0.0.1" or gw.get("tls"):
+        # one check, or a wait while its backends are still starting
         up_or_exit(wait_for_health(Deadline(DEADLINE), once=True))
         return
 
