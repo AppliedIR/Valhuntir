@@ -10,6 +10,8 @@ A SANS SIFT image can predate the tool releases Valhuntir needs:
 - Hayabusa missing means the event-log ingest runs no detections. The
   current SIFT release doesn't install it; `vhir setup hayabusa` installs the
   current release, so the warning names that.
+- Plaso missing means disk images and containers can't be ingested. The
+  warning points to Plaso's own install guide; Valhuntir doesn't install it.
 
 SANS's own installer brings Volatility up to date, so the warning names it. This
 module only reports: setup-sift.sh, `vhir setup test` and `vhir update` print
@@ -189,6 +191,19 @@ def hayabusa_missing() -> bool:
     return _which("hayabusa") is None
 
 
+# What the ingest runs for a disk image or container (opensearch-mcp parse_plaso)
+PLASO_PROBLEM = "Plaso missing: no disk-image or container ingest"
+# Plaso's own guide lists its install routes; Valhuntir picks none and installs nothing
+PLASO_CHOICE = (
+    " For Plaso, install it as its own guide describes: "
+    "https://plaso.readthedocs.io/en/latest/sources/user/Users-Guide.html"
+)
+
+
+def plaso_missing() -> bool:
+    return _which("log2timeline.py") is None
+
+
 def warning() -> str | None:
     """The one warning to print, or None when nothing is out of date."""
     parts = warning_parts()
@@ -197,21 +212,26 @@ def warning() -> str | None:
 
 def warning_parts() -> tuple[str, str] | None:
     """The warning as (what's wrong, the step that fixes it), or None."""
-    return parts_for(volatility_problem(), hayabusa_missing())
+    return parts_for(volatility_problem(), hayabusa_missing(), plaso_missing())
 
 
-def parts_for(vol: str | None, hayabusa: bool) -> tuple[str, str] | None:
+def parts_for(
+    vol: str | None, hayabusa: bool, plaso: bool = False
+) -> tuple[str, str] | None:
     """warning_parts() for problems already measured."""
     problems = []
     if vol:
         problems.append(f"{vol}: memory analysis fails")
     if hayabusa:
         problems.append("Hayabusa missing: no event-log detections")
+    if plaso:
+        problems.append(PLASO_PROBLEM)
     if not problems:
         return None
+    choices = (HAYABUSA_CHOICE if hayabusa else "") + (PLASO_CHOICE if plaso else "")
     if not vol:
-        # SANS's installer doesn't bring Hayabusa: name only Valhuntir's
-        return "Hayabusa missing: no event-log detections.", HAYABUSA_CHOICE.strip()
+        # Volatility is current: name each missing tool's own way, not a SIFT update
+        return "; ".join(problems) + ".", choices.strip()
     return (
         "Some SIFT tools are out of date and parts of Valhuntir won't work with them "
         f"({'; '.join(problems)}).",
@@ -219,7 +239,7 @@ def parts_for(vol: str | None, hayabusa: bool) -> tuple[str, str] | None:
         "(15-20 minutes on the SANS OVA; if it reports failed states, run it again, "
         f"since a download outage can cause them), then re-run `{installer()}` "
         "with the same options you installed with (your shell history has the command)."
-        + (HAYABUSA_CHOICE if hayabusa else ""),
+        + choices,
     )
 
 

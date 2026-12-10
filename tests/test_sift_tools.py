@@ -1,4 +1,5 @@
-"""The out-of-date SIFT tools warning: Volatility 3 that can't save symbols, no Hayabusa.
+"""The out-of-date SIFT tools warning: Volatility 3 that can't save symbols, no Hayabusa,
+no Plaso.
 
 A SANS OVA from April 2026 ships Volatility 3 2.27.0 in a root-owned folder,
 so every Windows plugin fails with "Cannot write necessary symbol file", and
@@ -41,6 +42,13 @@ CHOICE = (
 )
 # Hayabusa the only problem: no SIFT update named
 ONLY_HAYABUSA = HAYABUSA + "." + CHOICE
+PLASO = "Plaso missing: no disk-image or container ingest"
+# Plaso's own install guide; no install source picked
+PLASO_CHOICE = (
+    " For Plaso, install it as its own guide describes: "
+    "https://plaso.readthedocs.io/en/latest/sources/user/Users-Guide.html"
+)
+ONLY_PLASO = PLASO + "." + PLASO_CHOICE
 
 
 def _exe(path: Path, text: str) -> Path:
@@ -65,6 +73,9 @@ def box(tmp_path, monkeypatch):
         "_search_path",
         lambda: os.pathsep.join([str(home / ".local" / "bin"), str(bin_dir)]),
     )
+
+    # Plaso is there unless a row takes it away
+    _exe(bin_dir / "log2timeline.py", "#!/bin/sh\n")
 
     class Box:
         pass
@@ -225,6 +236,79 @@ def test_the_hayabusa_choice_is_only_for_a_missing_hayabusa(box):
     text = sift_tools.warning()
     assert text == TEXT.format(VOL.format("2.27.0"))
     assert "vhir setup hayabusa" not in text
+
+
+def test_no_plaso_is_named_with_what_needs_it_and_its_own_install_guide(box):
+    py = _python(box, "opt", "2.28.2", [_locked(box, "a")])
+    _vol(box, "vol", str(py))
+    _hayabusa(box, box.bin)
+    (box.bin / "log2timeline.py").unlink()
+    text = sift_tools.warning()
+    assert text == ONLY_PLASO
+    # no install source picked, nothing installed for the user
+    assert "cast" not in text and "apt" not in text and "pip" not in text
+    assert "setup-sift.sh" not in text and "vhir setup" not in text
+
+
+def test_with_plaso_there_nothing_is_said_of_it(box):
+    py = _python(box, "opt", "2.28.2", [_locked(box, "a")])
+    _vol(box, "vol", str(py))
+    _hayabusa(box, box.bin)
+    assert sift_tools.warning() is None
+    assert not sift_tools.plaso_missing()
+
+
+def test_plaso_and_hayabusa_missing_are_named_together_each_its_own_way(box):
+    py = _python(box, "opt", "2.28.2", [_locked(box, "a")])
+    _vol(box, "vol", str(py))
+    (box.bin / "log2timeline.py").unlink()
+    assert sift_tools.warning() == (f"{HAYABUSA}; {PLASO}." + CHOICE + PLASO_CHOICE)
+
+
+def test_a_sift_update_names_the_plaso_guide_after_its_own_step(box):
+    py = _python(box, "opt", "2.27.0", [_locked(box, "a")])
+    _vol(box, "vol", str(py))
+    _hayabusa(box, box.bin)
+    (box.bin / "log2timeline.py").unlink()
+    assert sift_tools.warning() == (
+        TEXT.format(f"{VOL.format('2.27.0')}; {PLASO}") + PLASO_CHOICE
+    )
+
+
+def test_plaso_in_local_bin_counts_though_not_on_path(box):
+    (box.bin / "log2timeline.py").unlink()
+    _exe(box.home / ".local" / "bin" / "log2timeline.py", "#!/bin/sh\n")
+    assert not sift_tools.plaso_missing()
+
+
+def test_setup_sift_says_plaso_is_missing_only_on_a_box_without_it(box):
+    # setup-sift.sh: `timeout 60 "$VENV_PYTHON" -m vhir_cli.sift_tools 2>/dev/null`
+    _vol(box, "vol", str(_python(box, "opt", "2.28.2", [_locked(box, "a")])))
+    _hayabusa(box, box.bin)
+    src = str(Path(sift_tools.__file__).parents[1])
+    paths = [src, os.environ.get("PYTHONPATH", "")]
+    env = {
+        **os.environ,
+        "HOME": str(box.home),
+        "PATH": str(box.bin),
+        "PYTHONPATH": os.pathsep.join(p for p in paths if p),
+    }
+
+    def installer_says() -> str:
+        run = subprocess.run(
+            [sys.executable, "-m", "vhir_cli.sift_tools"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=box.tmp,
+            env=env,
+        )
+        assert run.returncode == 0, run.stderr
+        return run.stdout
+
+    assert installer_says() == ""
+    (box.bin / "log2timeline.py").unlink()
+    assert installer_says() == ONLY_PLASO + "\n"
 
 
 def test_hayabusa_in_local_bin_counts_though_not_on_path(box):
