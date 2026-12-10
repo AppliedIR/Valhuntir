@@ -322,7 +322,7 @@ audit/
 ├── windows-triage-mcp.jsonl
 ├── opencti-mcp.jsonl         # threatintel-mcp writes here too
 ├── wintools-mcp.jsonl
-└── claude-code.jsonl          # PostToolUse hook (Claude Code only)
+└── claude-code.jsonl          # audit hook lines (Claude Code, and Codex with "client": "codex")
 ```
 
 Each entry includes:

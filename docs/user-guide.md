@@ -82,7 +82,7 @@ cases/INC-2026-0225/
     ├── forensic-mcp.jsonl       # Per-backend MCP audit logs
     ├── sift-mcp.jsonl
     ├── case-mcp.jsonl
-    ├── claude-code.jsonl        # PostToolUse hook (Claude Code only)
+    ├── claude-code.jsonl        # audit hook lines (Claude Code, and Codex with "client": "codex")
     └── ...
 ```
 

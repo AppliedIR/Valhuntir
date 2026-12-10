@@ -287,7 +287,7 @@ cases/INC-2026-0225/
     ├── report-mcp.jsonl
     ├── opensearch-mcp.jsonl
     ├── wintools-mcp.jsonl
-    ├── claude-code.jsonl        # PostToolUse hook captures (Claude Code only)
+    ├── claude-code.jsonl        # audit hook lines (Claude Code, and Codex with "client": "codex")
     └── ...
 ```
 
@@ -304,7 +304,7 @@ Every MCP tool call is logged to a per-backend JSONL file in the case `audit/` d
 - Case identifier
 - Result summary
 
-Evidence IDs resume sequence numbering across process restarts. When Claude Code is the client, a PostToolUse hook also records each Bash command, while a case is active, to `audit/claude-code.jsonl` with SHA-256 hashes.
+Evidence IDs resume sequence numbering across process restarts. When Claude Code or Codex is the client, a PostToolUse hook also records each shell command, while a case is active, to `audit/claude-code.jsonl` with SHA-256 hashes.
 
 Findings recorded via `record_finding()` are classified by provenance tier based on audit trail evidence:
 
