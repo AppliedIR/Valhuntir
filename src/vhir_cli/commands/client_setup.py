@@ -3780,6 +3780,8 @@ def _merge_and_write(path: Path, config: dict) -> bool:
 _BACKEND_TIMEOUTS = {
     "sift-mcp": 300000,  # 5 min — forensic tool execution
     "windows-triage-mcp": 120000,  # 2 min — baseline DB queries
+    # past the gateway's 300 s call deadline: a long run's run_id arrives first
+    "wintools-mcp": 310000,
 }
 _DEFAULT_TIMEOUT = 60000  # 1 min — all others
 
