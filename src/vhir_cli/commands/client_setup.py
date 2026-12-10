@@ -4826,15 +4826,24 @@ def _test_remnux_connection(base_url: str, token: str) -> None:
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("Content-Type", "application/json")
     req.add_header("Accept", "application/json, text/event-stream")
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None  # connection check does not follow redirects
+
     try:
-        with urllib.request.urlopen(req, timeout=5):
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=5):
             pass
         print(f"  REMnux: connected to {base_url}")
     except urllib.error.HTTPError as e:
         said = str(e.headers.get("WWW-Authenticate", "") if e.headers else "")
         with contextlib.suppress(OSError, ValueError):
             said += e.read(4096).decode("utf-8", "replace")
-        if e.code == 401 and "invalid_token" in said:
+        if 300 <= e.code < 400:
+            print(
+                f"  REMnux: reachable; couldn't verify the token (redirect, {e.code})"
+            )
+        elif e.code == 401 and "invalid_token" in said:
             print(
                 f"  WARNING: REMnux says the token is wrong ({e.code} invalid_token)",
                 file=sys.stderr,

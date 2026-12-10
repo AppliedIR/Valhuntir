@@ -24,7 +24,7 @@ PARSE = {"jsonrpc": "2.0", "id": None,
          "error": {"code": -32700, "message": "Parse error: Invalid JSON-RPC message"}}  # fmt: skip
 
 
-def _server(front):
+def _server(front, location=None, host="127.0.0.1"):
     seen = []
 
     class H(BaseHTTPRequestHandler):
@@ -45,7 +45,8 @@ def _server(front):
             raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             seen.append((self.path, dict(self.headers), raw))
             if front:
-                return self._send(front, b'{"error":"refused"}')
+                where = [("Location", location)] if location else []
+                return self._send(front, b'{"error":"refused"}', extra=where)
             if self.headers.get("Authorization") != f"Bearer {GOOD}":
                 return self._send(401, INVALID, "application/json; charset=utf-8", [(
                     "WWW-Authenticate",
@@ -65,7 +66,7 @@ def _server(front):
             self._send(200, f"event: message\ndata: {json.dumps(result)}\n\n".encode(),
                        "text/event-stream")  # fmt: skip
 
-    srv = HTTPServer(("127.0.0.1", 0), H)
+    srv = HTTPServer((host, 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, seen
 
@@ -74,10 +75,10 @@ def _server(front):
 def remnux():
     made = []
 
-    def start(front=None):
-        srv, seen = _server(front)
+    def start(front=None, location=None, host="127.0.0.1"):
+        srv, seen = _server(front, location, host)
         made.append(srv)
-        return f"http://127.0.0.1:{srv.server_address[1]}", seen
+        return f"http://{host}:{srv.server_address[1]}", seen
 
     yield start
     for srv in made:
@@ -112,3 +113,22 @@ def test_any_other_refusal_is_couldn_t_verify(remnux, capsys, status):
     out, err = capsys.readouterr()
     assert f"REMnux: reachable; couldn't verify the token ({status})" in out
     assert "WARNING" not in err and "wrong" not in out + err, (out, err)
+
+
+def test_a_redirect_to_another_host_is_not_followed(remnux, capsys):
+    there, reached = remnux(host="127.0.0.2")  # would answer as REMnux does
+    url, seen = remnux(front=302, location=f"{there}/mcp")
+    cs._test_remnux_connection(url, GOOD)
+    out, err = capsys.readouterr()
+    assert "REMnux: reachable; couldn't verify the token (redirect, 302)" in out
+    assert "connected" not in out and err == "", (out, err)
+    assert len(seen) == 1 and reached == []  # nothing was sent there
+
+
+def test_a_redirect_on_the_same_host_is_not_followed(remnux, capsys):
+    url, seen = remnux(front=301, location="/mcp/")
+    cs._test_remnux_connection(url, GOOD)
+    out, _ = capsys.readouterr()
+    assert "REMnux: reachable; couldn't verify the token (redirect, 301)" in out
+    assert "connected" not in out
+    assert [path for path, _, _ in seen] == ["/mcp"]
