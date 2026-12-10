@@ -65,6 +65,7 @@ SUMMARY = {
     "requested_entries": 0,  # no Codex requested line in this trail
     "client_mcp_entries": 0,  # no client line for a call a server logs
     "lookup_entries": 0,  # nor a lookup's
+    "not_recorded_entries": 0,  # nor one a server refused or couldn't record
     "client_only_entries": 0,  # nor one for a call no server logged
     # sift-common 0.6.6.3+ names the backends' files
     "mcp_matching": review._backend_audit_file() is not None,

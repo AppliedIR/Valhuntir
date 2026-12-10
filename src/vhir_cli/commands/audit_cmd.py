@@ -180,7 +180,7 @@ def audit_summary_data(case_dir) -> dict:
     Returns:
         Dict with total_entries, audit_ids count, by_mcp, by_tool,
         requested_entries, client_mcp_entries, lookup_entries,
-        client_only_entries and mcp_matching. A client hook's line is listed
+        not_recorded_entries, client_only_entries and mcp_matching. A client hook's line is listed
         by its client tool: "Codex (hook)", or Claude Code's tool name ("Bash
         (hook)", "Read (hook)", "mcp__sift-mcp__run_command (hook)"; a line
         from before the hook recorded every tool is "Bash"). A "requested" line
@@ -199,6 +199,11 @@ def audit_summary_data(case_dir) -> dict:
           naming this case in ~/.vhir/logs/lookups.jsonl: up to that count, a
           client line is that call, in lookup_entries and in the total (its
           only case line);
+        - a call made in this case that its server refused or could not
+          record (a case it names that is no case, a failed write) has a
+          line in that log with case null, its kind and this case as
+          "active_case": up to that count, in not_recorded_entries and the
+          total;
         - any more are client-side only: no server or lookup line records
           them (e.g. a call refused before reaching a server). They are in
           client_only_entries and in the total.
@@ -259,16 +264,20 @@ def audit_summary_data(case_dir) -> dict:
 
     _load_audit_entries(case_dir, keep=count)
 
-    looked_up = _case_lookups(case_dir.name) if client_calls else Counter()
-    client_mcp = lookups = 0
+    looked_up, unrecorded = (
+        _case_lookups(case_dir.name) if client_calls else (Counter(), Counter())
+    )
+    client_mcp = lookups = not_recorded = 0
     for t, n in client_calls.items():
         served = min(n, served_calls[t])
         client_mcp += served
-        lookups += min(n - served, looked_up[t])
-    client_only = sum(client_calls.values()) - client_mcp - lookups
-    if lookups + client_only:  # their client line is these calls' only case line
+        looked = min(n - served, looked_up[t])
+        lookups += looked
+        not_recorded += min(n - served - looked, unrecorded[t])
+    client_only = sum(client_calls.values()) - client_mcp - lookups - not_recorded
+    if lookups + not_recorded + client_only:  # the client line is their only case line
         mcp_counts["claude-code"] = (
-            mcp_counts.get("claude-code", 0) + lookups + client_only
+            mcp_counts.get("claude-code", 0) + lookups + not_recorded + client_only
         )
 
     def by_name(counts: dict) -> dict:
@@ -282,6 +291,7 @@ def audit_summary_data(case_dir) -> dict:
         "requested_entries": requested,
         "client_mcp_entries": client_mcp,
         "lookup_entries": lookups,
+        "not_recorded_entries": not_recorded,
         "client_only_entries": client_only,
         "mcp_matching": is_backend is not None,
     }
@@ -292,12 +302,15 @@ _LOOKUPS_LOG = Path(".vhir") / "logs" / "lookups.jsonl"
 
 
 def _case_lookups(case_name: str):
-    """bare tool -> the servers' lookup lines naming this case, read as they
-    come. The client's own lines (the audit hook's skill loads, source
-    "claude-code") aren't a server's record. Unreadable: none."""
+    """Two counts of bare tool -> the servers' lines, read as they come: the
+    lookup lines naming this case, and the lines of calls made while this
+    case was active that no case recorded (case null, a "not_recorded" kind,
+    "active_case" this case). The client's own lines (the audit hook's skill
+    loads, source "claude-code") aren't a server's record. Unreadable: none."""
     from collections import Counter
 
     found: Counter = Counter()
+    unrecorded: Counter = Counter()
     try:
         with open(Path.home() / _LOOKUPS_LOG, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -306,15 +319,22 @@ def _case_lookups(case_name: str):
                 except ValueError:
                     continue
                 if (
-                    isinstance(e, dict)
-                    and e.get("case") == case_name
-                    and e.get("source") != "claude-code"
-                    and isinstance(e.get("lookup"), str)
+                    not isinstance(e, dict)
+                    or e.get("source") == "claude-code"
+                    or not isinstance(e.get("lookup"), str)
                 ):
+                    continue
+                if e.get("case") == case_name:
                     found[e["lookup"]] += 1
+                elif (
+                    e.get("case") is None
+                    and e.get("not_recorded")
+                    and e.get("active_case") == case_name
+                ):
+                    unrecorded[e["lookup"]] += 1
     except OSError:
         pass
-    return found
+    return found, unrecorded
 
 
 def _audit_summary(args) -> None:
@@ -333,6 +353,12 @@ def _audit_summary(args) -> None:
     if data.get("lookup_entries"):
         n = data["lookup_entries"]
         print(f"Lookups (recorded outside the case by design): {n}")
+    if data.get("not_recorded_entries"):
+        n = data["not_recorded_entries"]
+        print(
+            f"Not recorded in the case: {n} MCP call(s) the server refused or "
+            "could not record (each line in ~/.vhir/logs/lookups.jsonl says why)"
+        )
     if data.get("client_only_entries") and not data.get("mcp_matching", True):
         print(
             "Client/server line matching unavailable (needs sift-common 0.6.6.3+): "

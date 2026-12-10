@@ -241,6 +241,60 @@ def test_a_lookup_line_not_this_case_s_servers_is_no_match(tmp_path, _home, line
     assert (s["lookup_entries"], s["client_only_entries"]) == (0, 1), s
 
 
+def _unrecorded(source, tool, active, kind="case_gone"):
+    return _lookup(source, tool, None) | {
+        "not_recorded": kind, "refused": "Case not found: nope",
+        "active_case": active}  # fmt: skip
+
+
+def test_calls_a_server_refused_or_could_not_record_are_not_client_side_only(
+    tmp_path, _home, monkeypatch, capsys
+):
+    """A call made in this case that its server refused (it named a case
+    that is no case) or could not record (a failed write) has its line in the
+    no-case log (case null, its kind, this case as active_case): it is
+    counted as not recorded in the case, never as client-side only, and the
+    summary says so."""
+    case = _trail(tmp_path, [
+        _mcp_hook(1, "report-mcp", "generate_report"),
+        _mcp_hook(2, "case-mcp", "case_activate"),
+        _mcp_hook(3, "case-mcp", "log_reasoning"),
+    ], {})  # fmt: skip
+    _lookups(
+        _home,
+        _unrecorded("report-mcp", "generate_report", "INC-2"),
+        _unrecorded("case-mcp", "case_activate", "INC-2"),
+        _unrecorded("case-mcp", "log_reasoning", "INC-2", kind="write_failed"),
+    )
+    s = audit_cmd.audit_summary_data(case)
+    assert (s["lookup_entries"], s["not_recorded_entries"], s["client_only_entries"]) == (
+        0, 3, 0
+    ), s  # fmt: skip
+    assert s["total_entries"] == 3 and s["by_mcp"] == {"claude-code": 3}
+    out = _printed(case, monkeypatch, capsys)
+    assert "Not recorded in the case: 3 MCP call(s)" in out
+    assert "Client-side only" not in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        _unrecorded("report-mcp", "generate_report", "OTHER"),  # made in another case
+        _unrecorded("report-mcp", "generate_report", "INC-2") | {"case": "INC-2"},
+        {k: v for k, v in _unrecorded("report-mcp", "generate_report", "INC-2").items()
+         if k != "not_recorded"},  # a no-case read's line names no kind
+    ],
+    ids=["another case active", "names a case", "no kind"],
+)  # fmt: skip
+def test_only_a_no_case_line_with_a_kind_made_in_this_case_is_not_recorded(
+    tmp_path, _home, line
+):
+    case = _trail(tmp_path, [_mcp_hook(1, "report-mcp", "generate_report")], {})
+    _lookups(_home, line)
+    s = audit_cmd.audit_summary_data(case)
+    assert s["not_recorded_entries"] == 0, s
+
+
 def test_lookups_beyond_the_servers_lookup_lines_are_client_side_only(tmp_path, _home):
     case = _trail(tmp_path, [_mcp_hook(n, "forensic-mcp", "get_procedure") for n in (1, 2)],
                   {})  # fmt: skip
