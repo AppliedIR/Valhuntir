@@ -1261,6 +1261,12 @@ def _apt_tail(output: bytes | str | None, lines: int = 5) -> str:
     return "".join(f"\n    {ln}" for ln in said[-lines:])
 
 
+def _apt_said(stdout: bytes | str | None, stderr: bytes | str | None) -> str:
+    """apt's last lines on stdout (where it lists unmet dependencies), then its
+    last lines on stderr: each stream's own tail, whichever said something."""
+    return _apt_tail(stdout) + _apt_tail(stderr)
+
+
 def _apt_install(*packages: str) -> None:
     """Install packages with apt-get, waiting up to APT_LOCK_WAIT for another
     package manager. A failure, or a wait and install that never end, raises a
@@ -1283,10 +1289,10 @@ def _apt_install(*packages: str) -> None:
             timeout=APT_LOCK_WAIT + APT_INSTALL_TIME,
         )
     except subprocess.CalledProcessError as e:
-        tail = _apt_tail(e.stderr) or _apt_tail(e.stdout)
+        tail = _apt_said(e.stdout, e.stderr)
         raise RuntimeError(f"Failed to install {name}: {e}{tail}") from e
     except subprocess.TimeoutExpired as e:
-        tail = _apt_tail(e.stderr) or _apt_tail(e.stdout)
+        tail = _apt_said(e.stdout, e.stderr)
         raise RuntimeError(
             f"Failed to install {name}: apt-get didn't finish in {e.timeout:g} s{tail}"
         ) from e
