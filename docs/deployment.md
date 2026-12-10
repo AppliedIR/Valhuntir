@@ -152,6 +152,8 @@ Invoke-WebRequest -Uri https://raw.githubusercontent.com/AppliedIR/Valhuntir/mai
 .\setup-client-windows.ps1 -Sift https://SIFT_IP:4508 -Code XXXX-XXXX
 ```
 
+Re-running the client installer writes a new MCP config; your previous file is kept as `.mcp.json.vhir-backup-<time>`. Add REMnux again with `vhir setup client --add-remnux=<ip:port>`.
+
 Always launch your LLM client from `~/vhir/` or a subdirectory. Forensic controls only apply when started from within the workspace.
 
 ```bash
