@@ -25,6 +25,11 @@ class _Running:
     def completed_hashes(self, case_dir, paths):
         return {}
 
+    def hash_file(self, path):  # the CLI hashes a folder's members now
+        from sift_common import file_identity
+
+        return file_identity.hash_file(path)
+
 
 def _hashing(case_dir, paths):
     """case-mcp's hasher while a job hashes the file: no hash, that job's id."""
