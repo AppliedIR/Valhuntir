@@ -300,7 +300,9 @@ def test_the_cli_prints_the_error_and_what_to_do(case, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "ERROR" in out and ENDED in out, out
     _sift(monkeypatch, _FileIdentity({JOB: "undecided"}))
-    ev.cmd_verify_evidence(Namespace(case=None), {"examiner": "tester"})
+    with pytest.raises(SystemExit) as stop:  # still hashing: not verified
+        ev.cmd_verify_evidence(Namespace(case=None), {"examiner": "tester"})
+    assert stop.value.code == 1
     assert NO_RESULT in capsys.readouterr().out
     ev.cmd_list_evidence(Namespace(case=None), {"examiner": "tester"})
     out = capsys.readouterr().out

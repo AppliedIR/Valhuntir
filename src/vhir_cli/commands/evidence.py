@@ -1416,10 +1416,13 @@ def cmd_verify_evidence(args, identity: dict) -> None:
     if data["modified"]:
         print("ALERT: Evidence files have been modified since registration.")
         sys.exit(2)
-    if data["missing"] or data["errors"]:
+    # a file still hashing (a single file or a folder's member) isn't verified
+    pending = data.get("pending", 0)
+    if data["missing"] or data["errors"] or pending:
+        hashing = f", {pending} still hashing" if pending else ""
         print(
             f"ALERT: {data['missing']} evidence file(s) missing and "
-            f"{data['errors']} that couldn't be read: not verified."
+            f"{data['errors']} that couldn't be read{hashing}: not verified."
         )
         sys.exit(1)
 
