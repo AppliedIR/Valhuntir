@@ -566,7 +566,7 @@ vhir setup client --remote --token=vhir_gw_...       # Remote with auth
 | `--token` | Bearer token for gateway auth |
 | `--uninstall` | Remove the Valhuntir forensic controls |
 
-Re-running the client installer writes a new MCP config; your previous file is kept as `.mcp.json.vhir-backup-<time>`. Add REMnux again with `vhir setup client --add-remnux=<ip:port>`.
+Re-running the client installer writes a new MCP config; your previous file is kept as `.mcp.json.vhir-backup-<time>`. To keep entries you added, for example REMnux, copy them from the backup file into the new one.
 
 ### `vhir setup test`
 
