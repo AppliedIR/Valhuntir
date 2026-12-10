@@ -4866,13 +4866,20 @@ def _probe_health(base_url: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+_CLIENT_NAMES = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "librechat": "LibreChat",
+}
+
+
 def _cmd_add_remnux(args) -> None:
-    """Add or update only the remnux-mcp entry in existing client config."""
-    # Detect client type from manifest
+    """Add or update only the remnux-mcp entry, in the config of each client
+    this box was set up for; for a client whose config vhir doesn't write
+    (LibreChat), say what to add by hand."""
     from vhir_cli.commands.codex_controls import installed_clients
 
-    clients = installed_clients()
-    client = next((c for c in reversed(clients) if c != "codex"), None)
+    clients = list(dict.fromkeys(installed_clients()))
     if not clients:
         print(
             "Cannot detect client type — run 'vhir setup client' first.",
@@ -4901,35 +4908,40 @@ def _cmd_add_remnux(args) -> None:
         remnux_entry["headers"] = {"Authorization": f"Bearer {remnux_token}"}
         _test_remnux_connection(remnux_url, remnux_token)
 
-    if "codex" in clients:  # Codex's profile carries it too
-        from vhir_cli.commands.codex_controls import add_to_codex_profile
-
-        status = add_to_codex_profile("remnux-mcp", remnux_entry)
-        if client is None:
-            if status in ("created", "updated", "written"):
-                print("\n  Restart Codex to pick up the new endpoint.")
-            return
-
-    # Find config file for the detected client type
-    sift = _is_sift()
-    if client == "claude-code":
-        if sift:
-            config_path = Path.home() / ".claude.json"
-            remnux_entry["type"] = "http"
-        else:
-            config_path = Path.cwd() / ".mcp.json"
-    elif client == "librechat":
-        config_path = Path.cwd() / ".mcp.json"
-    else:
-        config_path = Path.cwd() / ".mcp.json"
-
-    if not _merge_and_write(config_path, {"mcpServers": {"remnux-mcp": remnux_entry}}):
-        return
-    print(f"  Added remnux-mcp to {config_path}")
     print(f"  Endpoint: {remnux_entry['url']}")
     if remnux_token:
         print("  Auth: bearer token configured")
-    print("\n  Restart your LLM client to pick up the new endpoint.")
+    added = []  # the clients whose config now holds it
+    for client in clients:
+        name = _CLIENT_NAMES.get(client, client)
+        if client == "codex":  # Codex's profile
+            from vhir_cli.commands.codex_controls import add_to_codex_profile
+
+            if add_to_codex_profile("remnux-mcp", dict(remnux_entry)) in (
+                "created", "updated", "written",
+            ):  # fmt: skip
+                added.append(name)
+        elif client == "claude-code":
+            entry = dict(remnux_entry)
+            if _is_sift():  # Claude Code's user config
+                config_path = Path.home() / ".claude.json"
+                entry["type"] = "http"
+            else:  # the project config of the folder it's run in
+                config_path = Path.cwd() / ".mcp.json"
+            if _merge_and_write(config_path, {"mcpServers": {"remnux-mcp": entry}}):
+                print(f"  Added remnux-mcp to {name}'s config: {config_path}")
+                added.append(name)
+        else:  # vhir doesn't write this client's config
+            where = "librechat.yaml" if client == "librechat" else "MCP config"
+            print(f"\n  {name}: add remnux-mcp to your {where} by hand:")
+            print("    remnux-mcp:")
+            print('      type: "streamable-http"')
+            print(f"      url: {_yaml_quoted(remnux_entry['url'])}")
+            if remnux_token:
+                print("      headers:")
+                print('        Authorization: "Bearer <the REMnux token>"')
+    if added:
+        print(f"\n  Restart {' and '.join(added)} to pick up the new endpoint.")
 
 
 # ---------------------------------------------------------------------------
