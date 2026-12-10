@@ -188,3 +188,55 @@ def test_vhir_says_nothing_when_every_call_was_recorded(tmp_path, monkeypatch, c
     with pytest.raises(SystemExit):
         vmain.main()
     assert "recorded outside any case" not in capsys.readouterr().err
+
+
+# Hook lines as the hook writes them with no case: a call about to run
+# (PreToolUse) and its result carry the call's tool_use_id; a permission
+# prompt's line (PermissionRequest) carries none.
+_NC = {"case": None, "no_case_reason": "no active case is set", "session_id": "s1"}
+PRE = {"ts": "2026-12-10T10:00:00Z", "source": "hook-codex", "tool_use_id": "call_A",
+       "audit_id": "", "command": "ls", "client": "codex", "call": "shell",
+       "event": "requested", "tool": "Bash"} | _NC  # fmt: skip
+POST = {"ts": "2026-12-10T10:00:01Z", "source": "hook-codex", "tool_use_id": "call_A",
+        "audit_id": "hook-x-1", "command": "ls", "output_hash": "h", "client": "codex",
+        "event": "shell", "exit_status": "not given by Codex", "tool": "Bash"} | _NC  # fmt: skip
+ASK = {"ts": "2026-12-10T10:00:00Z", "source": "hook-claude-code", "tool_use_id": "",
+       "audit_id": "", "mcp_server": "case-mcp", "args_sha256": "a", "call": "mcp",
+       "event": "requested", "hook_event": "PermissionRequest",
+       "tool": "mcp__case-mcp__case_status"} | _NC  # fmt: skip
+RAN = {"ts": "2026-12-10T10:00:01Z", "source": "hook-claude-code",
+       "tool_use_id": "toolu_1", "audit_id": "hook-x-2", "mcp_server": "case-mcp",
+       "args_sha256": "a", "output_hash": "h", "output_bytes": 2,
+       "tool": "mcp__case-mcp__case_status"} | _NC  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("lines", "calls"),
+    [
+        ([PRE, POST], 1),
+        ([PRE], 1),
+        ([POST], 1),
+        ([ASK, RAN], 1),
+        ([ASK], 1),
+        ([RAN], 1),
+        ([ASK, RAN | {"args_sha256": "b"}], 2),
+        ([PRE, POST | {"tool_use_id": "call_B"}], 2),
+        ([ASK, ASK, RAN, RAN | {"tool_use_id": "toolu_2"}], 2),
+        ([ASK, ASK, RAN], 2),
+        ([ASK, RAN | {"session_id": "s2"}], 2),
+        ([PRE, POST, ASK, RAN, ASK], 3),
+    ],
+    ids=["about to run, then its result", "about to run, nothing after",
+         "a result alone", "prompted, then its result", "prompted, nothing after",
+         "no prompt", "prompted, a result with other input",
+         "a result with another id", "two prompted, two results",
+         "two prompted, one result", "a result in another session",
+         "three calls"],
+)  # fmt: skip
+def test_a_tool_call_counts_once_whatever_lines_it_has(tmp_path, lines, calls):
+    """One per tool call: a "requested" line and the result line of the same
+    call are one (the same tool_use_id; for a prompt's line, which has
+    none, the next result of its session with the same tool and input); a
+    requested line with no result after it is a call of its own."""
+    _write(tmp_path, *[json.dumps(x) for x in lines])
+    assert no_case_audit.unrecorded(tmp_path) == (calls, None)

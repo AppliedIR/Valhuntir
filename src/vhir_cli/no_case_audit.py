@@ -7,9 +7,9 @@ with "case": null and the reason, and a Valhuntir server writes its own line
 there for the calls it makes with no case. Every vhir command tells the
 examiner how many such actions there are since the last case activation
 (the active case pointer's last write), or in all, with no active case: the
-notice counts the AI client hook's lines; servers' lines are their own
-record. When servers wrote lines with no case active and the hook wrote
-none, it says so loudly.
+notice counts the AI client hook's lines, one per tool call; servers' lines
+are their own record. When servers wrote lines with no case active and the
+hook wrote none, it says so loudly.
 """
 
 from __future__ import annotations
@@ -42,10 +42,44 @@ def _is_server_line(entry: dict) -> bool:
     )
 
 
+# What a hook line says the call acted on: the same on its "requested" line
+# and its result line
+_INPUT = ("tool", "command", "path", "pattern", "glob", "url", "query", "skill",
+          "description", "subagent_type", "cell_id", "content_sha256",
+          "prompt_sha256", "args_sha256", "mcp_server")  # fmt: skip
+
+
+def _calls(hook_lines: list[dict]) -> int:
+    """The tool calls these hook lines (in file order) are of: one per call.
+    A "requested" line (a permission prompt, or a call about to run) is the
+    same call as a later result line with its tool_use_id, or, when it has
+    none, as the next result line of its session with the same tool and
+    input; a requested line with no such result line (refused, or never
+    run) is a call of its own."""
+    count = 0
+    pending: list[dict] = []  # requested lines not yet matched
+    for e in hook_lines:
+        if e.get("event") == "requested":
+            pending.append(e)
+            continue
+        count += 1
+        same = next(
+            (r for r in pending
+             if r.get("session_id") == e.get("session_id")
+             and (r["tool_use_id"] == e.get("tool_use_id")
+                  if r.get("tool_use_id")
+                  else all(r.get(k) == e.get(k) for k in _INPUT))),
+            None,
+        )  # fmt: skip
+        if same is not None:
+            pending.remove(same)
+    return count + len(pending)
+
+
 def _counts(home: Path | None = None) -> tuple[int, int, str | None]:
-    """(hook lines, servers' lines made with no case active, the last case
-    activation's UTC time or None when no case is active), since that
-    activation. Unreadable files count as none."""
+    """(tool calls the hook's lines are of, servers' lines made with no case
+    active, the last case activation's UTC time or None when no case is
+    active), since that activation. Unreadable files count as none."""
     home = Path.home() if home is None else home
     log = home / LOG
     try:
@@ -64,7 +98,8 @@ def _counts(home: Path | None = None) -> tuple[int, int, str | None]:
         since = datetime.datetime.fromtimestamp(
             int(activated), datetime.timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    hooks = servers = 0
+    hook_lines: list[dict] = []
+    servers = 0
     try:
         with open(log, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -78,17 +113,17 @@ def _counts(home: Path | None = None) -> tuple[int, int, str | None]:
                 if since is not None and not (isinstance(ts, str) and ts >= since):
                     continue
                 if is_hook_line(entry):
-                    hooks += 1
+                    hook_lines.append(entry)
                 elif _is_server_line(entry):
                     servers += 1
     except OSError:
         return 0, 0, None
-    return hooks, servers, since
+    return _calls(hook_lines), servers, since
 
 
 def unrecorded(home: Path | None = None) -> tuple[int, str | None]:
-    """(the AI client hook's lines since the last case activation, that
-    activation's UTC time or None when no case is active)."""
+    """(the tool calls of the AI client hook's lines since the last case
+    activation, that activation's UTC time or None when no case is active)."""
     hooks, _, since = _counts(home)
     return hooks, since
 
