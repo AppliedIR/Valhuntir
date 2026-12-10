@@ -324,29 +324,93 @@ SCALING = {
 }  # fmt: skip
 
 
-@pytest.mark.parametrize("kind", SCALING)
-def test_defanging_a_chain_of_overlapping_occurrences_is_linear_in_its_size(kind):
-    """Each doubling of a chain (36 KB to 288 KB, the IOC as long or half the
-    text) at most triples the time: linear doubles it, quadratic quadruples
-    it. Best of three runs; a time under 5 ms counts as 5 ms."""
-    import time
+SCALING_UNITS = (250, 500, 1000, 2000)  # n, 2n, 4n, 8n
 
-    from vhir_cli.defang import defang_iocs
 
-    took = []
-    for units in (4000, 8000, 16000, 32000):
+def _scan_steps(monkeypatch, kind: str, starts=None) -> list[int]:
+    """The steps defang's scan takes on each size of the chain, counted, not
+    timed. The seam is defang._starts, the generator defang_iocs's loop takes
+    each occurrence from: it is wrapped so that its text is a str whose find
+    and startswith count the characters they read (a find, those from where
+    it starts to the end of what it finds, or to the text's end; a
+    startswith, its prefix's), and each occurrence it yields counts one.
+    defang._defanged, called once per span, counts the characters it is
+    given. `starts` replaces defang._starts (a test double); None keeps it."""
+    from vhir_cli import defang
+
+    steps = [0]
+
+    class _Counted(str):
+        def find(self, sub, start=0, end=None):
+            i = str.find(self, sub, start, len(self) if end is None else end)
+            steps[0] += max(0, (i + len(sub) if i >= 0 else len(self)) - start)
+            return i
+
+        def startswith(self, prefix, start=0, end=None):
+            steps[0] += len(prefix)
+            return str.startswith(self, prefix, start, end)
+
+    scan, defanged = starts or defang._starts, defang._defanged
+
+    def counted_starts(folded, key, at):
+        for i in scan(_Counted(folded), key, at):
+            steps[0] += 1
+            yield i
+
+    def counted_defanged(span):
+        steps[0] += len(span)
+        return defanged(span)
+
+    monkeypatch.setattr(defang, "_starts", counted_starts)
+    monkeypatch.setattr(defang, "_defanged", counted_defanged)
+    counts = []
+    for units in SCALING_UNITS:
         text, iocs, written = SCALING[kind](units)
-        best = None
-        for _ in range(3):
-            began = time.perf_counter()
-            got = defang_iocs(text, iocs)
-            t = time.perf_counter() - began
-            best = t if best is None else min(best, t)
+        steps[0] = 0
+        got = defang.defang_iocs(text, iocs)
         if written is not None:
             assert got == written
-        took.append(best)
-    ratios = [took[i + 1] / max(took[i], 0.005) for i in range(len(took) - 1)]
-    assert max(ratios) < 3, f"{[f'{t:.3f}' for t in took]} s"
+        counts.append(steps[0])
+    return counts
+
+
+def _ratios(counts: list[int]) -> list[float]:
+    return [counts[i + 1] / max(counts[i], 1) for i in range(len(counts) - 1)]
+
+
+def _each_from_the_start(folded, key, at):
+    """A quadratic scan, for the test's own check: the same starts as
+    defang._starts, each found again from the text's start."""
+    k = 0
+    while True:
+        i = -1
+        for _ in range(k + 1):
+            i = folded.find(key, i + 1)
+            if i < 0:
+                return
+        yield i
+        k += 1
+
+
+@pytest.mark.parametrize("kind", SCALING)
+def test_defanging_a_chain_of_overlapping_occurrences_is_linear_in_its_size(
+    kind, monkeypatch
+):
+    """Each doubling of a chain (the IOC as long or half the text) at most
+    multiplies the steps of defang's scan by 2.5: linear doubles them,
+    quadratic quadruples them. Steps are counted at the seam defang._starts
+    (with defang._defanged), see _scan_steps; no time is measured."""
+    counts = _scan_steps(monkeypatch, kind)
+    assert max(_ratios(counts)) <= 2.5, counts
+
+
+@pytest.mark.parametrize("kind", SCALING)
+def test_the_step_count_finds_a_quadratic_scan(kind, monkeypatch):
+    """The count above tells a quadratic scan from a linear one on every
+    kind of chain: with _each_from_the_start in defang._starts' place, some
+    doubling multiplies the steps by more than 2.5."""
+    counts = _scan_steps(monkeypatch, kind, _each_from_the_start)
+    assert max(_ratios(counts)) > 2.5, counts
 
 
 def _walked_and_naive(text: str, ioc: str) -> tuple[list[int], list[int]]:
