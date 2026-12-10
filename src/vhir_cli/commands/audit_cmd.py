@@ -307,12 +307,15 @@ def _case_lookups(case_name: str):
     """Two counts of bare tool -> the servers' lines, read as they come: the
     lookup lines naming this case (lookups.jsonl), and the lines of calls
     made while this case was active that no case recorded (no-case-audit.jsonl:
-    case null, a "not_recorded" kind, "active_case" this case). The client's
-    own lines (the audit hook's: source "claude-code", or no "lookup") aren't
-    a server's record. Unreadable: none."""
+    case null, a "not_recorded" kind, "active_case" this case). The tool is
+    "lookup" in the first, "tool" in the second. The client's own lines (the
+    audit hook's: source "claude-code" in lookups.jsonl, a hook source in the
+    no-case log) aren't a server's record. Unreadable: none."""
     from collections import Counter
 
-    def servers_lines(log: Path):
+    from vhir_cli.no_case_audit import is_hook_line
+
+    def servers_lines(log: Path, key: str):
         try:
             with open(Path.home() / log, encoding="utf-8", errors="replace") as f:
                 for line in f:
@@ -323,24 +326,25 @@ def _case_lookups(case_name: str):
                     if (
                         isinstance(e, dict)
                         and e.get("source") != "claude-code"
-                        and isinstance(e.get("lookup"), str)
+                        and not is_hook_line(e)
+                        and isinstance(e.get(key), str)
                     ):
                         yield e
         except OSError:
             return
 
     found: Counter = Counter()
-    for e in servers_lines(_LOOKUPS_LOG):
+    for e in servers_lines(_LOOKUPS_LOG, "lookup"):
         if e.get("case") == case_name:
             found[e["lookup"]] += 1
     unrecorded: Counter = Counter()
-    for e in servers_lines(_NO_CASE_LOG):
+    for e in servers_lines(_NO_CASE_LOG, "tool"):
         if (
             e.get("case") is None
             and e.get("not_recorded")
             and e.get("active_case") == case_name
         ):
-            unrecorded[e["lookup"]] += 1
+            unrecorded[e["tool"]] += 1
     return found, unrecorded
 
 

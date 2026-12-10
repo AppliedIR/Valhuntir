@@ -820,8 +820,8 @@ def _warn_if_update_incomplete() -> None:
 
 
 def _warn_if_unrecorded() -> None:
-    """Tell the examiner how many AI tool calls the audit hook couldn't record
-    in a case since the last case activation (never stops the command)."""
+    """Tell the examiner how many actions were recorded outside any case
+    since the last case activation (never stops the command)."""
     from vhir_cli.no_case_audit import notice
 
     try:

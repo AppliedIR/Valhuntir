@@ -242,9 +242,10 @@ def test_a_lookup_line_not_this_case_s_servers_is_no_match(tmp_path, _home, line
 
 
 def _unrecorded(source, tool, active, kind="case_gone"):
-    return _lookup(source, tool, None) | {
-        "not_recorded": kind, "refused": "Case not found: nope",
-        "active_case": active}  # fmt: skip
+    """A server's line in the no-case log (its tool is "tool" there)."""
+    return {"ts": "2026-12-09T10:00:00Z", "source": source, "tool": tool,
+            "case": None, "args": {}, "not_recorded": kind,
+            "refused": "Case not found: nope", "active_case": active}  # fmt: skip
 
 
 def _no_case_lines(home, *lines):
@@ -291,8 +292,10 @@ def test_calls_a_server_refused_or_could_not_record_are_not_client_side_only(
         _unrecorded("report-mcp", "generate_report", "INC-2") | {"case": "INC-2"},
         {k: v for k, v in _unrecorded("report-mcp", "generate_report", "INC-2").items()
          if k != "not_recorded"},  # a no-case read's line names no kind
+        _unrecorded("report-mcp", "generate_report", "INC-2")
+        | {"source": "hook-claude-code"},  # a client hook's line, not a server's
     ],
-    ids=["another case active", "names a case", "no kind"],
+    ids=["another case active", "names a case", "no kind", "a hook's line"],
 )  # fmt: skip
 def test_only_a_no_case_line_with_a_kind_made_in_this_case_is_not_recorded(
     tmp_path, _home, line
@@ -307,7 +310,8 @@ def test_a_not_recorded_line_counts_only_from_the_no_case_log(tmp_path, _home):
     """The servers' no-case lines are read from no-case-audit.jsonl only: the
     same line in lookups.jsonl is no match, and the call is client-side only."""
     case = _trail(tmp_path, [_mcp_hook(1, "report-mcp", "generate_report")], {})
-    _lookups(_home, _unrecorded("report-mcp", "generate_report", "INC-2"))
+    _lookups(_home, _lookup("report-mcp", "generate_report", None) | {
+        "not_recorded": "case_gone", "active_case": "INC-2"})  # fmt: skip
     s = audit_cmd.audit_summary_data(case)
     assert (s["not_recorded_entries"], s["client_only_entries"]) == (0, 1), s
 
