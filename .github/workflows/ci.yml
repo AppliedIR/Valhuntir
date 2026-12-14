@@ -30,7 +30,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
+      # Sibling repos: the public ones, or, where the repository variable SIBLING_SUFFIX is set, the
+      # repos named with that suffix, read with the secret SIBLINGS_TOKEN
+      - name: Read access to the sibling repos
+        if: vars.SIBLING_SUFFIX != ''
+        env:
+          SIBLINGS_TOKEN: ${{ secrets.SIBLINGS_TOKEN }}
+        run: git config --global url."https://x-access-token:${SIBLINGS_TOKEN}@github.com/AppliedIR/".insteadOf "https://github.com/AppliedIR/"
       # The restore tests need the siblings; one command, so opensearch-mcp's sift-common comes from its branch
-      - run: pip install "sift-common @ git+https://github.com/AppliedIR/sift-mcp.git#subdirectory=packages/sift-common" "opensearch-mcp @ git+https://github.com/AppliedIR/opensearch-mcp.git"
+      - run: pip install "sift-common @ git+https://github.com/AppliedIR/sift-mcp${{ vars.SIBLING_SUFFIX }}.git#subdirectory=packages/sift-common" "opensearch-mcp @ git+https://github.com/AppliedIR/opensearch-mcp${{ vars.SIBLING_SUFFIX }}.git"
       # A hang ends the step on its own: the log still uploads and faulthandler names the stuck test
       - run: timeout -k 60 1200 pytest tests/ -v --tb=short -o faulthandler_timeout=300
