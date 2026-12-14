@@ -525,6 +525,8 @@ def test_vhir_update_names_the_installer_it_updated_from(
 ):
     monkeypatch.setattr(sift_tools, "volatility_problem", lambda: "Volatility 3 2.27.0")
     monkeypatch.setattr(sift_tools, "hayabusa_missing", lambda: True)
+    # Plaso is there, whatever the machine running the tests has
+    monkeypatch.setattr(sift_tools, "plaso_missing", lambda: False)
     home = manifest_dir[0]
     with (
         patch("pathlib.Path.home", return_value=home),
