@@ -2,6 +2,8 @@
 
 How to update an existing Valhuntir install. Do the steps in this order: SIFT first, then the Windows workstation, then any remote examiner machines.
 
+**Valhuntir Lite** has no `vhir` command, so none of the steps below apply to it. Update Lite from its sift-mcp folder: `git pull`, then `./quickstart-lite.sh`. The installer reuses the existing environment, databases and index. Lite is deprecated and is removed in 0.7.0.
+
 ```mermaid
 --8<-- "diagrams/d-f2-update.mmd"
 ```
