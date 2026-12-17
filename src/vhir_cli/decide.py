@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from vhir_cli import approval_auth, case_io, credentials, keys, ledger
+from vhir_cli import approval_auth, case_io, credentials, keys, ledger, provenance_view
 from vhir_cli.case_io import (
     case_id_of,
     compute_content_hash,
@@ -216,6 +216,28 @@ def confirm_plan(
     if lead:
         print(lead)
     print(f"\nTo be signed: {ids}")
+    broken = broken_line(direct + planned)
+    if broken:
+        print(broken)
+
+
+def broken_line(decisions: list[Decision]) -> str:
+    """A warning naming the findings to be approved whose provenance is
+    BROKEN, or "" when there are none. Approval is not refused: the examiner
+    decides, but signs knowing the chain doesn't trace."""
+    ids = [
+        one_line(d.id)
+        for d in decisions
+        if d.decision == "approve"
+        and "title" in d.item
+        and provenance_view.grade(d.item)[0] == "BROKEN"
+    ]
+    if not ids:
+        return ""
+    return (
+        f"WARNING: {len(ids)} finding(s) to be approved have BROKEN provenance "
+        f"(what they cite doesn't trace back to registered evidence): {', '.join(ids)}"
+    )
 
 
 def _prompt_text(direct, planned, new_passphrase: bool) -> str:
