@@ -1524,7 +1524,7 @@ def _install_packages(
     # the pulled commits and mark them for --reinstall-package so the
     # resolver honors tightened pins (e.g. `uv pip` otherwise leaves
     # a package already installed at a version the new constraint
-    # forbids). UAT 2026-04-23 B81.
+    # forbids).
     reinstall = _detect_constraint_changed_packages(repos, pre_update_git)
     # OpenCTI's old client is no longer a dependency: a leftover is left
     # alone, and the dependency check says how to remove it.
@@ -2032,11 +2032,11 @@ def _detect_constraint_changed_packages(
     """Return package names whose version constraints changed in any
     pyproject.toml pulled during this update.
 
-    Closes B81 (UAT 2026-04-23): `uv pip install -e ...` does not
-    force-downgrade a package already installed at a version the
-    updated pyproject.toml now forbids. Adding `--reinstall-package
-    <name>` for every dep whose line changed makes the resolver
-    re-evaluate that package and honor the new constraint.
+    `uv pip install -e ...` does not force-downgrade a package already
+    installed at a version the updated pyproject.toml now forbids.
+    Adding `--reinstall-package <name>` for every dep whose line
+    changed makes the resolver re-evaluate that package and honor
+    the new constraint.
 
     Approach: for each repo that advanced during `git pull`, diff
     pyproject.toml files old..new and collect package names from

@@ -439,7 +439,7 @@ def test_installed_but_missing_false_when_package_absent(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _detect_constraint_changed_packages — B81 UAT 2026-04-23
+# _detect_constraint_changed_packages
 # ---------------------------------------------------------------------------
 
 
@@ -614,11 +614,10 @@ class TestDetectConstraintChangedPackages:
         assert "alpha_dep" not in changed
 
     # -------------------------------------------------------------------
-    # UAT 2026-04-23 — adversarial inputs + soft-fail isolation. Dev's
-    # 5 tests above cover the golden shapes; these probe edge cases
-    # that would silently drop packages from the reinstall set or
-    # crash the walker across sibling repos. Landing alongside the
-    # fix per "tests land with the fix" discipline.
+    # Adversarial inputs + soft-fail isolation. The 5 tests above cover
+    # the golden shapes; these probe edge cases that would silently drop
+    # packages from the reinstall set or crash the walker across sibling
+    # repos. They land alongside the fix.
     # -------------------------------------------------------------------
 
     def test_detects_deps_with_trailing_comments(self, tmp_path):

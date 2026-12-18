@@ -181,7 +181,7 @@ def test_outside_codex_s_sandbox_setup_test_checks_everything_as_before(
 def test_the_apparmor_fix_names_the_install_s_own_setup_re_run(
     box, monkeypatch, capsys, tmp_path
 ):
-    """Rev 5: a bare setup-sift.sh on a custom venv and port install would
+    """A bare setup-sift.sh on a custom venv and port install would
     install to the defaults; the line names the install's own re-run."""
     src, venv = tmp_path / "src" / "sift-mcp", "/srv/my venv"
     vhir = tmp_path / "home" / ".vhir"

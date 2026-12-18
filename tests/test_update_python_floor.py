@@ -242,7 +242,7 @@ def test_an_old_or_pre_release_venv_stops_update_before_the_fetch(
     # the manifest venv's own python, not the one running vhir
     assert asked and set(asked) == {str(box.home / "venv" / "bin" / "python")}
     _changed_nothing(box, calls, before)
-    # update took the lock before it asked the venv (B16); this process still
+    # update took the lock before it asked the venv; this process still
     # holds it, as a real one does until it exits
     assert _held_elsewhere(box.home / ".vhir" / "install.lock")
     # setup-sift.sh finds the PyTorch build and opensearch itself; the box's
@@ -585,7 +585,7 @@ def test_a_held_lock_on_a_custom_venv_and_port_install_names_its_own_re_run(
 def test_a_held_lock_stops_update_on_an_old_venv_with_the_lock_text(
     box, capsys, monkeypatch, held
 ):
-    """The lock is taken before the venv is asked (B16): while setup-sift.sh
+    """The lock is taken before the venv is asked: while setup-sift.sh
     holds it, a 3.10 venv may be the one it is replacing."""
     asked = _venv_on(monkeypatch, PY310)
     before = _tree(box.home / "venv")
@@ -601,7 +601,7 @@ def test_a_held_lock_stops_update_with_a_rebuild_left_with_the_lock_text(
     box, capsys, monkeypatch, held
 ):
     """python-rebuild.json while setup-sift.sh holds the lock is that run's own
-    record: the lock text, not the left-unfinished one (B16)."""
+    record: the lock text, not the left-unfinished one."""
     _venv_on(monkeypatch, PY312)
     _rebuild_left(box)
     before = _tree(box.home / "venv")
