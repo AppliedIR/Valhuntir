@@ -137,7 +137,7 @@ def _sudo_runs(box):
 
 @pytest.mark.parametrize("form", ["absolute", "bare id", "VHIR_CASE_DIR on B"])
 def test_closing_another_case_leaves_the_active_cases_share(box, monkeypatch, form):
-    """R1: A active and shared; closing B moves nothing and tells wintools
+    """A active and shared; closing B moves nothing and tells wintools
     nothing. VHIR_CASE_DIR (a session's own case) doesn't make B active."""
     if form == "VHIR_CASE_DIR on B":
         monkeypatch.setenv("VHIR_CASE_DIR", str(box.cases / "CASE-B"))
@@ -154,7 +154,7 @@ def test_closing_another_case_leaves_the_active_cases_share(box, monkeypatch, fo
 
 @pytest.mark.parametrize("form", sorted(POINTERS))
 def test_closing_the_active_case_moves_the_share_to_the_placeholder(box, form):
-    """R2 twin: as before the fix."""
+    """Twin of the test above: as before the fix."""
     _share_at(box, box.cases / "CASE-A")
     _activate(box, "CASE-A", form)
     _close(box, "CASE-A")
@@ -164,7 +164,7 @@ def test_closing_the_active_case_moves_the_share_to_the_placeholder(box, form):
 
 @pytest.mark.parametrize("form", sorted(POINTERS))
 def test_a_case_activated_during_close_stays_active(box, monkeypatch, form):
-    """R8: A active and shared; B is activated while close A moves the share
+    """A active and shared; B is activated while close A moves the share
     (here, during the notice). Close A takes the share off A but leaves
     active_case on B."""
 
@@ -202,7 +202,7 @@ UNREADABLE_AT_REMOVAL = {
 
 @pytest.mark.parametrize("shape", sorted(UNREADABLE_AT_REMOVAL))
 def test_a_pointer_unreadable_at_removal_is_left(box, monkeypatch, shape):
-    """R9: A active and shared; by the time close A comes to remove the
+    """A active and shared; by the time close A comes to remove the
     pointer, it can't be read. Close A leaves it."""
     if shape == "mode 000" and os.geteuid() == 0:
         pytest.skip("root reads a mode-000 file")
@@ -224,7 +224,7 @@ def test_a_pointer_unreadable_at_removal_is_left(box, monkeypatch, shape):
 
 
 def test_closing_the_case_the_share_points_at_with_none_active(box):
-    """R3: no active case, but the share is B's; closing B still takes it off B."""
+    """No active case, but the share is B's; closing B still takes it off B."""
     _share_at(box, box.cases / "CASE-B")
     _close(box, "CASE-B")
     after = (_active(box), _target(box), _conf_path(box), box.notices)
@@ -233,7 +233,7 @@ def test_closing_the_case_the_share_points_at_with_none_active(box):
 
 @pytest.mark.parametrize("resolved", ["share", "cases dir"])
 def test_the_share_on_a_case_matches_through_a_symlink(box, monkeypatch, resolved):
-    """R5: join writes the resolved spelling, activate the one VHIR_CASES_DIR
+    """Join writes the resolved spelling, activate the one VHIR_CASES_DIR
     gives; either way round, the share on B is B's."""
     real = box.home / "real-cases"
     box.cases.rename(real)
@@ -249,7 +249,7 @@ def test_the_share_on_a_case_matches_through_a_symlink(box, monkeypatch, resolve
 
 
 def test_closing_the_shared_case_while_another_is_active_tells_wintools_nothing(box):
-    """R6: N active, the share on B; closing B takes the share off B, and
+    """N active, the share on B; closing B takes the share off B, and
     wintools keeps N (the gateway re-sends N's activation)."""
     _share_at(box, box.cases / "CASE-B")
     _activate(box, "CASE-N")
@@ -389,7 +389,7 @@ POINTER_SHAPES = {
 
 @pytest.mark.parametrize("shape", sorted(POINTER_SHAPES))
 def test_an_unreadable_pointer_is_no_active_case(box, shape):
-    """R7: the share on A, a pointer close can't read; closing B leaves A's
+    """The share on A, a pointer close can't read; closing B leaves A's
     share and wintools alone, and the pointer stays as it was."""
     if shape == "mode 000" and os.geteuid() == 0:
         pytest.skip("root reads a mode-000 file")
