@@ -73,8 +73,9 @@ def test_a_failed_notice_is_one_line_with_the_retry(wintools, capsys, reply, why
     assert join.notify_wintools_case_activated("C-1") is False
     out, err = capsys.readouterr()
     assert out == "" and len(err.splitlines()) == 1, err
-    assert f"wintools wasn't told that C-1 is active ({why})" in err
-    assert "can't write to this case until it is" in err and RETRY in err
+    assert f"couldn't tell wintools that C-1 is now the active case ({why})." in err
+    assert "can't write to this case until wintools knows about it." in err
+    assert f"Check that wintools is running, then run {RETRY}." in err
     assert TOKEN not in err and "hunter2" not in err
 
 
@@ -92,4 +93,4 @@ def test_a_pin_that_cant_be_used_gives_its_reason_once_and_the_retry(
     assert join.notify_wintools_case_activated("C-1") is False
     err = capsys.readouterr().err
     assert err.count("can't be used") == 1 and err.count(RETRY) == 1
-    assert "wasn't told" not in err
+    assert "couldn't tell" not in err

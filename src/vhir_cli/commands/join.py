@@ -1847,8 +1847,8 @@ def notify_wintools_case_activated(case_id: str) -> bool:
             kwargs["context"] = _wintools_ssl_context(wt, "the case activation")
             if kwargs["context"] is None:  # it has said why
                 print(
-                    f"  Windows tools can't write to case {case} until wintools is told "
-                    f"it's active: once it's joined again, run `{retry}`.",
+                    f"  Windows tools can't write to case {case} until wintools knows "
+                    f"it's the active case. Join wintools again, then run `{retry}`.",
                     file=sys.stderr,
                 )
                 return False
@@ -1866,8 +1866,9 @@ def notify_wintools_case_activated(case_id: str) -> bool:
         why = type(e).__name__
     why = _shown(" ".join(why.split())[:200])
     print(
-        f"Warning: wintools wasn't told that {case} is active ({why}). Windows tools "
-        f"can't write to this case until it is: once wintools answers, run `{retry}`.",
+        f"Warning: couldn't tell wintools that {case} is now the active case ({why}). "
+        f"Windows tools can't write to this case until wintools knows about it. "
+        f"Check that wintools is running, then run `{retry}`.",
         file=sys.stderr,
     )
     return False
