@@ -102,7 +102,7 @@ def interp(case):
     return [f.get("interpretation") for f in load_findings(case)]
 
 
-# --- SPEC-003: the relay, a second hop, an older copy ------------------------
+# --- the relay, a second hop, an older copy ------------------------
 
 
 @pytest.mark.parametrize("export", ["full", "since"])
@@ -155,7 +155,7 @@ def test_an_older_bundle_arriving_late_never_replaces_a_newer_copy(
     assert result["findings"]["updated"] == 0 and interp(bob) == ["REVISED"]
 
 
-# --- SPEC-003 guards: what must keep working ---------------------------------
+# --- what must keep working ---------------------------------
 
 
 def test_a_revision_older_than_the_import_of_the_first_copy_still_applies(
@@ -243,7 +243,7 @@ def test_a_time_that_isnt_a_string_is_no_time(tmp_path, monkeypatch, bad):
     assert [f["title"] for f in load_findings(bob)] == ["newer"]
 
 
-# --- SPEC-004: export --since counts what it can't judge ----------------------
+# --- export --since counts what it can't judge ----------------------
 
 UNTIMED = {"id": "F-old-001", "status": "DRAFT", "title": "t", "observation": "o"}
 

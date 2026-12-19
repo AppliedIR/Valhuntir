@@ -38,7 +38,7 @@ def _entries(case):
 
 
 @pytest.mark.parametrize("route", ("full", "status_brief", "ioc"))
-def test_r7b_a_cli_save_writes_one_audit_entry_with_the_file_s_sha256(
+def test_a_cli_save_writes_one_audit_entry_with_the_file_s_sha256(
     tmp_path, monkeypatch, route
 ):
     case = _case(tmp_path, monkeypatch)
@@ -59,14 +59,14 @@ def test_r7b_a_cli_save_writes_one_audit_entry_with_the_file_s_sha256(
     assert e["ts"]
 
 
-def test_r7b_two_saves_write_two_entries(tmp_path, monkeypatch):
+def test_two_saves_write_two_entries(tmp_path, monkeypatch):
     case = _case(tmp_path, monkeypatch)
     _run(case, "full")
     _run(case, "ioc")
     assert [e["params"]["filename"] for e in _entries(case)] == ["full.txt", "ioc.txt"]
 
 
-def test_r7b_a_refused_save_writes_no_entry(tmp_path, monkeypatch):
+def test_a_refused_save_writes_no_entry(tmp_path, monkeypatch):
     case = _case(tmp_path, monkeypatch)
     (case / "iocs.json").write_text("null")
     _run(case, "full")
@@ -74,14 +74,14 @@ def test_r7b_a_refused_save_writes_no_entry(tmp_path, monkeypatch):
     assert _entries(case) == []
 
 
-def test_r7_the_reports_rule_is_vhir_s_and_no_write_rule():
+def test_the_reports_rule_is_vhir_s_and_no_write_rule():
     assert RULE in cs._FORENSIC_DENY_RULES
     assert not [r for r in cs._FORENSIC_DENY_RULES if r.startswith("Write(")]
 
 
 @pytest.mark.parametrize("existing", ({}, {"permissions": {"deny": ["Edit(**/x)"]}}),
                          ids=("fresh", "update"))  # fmt: skip
-def test_r7_a_fresh_setup_and_an_update_deny_reports(tmp_path, existing):
+def test_a_fresh_setup_and_an_update_deny_reports(tmp_path, existing):
     target, source = tmp_path / "settings.json", tmp_path / "template.json"
     if existing:
         target.write_text(json.dumps(existing))
@@ -94,14 +94,14 @@ def test_r7_a_fresh_setup_and_an_update_deny_reports(tmp_path, existing):
         assert "Edit(**/x)" in deny
 
 
-def test_r7_an_uninstall_takes_the_reports_rule_off_and_keeps_the_users(tmp_path):
+def test_an_uninstall_takes_the_reports_rule_off_and_keeps_the_users(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"permissions": {"deny": [RULE, "Edit(**/x)"]}}))
     cs._remove_forensic_settings(path)
     assert json.loads(path.read_text())["permissions"]["deny"] == ["Edit(**/x)"]
 
 
-def test_r7b_a_failed_write_records_no_entry(tmp_path, monkeypatch):
+def test_a_failed_write_records_no_entry(tmp_path, monkeypatch):
     case = _case(tmp_path, monkeypatch)
     (case / "reports" / "full.txt").mkdir()  # open(..., "w") raises IsADirectoryError
     err = _run(case, "full")
@@ -110,7 +110,7 @@ def test_r7b_a_failed_write_records_no_entry(tmp_path, monkeypatch):
     assert not (case / "audit" / "vhir-cli.jsonl").exists()
 
 
-def test_r7b_an_unwritable_audit_file_keeps_the_report_and_warns(tmp_path, monkeypatch):
+def test_an_unwritable_audit_file_keeps_the_report_and_warns(tmp_path, monkeypatch):
     case = _case(tmp_path, monkeypatch)
     # open(..., "a") on the audit file raises IsADirectoryError
     (case / "audit" / "vhir-cli.jsonl").mkdir()

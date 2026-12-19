@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SUFFIXES = {".py", ".sh", ".md", ".ps1", ".psm1", ".toml", ".yml", ".yaml"}
+SUFFIXES = {".py", ".sh", ".md", ".ps1", ".psm1", ".toml", ".yml", ".yaml", ".txt"}
 SKIP_DIRS = {
     ".git",
     ".venv",
@@ -26,9 +26,14 @@ LABELS = {
     "spec revision": r"\bRev \d",
     "bug number": r"\(B\d+\)|\bB(?!32\b|64\b)\d\d\b",
     "test session": r"\bUAT\b",
-    "review fix": r"\bFix [A-H]\b|\bFix \d+\.\d|\bBUG \d",
+    "review fix": r"\bFix [A-H]\b|\bFix \d+\.\d|\bBUG[ -]R?\d",
     "review commit": r"\bCommit [A-D]\b",
     "issue or advisory id": r"\bVAL-\d+|\bGHSA-[0-9a-z]{4}",
+    "spec id": r"\bSPEC-[A-Z0-9]",
+    "acceptance criterion": r"\bAC ?\d+\b",
+    "requirement id in a name": r"\bdef (?:test)?_r\d+[a-z]?_",
+    "review decision": r"\b[Dd]ecision \d",
+    "who captured a fixture": r"\bcaptured [\d-]+ by\b",
 }
 
 
@@ -37,7 +42,9 @@ def _files():
         rel = path.relative_to(ROOT)
         if path.suffix not in SUFFIXES or set(rel.parts) & SKIP_DIRS:
             continue
-        if path.name in (Path(__file__).name, ".gitlab-ci.yml") or not path.is_file():
+        if path.name == Path(__file__).name or not path.is_file():
+            continue
+        if len(rel.parts) == 1 and path.name.startswith("."):
             continue
         if any(part.endswith(".egg-info") for part in rel.parts):
             continue
