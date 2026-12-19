@@ -21,6 +21,7 @@ from vhir_cli.case_io import (
     CaseFileNotRegular,
     get_case_dir,
     kept,
+    open_case_file,
     open_regular,
 )
 from vhir_cli.display import one_line
@@ -78,8 +79,7 @@ def cmd_exec(args, identity: dict) -> None:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         audit_id = _next_audit_id(case_dir, examiner)
         # never through a link: the entry stays in the case
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-        fd = os.open(log_file, flags, 0o644)
+        fd = open_case_file(log_file, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
         audit_fh = os.fdopen(fd, "ab", buffering=0)
         if os.fstat(fd).st_nlink != 1:
             audit_fh.close()

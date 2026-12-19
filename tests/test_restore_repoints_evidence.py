@@ -237,6 +237,17 @@ def test_a_relocated_case_can_be_backed_up_with_its_evidence(tmp_path):
     )
 
 
+@pytest.mark.parametrize("before, after", [(0o600, 0o640), (0o664, 0o664)])
+def test_a_re_pointed_registry_can_be_read_by_its_group(tmp_path, before, after):
+    case = _case(tmp_path / "cases")
+    (case / "evidence.json").chmod(before)
+    backup = _backup(case, tmp_path / "out")
+    copy = tmp_path / "elsewhere" / "CASE1"
+    _restore(backup, copy)
+    assert _status(copy) == [("OK", str(copy.resolve() / "evidence" / "disk.raw"))]
+    assert (copy / "evidence.json").stat().st_mode & 0o777 == after
+
+
 def test_a_registry_that_cannot_be_read_is_left_untouched(tmp_path, capsys):
     case = _case(tmp_path / "cases")
     reg = case / "evidence.json"

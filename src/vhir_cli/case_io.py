@@ -322,11 +322,82 @@ def _validate_examiner(examiner: str) -> None:
         raise CaseError(f"Invalid examiner slug: {examiner!r}")
 
 
-def _atomic_write(path: Path, content: str) -> None:
-    """Write file atomically via temp file + rename to prevent data loss on crash."""
+# A case file's mode, whatever the umask: the wintools share can read it only
+# through its group, and nothing but its owner writes it
+CASE_FILE_MODE = 0o640
+
+
+def set_mode(fd: int, mode: int) -> None:
+    """Set an open file's mode; a filesystem without POSIX modes keeps its own."""
+    try:
+        os.fchmod(fd, mode)
+    except OSError:
+        pass
+
+
+def open_case_file(path, flags: int = os.O_WRONLY | os.O_APPEND) -> int:
+    """Open a case file with `flags` (to append, by default), making it at
+    CASE_FILE_MODE when it's absent. A file that is there, or that another
+    process makes meanwhile, keeps its mode."""
+    try:
+        fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, CASE_FILE_MODE)
+    except FileExistsError:
+        return os.open(path, flags | os.O_CREAT, CASE_FILE_MODE)
+    set_mode(fd, CASE_FILE_MODE)
+    return fd
+
+
+def repair_case_files(case_dir: Path) -> list[str]:
+    """Give the group read access to the case's CASE.yaml and evidence.json
+    where it has none (earlier versions wrote them 0600, which the wintools
+    share can't read). Only this user's own regular file under one name is
+    changed. Returns the names changed; a file that can't be is left."""
+    repaired = []
+    for name in ("CASE.yaml", "evidence.json"):
+        try:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(Path(case_dir) / name, flags)
+            try:
+                st = os.fstat(fd)
+                if (
+                    stat.S_ISREG(st.st_mode)
+                    and st.st_nlink == 1
+                    and st.st_uid == os.geteuid()
+                    and not st.st_mode & stat.S_IRGRP
+                ):
+                    os.fchmod(fd, stat.S_IMODE(st.st_mode) | stat.S_IRGRP)
+                    repaired.append(name)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+    return repaired
+
+
+def _mode_for(path: Path) -> int:
+    """The mode a rewritten case file takes: its own when its group can read
+    it, else CASE_FILE_MODE."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return CASE_FILE_MODE
+    if stat.S_ISREG(st.st_mode) and st.st_mode & stat.S_IRGRP:
+        return st.st_mode & 0o777
+    return CASE_FILE_MODE
+
+
+def _atomic_write(path: Path, content: str, mode: int | None = None) -> None:
+    """Write file atomically via temp file + rename to prevent data loss on crash.
+
+    `mode` None is a case file (see `_mode_for`); a file outside a case folder
+    is given its mode.
+    """
+    if mode is None:
+        mode = _mode_for(path)
     fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
+            set_mode(f.fileno(), mode)
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
@@ -586,7 +657,7 @@ def write_approval_log(
     except OSError:
         pass
     try:
-        with open(log_file, "a", encoding="utf-8") as f:
+        with os.fdopen(open_case_file(log_file), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
             f.flush()
             os.fsync(f.fileno())
@@ -1024,7 +1095,8 @@ def record_no_terminal(
     }
     try:
         (case_dir / "audit").mkdir(parents=True, exist_ok=True)
-        with open(case_dir / "audit" / "cli-approve.jsonl", "a", encoding="utf-8") as f:
+        log_file = case_dir / "audit" / "cli-approve.jsonl"
+        with os.fdopen(open_case_file(log_file), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, default=str) + "\n")
             f.flush()
             os.fsync(f.fileno())

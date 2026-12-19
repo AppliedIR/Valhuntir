@@ -1734,6 +1734,9 @@ def _finish_update(
         except OSError:
             pass  # non-fatal
 
+    # Step 4.7: the wintools share can read every case's own files
+    _repair_case_files()
+
     # Step 5: Redeploy forensic controls
     from vhir_cli.commands import client_setup
 
@@ -1914,6 +1917,91 @@ def _finish_update(
     _offer_sift_tools()
     if not done and reason != RESTART_REASON:  # the asked one exits 0
         sys.exit(1)
+
+
+def _cases_roots() -> list[str]:
+    """The cases root the CLI uses here, and the gateway's own: its unit and
+    start script set VHIR_CASES_DIR, which this shell may lack."""
+    from vhir_cli.case_io import DEFAULT_CASES_DIR
+
+    roots = [os.environ.get("VHIR_CASES_DIR") or DEFAULT_CASES_DIR]
+    for path, lead in (
+        (Path.home() / ".config/systemd/user/vhir-gateway.service", "Environment="),
+        (Path.home() / ".vhir" / "start-gateway.sh", "export "),
+    ):
+        try:
+            for line in path.read_text().splitlines():
+                if line.startswith(lead):
+                    for word in shlex.split(line[len(lead) :]):
+                        name, _, value = word.partition("=")
+                        if name == "VHIR_CASES_DIR" and value:
+                            roots.append(value)
+        except (OSError, ValueError):
+            continue
+    return roots
+
+
+def _repair_case_files() -> None:
+    """Give the group read access to CASE.yaml and evidence.json in every case
+    this box knows (`case_io.repair_case_files`): under the cases roots, in
+    the recorded folders, and the active one, whose folders are also opened
+    on a box with the wintools share. A failure is a warning, never a stop."""
+    from vhir_cli.case_identity import _read_paths
+    from vhir_cli.case_io import repair_case_files
+    from vhir_cli.commands.join import _active_case_dir
+    from vhir_cli.display import one_line
+    from vhir_cli.main import _open_case_folders, _wintools_configured
+
+    def warn(what, e) -> None:
+        why = getattr(e, "strerror", None) or e
+        print(
+            f"  Warning: case file permissions not checked in {one_line(what)}: "
+            f"{one_line(why)}",
+            file=sys.stderr,
+        )
+
+    folders: list[Path] = []
+    for root in dict.fromkeys(_cases_roots()):
+        try:
+            folders += sorted(Path(root).iterdir())
+        except FileNotFoundError:
+            continue  # no case made there yet
+        except OSError as e:
+            warn(root, e)
+    try:
+        folders += map(Path, _read_paths().values())
+    except Exception as e:
+        warn("the recorded case folders", e)
+    active = None
+    try:
+        active = _active_case_dir()
+    except Exception as e:
+        warn("the active case", e)
+    if active is not None:
+        folders.append(active)
+    seen = set()
+    for folder in folders:
+        try:
+            real = os.path.realpath(folder)
+            if real in seen:
+                continue
+            seen.add(real)
+            os.stat(folder / "CASE.yaml")
+            if names := repair_case_files(folder):
+                print(
+                    f"  Case {one_line(folder.name)}: gave its group read access to "
+                    f"{', '.join(names)}"
+                )
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # not a case, or a recorded folder that is gone
+        except Exception as e:
+            warn(folder, e)
+    try:
+        joined = active is not None and _wintools_configured()
+        if joined and (note := _open_case_folders(active)):
+            print(f"  Warning: {one_line(note)}", file=sys.stderr)
+    except Exception as e:
+        warn(active, e)
 
 
 def _needs_restart(pre_update_git: dict, repos, launchers_updated) -> bool:

@@ -1652,9 +1652,7 @@ def _repoint_evidence(
     if moved:
         from vhir_cli.case_io import _atomic_write
 
-        mode = reg.stat().st_mode & 0o777
         _atomic_write(reg, json.dumps(data, indent=2, default=str))
-        os.chmod(reg, mode)
     return moved, absent, outside
 
 

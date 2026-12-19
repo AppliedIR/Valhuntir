@@ -1,8 +1,7 @@
 """`vhir report --save` over an existing report keeps that report's file
 mode: the new file is made 0600 and given the old mode before it replaces
 the old one, so the report is never more widely readable than it was, even
-while it is replaced. A new report is created as before (0666 less the
-umask)."""
+while it is replaced. A new report is a case file: 0640, whatever the umask."""
 
 from __future__ import annotations
 
@@ -57,9 +56,9 @@ def test_a_report_saved_over_keeps_its_mode_at_umask_022(
     assert _mode(out) == old_mode, oct(_mode(out))
 
 
-def test_a_new_report_is_created_as_before(tmp_path, monkeypatch, umask_022):
+def test_a_new_report_is_readable_by_its_group(tmp_path, monkeypatch, umask_022):
     case = _case(tmp_path, monkeypatch)
     out = case / "reports" / "new.txt"
     _save_to(out)
     assert out.is_file()
-    assert _mode(out) == 0o644, oct(_mode(out))
+    assert _mode(out) == 0o640, oct(_mode(out))

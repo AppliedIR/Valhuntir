@@ -29,7 +29,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vhir_cli.approval_auth import require_tty_confirmation
-from vhir_cli.case_io import CaseError, case_lines, get_case_dir, read_regular
+from vhir_cli.case_io import (
+    CaseError,
+    case_lines,
+    get_case_dir,
+    open_case_file,
+    read_regular,
+)
 from vhir_cli.display import display_safe
 from vhir_cli.display import lines as indent_lines
 from vhir_cli.provenance_view import registered_by_text
@@ -803,8 +809,7 @@ def _registry_lock(case_dir):
     another wrote meanwhile. Hashing and moving files are done outside it. The
     file holds nothing and is never evidence."""
     lock = Path(case_dir) / "evidence.json.lock"
-    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
-    fd = os.open(lock, flags, 0o644)
+    fd = open_case_file(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -1093,7 +1098,7 @@ def _log_evidence_action(
             "os_user": identity["os_user"],
         }
         entry.update(extra)
-        with open(log_file, "a", encoding="utf-8") as f:
+        with os.fdopen(open_case_file(log_file), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
             f.flush()
             os.fsync(f.fileno())

@@ -129,7 +129,9 @@ def cmd_config(args, identity: dict) -> None:
         try:
             from vhir_cli.case_io import _atomic_write
 
-            _atomic_write(config_path, yaml.dump(config, default_flow_style=False))
+            _atomic_write(
+                config_path, yaml.dump(config, default_flow_style=False), mode=0o600
+            )
         except (OSError, yaml.YAMLError) as e:
             print(f"Failed to write configuration: {e}", file=sys.stderr)
             return

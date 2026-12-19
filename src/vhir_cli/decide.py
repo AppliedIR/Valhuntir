@@ -287,6 +287,7 @@ def _set_aside(path: Path, stamp: str) -> Path:
             except FileExistsError:
                 continue
             with os.fdopen(fd, "wb") as f:
+                case_io.set_mode(f.fileno(), case_io.CASE_FILE_MODE)
                 f.write(path.read_bytes())
                 f.flush()
                 os.fsync(f.fileno())
@@ -298,6 +299,7 @@ def _set_aside(path: Path, stamp: str) -> Path:
 def _write_delta(path: Path, delta: dict) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     with os.fdopen(fd, "w") as f:
+        case_io.set_mode(f.fileno(), case_io.CASE_FILE_MODE)
         json.dump(delta, f, indent=2)
         f.flush()
         os.fsync(f.fileno())

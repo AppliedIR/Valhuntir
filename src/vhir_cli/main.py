@@ -1147,7 +1147,7 @@ def _case_init_data(
 
     import yaml
 
-    from vhir_cli.case_io import _atomic_write
+    from vhir_cli.case_io import _atomic_write, open_case_file
 
     if cases_dir is None:
         cases_dir = Path(os.environ.get("VHIR_CASES_DIR", DEFAULT_CASES_DIR))
@@ -1206,11 +1206,11 @@ def _case_init_data(
     )
 
     for fname in ("findings.json", "timeline.json", "todos.json"):
-        with open(case_dir / fname, "w") as f:
+        with os.fdopen(open_case_file(case_dir / fname, os.O_WRONLY), "w") as f:
             f.write("[]")
             f.flush()
             os.fsync(f.fileno())
-    with open(case_dir / "evidence.json", "w") as f:
+    with os.fdopen(open_case_file(case_dir / "evidence.json", os.O_WRONLY), "w") as f:
         json.dump({"files": []}, f)
         f.flush()
         os.fsync(f.fileno())
@@ -1263,7 +1263,7 @@ def _case_init_data(
             previous = pointer.read_text().strip()
         except (OSError, UnicodeDecodeError):
             previous = ""  # unreadable: it is still replaced, but names no case
-        _atomic_write(pointer, str(case_dir.resolve()))
+        _atomic_write(pointer, str(case_dir.resolve()), mode=0o600)
         activation = {
             "active": case_id,
             "previous": Path(previous).name if previous else None,
@@ -1285,14 +1285,17 @@ def _case_init_data(
 
 
 def _open_case_folders(case_dir: Path) -> str | None:
-    """On a box joined with vhir's own share, open `extractions/` and
-    `audit/` to 0775 by the owner's own chmod, so files the share writes as
-    the installer's group can go in them, old cases included: only a folder
-    whose group is the installer's private group (checked at join). Returns
-    what was left as it was, or None."""
+    """On a box joined with vhir's own share, open the case to it by the
+    owner's own chmod, so files the share writes as the installer's group can
+    go in it, old cases included: the case folder itself gets group rwx added
+    (never narrowed; wintools checks the share by making a file there), and
+    `extractions/` and `audit/` are set to 0775. Only a folder whose group is
+    the installer's private group (checked at join). Returns what was left as
+    it was, or None."""
     import grp
     import os
     import stat
+    from pathlib import Path
 
     from vhir_cli.commands.join import SHARE_NAME, share_settings
 
@@ -1303,13 +1306,14 @@ def _open_case_folders(case_dir: Path) -> str | None:
     try:
         gid = grp.getgrnam(group).gr_gid
     except KeyError:
-        return f"extractions/ and audit/ left as they are: group {group!r} not found"
-    root = os.path.realpath(case_dir)
+        return f"the case's folders left as they are: group {group!r} not found"
+    root = os.path.realpath(case_dir)  # the case path itself may be a link
     notes = []
-    for name in ("extractions", "audit"):
-        path = case_dir / name
+    for name in ("", "extractions", "audit"):  # "": the case folder itself
+        path = case_dir / name if name else Path(root)
         try:
-            path.mkdir(exist_ok=True)
+            if name:
+                path.mkdir(exist_ok=True)
             if os.path.commonpath([os.path.realpath(path), root]) != root:
                 notes.append(f"{path} left as it is: it leads outside the case")
                 continue
@@ -1320,7 +1324,8 @@ def _open_case_folders(case_dir: Path) -> str | None:
                 if not stat.S_ISDIR(st.st_mode) or st.st_gid != gid:
                     notes.append(f"{path} left as it is: its group isn't {group}")
                     continue
-                os.fchmod(fd, 0o775)
+                mode = stat.S_IMODE(st.st_mode)
+                os.fchmod(fd, 0o775 if name else mode | stat.S_IRWXG)
             finally:
                 os.close(fd)
         except OSError as e:
@@ -1605,7 +1610,8 @@ def _case_activate_data(case_id: str, cases_dir=None) -> dict:
         cases_dir: Path to cases directory. Defaults to VHIR_CASES_DIR env or "cases".
 
     Returns:
-        Dict with case_id, case_dir.
+        Dict with case_id, case_dir, and made_readable (the case files whose
+        group was given read access) when there are any.
 
     Raises:
         ValueError: If case_id is invalid or case not found.
@@ -1614,7 +1620,7 @@ def _case_activate_data(case_id: str, cases_dir=None) -> dict:
     import os
     from pathlib import Path
 
-    from vhir_cli.case_io import _atomic_write
+    from vhir_cli.case_io import _atomic_write, repair_case_files
 
     if cases_dir is None:
         cases_dir = Path(os.environ.get("VHIR_CASES_DIR", DEFAULT_CASES_DIR))
@@ -1635,12 +1641,16 @@ def _case_activate_data(case_id: str, cases_dir=None) -> dict:
 
     ensure_identity(case_dir)
     record_case_path(case_dir)
+    repaired = repair_case_files(case_dir)
 
     vhir_dir = Path.home() / ".vhir"
     vhir_dir.mkdir(exist_ok=True)
-    _atomic_write(vhir_dir / "active_case", str(case_dir.resolve()))
+    _atomic_write(vhir_dir / "active_case", str(case_dir.resolve()), mode=0o600)
 
-    return {"case_id": case_id, "case_dir": str(case_dir)}
+    result = {"case_id": case_id, "case_dir": str(case_dir)}
+    if repaired:
+        result["made_readable"] = repaired
+    return result
 
 
 def _case_new_identity(args) -> None:
@@ -1697,6 +1707,10 @@ def _case_activate(args, identity: dict) -> None:
         sys.exit(1)
 
     print(f"Active case: {data['case_id']}")
+    if data.get("made_readable"):
+        print(
+            f"  Gave the case's group read access to: {', '.join(data['made_readable'])}"
+        )
 
     if _wintools_configured():
         _share_active_case(Path(data["case_dir"]), args.case_id)
@@ -1831,7 +1845,7 @@ def _case_reopen(args, identity: dict) -> None:
 
     import yaml
 
-    from vhir_cli.case_io import _atomic_write, _validate_case_id
+    from vhir_cli.case_io import _atomic_write, _validate_case_id, repair_case_files
 
     case_id = args.case_id
     _validate_case_id(case_id)
@@ -1873,9 +1887,11 @@ def _case_reopen(args, identity: dict) -> None:
     # Set as active case
     vhir_dir = Path.home() / ".vhir"
     vhir_dir.mkdir(exist_ok=True)
-    _atomic_write(vhir_dir / "active_case", str(case_dir.resolve()))
+    _atomic_write(vhir_dir / "active_case", str(case_dir.resolve()), mode=0o600)
 
     print(f"Case {case_id} reopened and set as active.")
+    if repaired := repair_case_files(case_dir):
+        print(f"  Gave the case's group read access to: {', '.join(repaired)}")
 
     if _wintools_configured():
         _share_active_case(case_dir, case_id)

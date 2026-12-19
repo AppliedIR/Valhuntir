@@ -347,7 +347,7 @@ def test_a_record_step_that_fails_changes_nothing(home, monkeypatch, capsys):
 
     _, copy, before = _copied(home)
 
-    def fail(path, content):
+    def fail(path, content, mode=None):
         raise OSError(13, "Permission denied", str(path))
 
     monkeypatch.setattr(case_identity, "_atomic_write", fail)

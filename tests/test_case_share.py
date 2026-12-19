@@ -4,8 +4,8 @@ The share is `[vhir-cases]`, writing files as the installer and the
 installer's own group, which join first checks no other account can use. A
 box joined under the old `[cases]` keeps that share as it was until it joins
 again, and update says so. Sharing a case writes its marker (the case's folder
-name, which wintools checks before it writes) and opens `extractions/` and
-`audit/` to the owner's group. Accounts and commands are stand-ins.
+name, which wintools checks before it writes) and opens the case folder,
+`extractions/` and `audit/` to the owner's group. Accounts and commands are stand-ins.
 """
 
 from __future__ import annotations
@@ -296,9 +296,31 @@ def test_an_old_cases_folders_are_opened_to_the_private_group(
     assert _mode(case / "extractions" / "wintools") == 0o2775
 
 
+@pytest.mark.parametrize(
+    "before, after",
+    [(0o700, 0o770), (0o755, 0o775), (0o775, 0o775), (0o2770, 0o2770)],
+    ids=["0700", "0755", "0775", "2770"],
+)
+def test_the_case_folder_itself_is_opened_to_the_group_and_never_narrowed(
+    case, tmp_path, monkeypatch, before, after
+):
+    _joined(monkeypatch, tmp_path)
+    case.chmod(before)
+    link = tmp_path / "link"
+    link.symlink_to(case)  # the case path may be a link: its target is opened
+    old = os.umask(0o077)
+    try:
+        assert main._open_case_folders(link) is None
+    finally:
+        os.umask(old)
+    assert _mode(case) == after
+    assert _mode(case / "extractions") == 0o775 and _mode(case / "audit") == 0o775
+
+
 def test_a_folder_of_another_group_is_left_as_it_is(case, tmp_path, monkeypatch):
     _joined(monkeypatch, tmp_path)
     _closed(case)
+    case.chmod(0o700)
     real = os.fstat
 
     def other_group(fd):  # the folder belongs to a shared group, not the private one
@@ -310,7 +332,7 @@ def test_a_folder_of_another_group_is_left_as_it_is(case, tmp_path, monkeypatch)
     monkeypatch.setattr(os, "fstat", other_group)
     warning = main._set_case_wintools_permissions(case)
     assert "left as it is: its group isn't" in warning
-    assert _mode(case / "audit") == 0o700
+    assert _mode(case / "audit") == 0o700 and _mode(case) == 0o700
 
 
 def test_a_failed_group_step_still_opens_the_folders(case, tmp_path, monkeypatch):
@@ -331,8 +353,9 @@ def test_a_box_not_joined_with_vhirs_share_leaves_the_folders(
 ):
     _joined(monkeypatch, tmp_path, share_name="cases")
     _closed(case)
+    case.chmod(0o700)
     main._set_case_wintools_permissions(case)
-    assert _mode(case / "audit") == 0o700
+    assert _mode(case / "audit") == 0o700 and _mode(case) == 0o700
 
 
 def test_sharing_a_case_no_longer_writes_the_marker_itself(case, tmp_path, monkeypatch):

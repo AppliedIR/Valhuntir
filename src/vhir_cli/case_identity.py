@@ -207,7 +207,9 @@ def record_case_path(case_dir: Path) -> None:
             )
         if recorded != here:
             paths[identity] = here
-            _atomic_write(_paths_file(), json.dumps(paths, indent=2, sort_keys=True))
+            _atomic_write(
+                _paths_file(), json.dumps(paths, indent=2, sort_keys=True), mode=0o600
+            )
 
 
 def _put_back(path: Path, data: bytes, mode: int) -> None:
@@ -274,6 +276,7 @@ def new_identity(case_dir: Path) -> str:
             _atomic_write(
                 _paths_file(),
                 json.dumps({**paths, new: here}, indent=2, sort_keys=True),
+                mode=0o600,
             )
             try:
                 with module.case_lock(case_dir, shared=False):
@@ -281,7 +284,9 @@ def new_identity(case_dir: Path) -> str:
             except BaseException:
                 with contextlib.suppress(OSError):
                     _atomic_write(
-                        _paths_file(), json.dumps(paths, indent=2, sort_keys=True)
+                        _paths_file(),
+                        json.dumps(paths, indent=2, sort_keys=True),
+                        mode=0o600,
                     )
                 raise
     except module.CaseLockBusy as e:

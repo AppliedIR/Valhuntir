@@ -262,22 +262,21 @@ def _save_output(
         out.parent.mkdir(parents=True, exist_ok=True)
         # a new file renamed over the old one: a write that raises leaves it whole
         tmp = resolved.parent / f".{resolved.name}.{secrets.token_hex(4)}.tmp"
-        # a report saved over another keeps that one's mode: its new file is
-        # made 0600 and given the old mode before it takes the old one's place
+        # a report saved over another keeps that one's mode, and a new one gets
+        # a case file's: the file is made 0600 and given its mode before it
+        # takes its place
         try:
             kept = stat.S_IMODE(os.stat(resolved).st_mode)
         except FileNotFoundError:
             kept = None
         try:
-            if kept is None:
-                f = open(tmp, "x")
-            else:
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-                f = os.fdopen(os.open(tmp, flags, 0o600), "w")
-            with f:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+            with os.fdopen(os.open(tmp, flags, 0o600), "w") as f:
                 f.write(content)
                 f.flush()
-                if kept is not None:
+                if kept is None:
+                    case_io.set_mode(f.fileno(), case_io.CASE_FILE_MODE)
+                else:
                     os.fchmod(f.fileno(), kept)
                 os.fsync(f.fileno())
             os.replace(tmp, resolved)
@@ -324,7 +323,8 @@ def _record_save(case_dir: Path, out: Path) -> None:
             "result_summary": summary,
         }
         (case_dir / "audit").mkdir(parents=True, exist_ok=True)
-        with open(case_dir / "audit" / "vhir-cli.jsonl", "a", encoding="utf-8") as f:
+        log_file = case_dir / "audit" / "vhir-cli.jsonl"
+        with os.fdopen(case_io.open_case_file(log_file), "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, default=str) + "\n")
             f.flush()
             os.fsync(f.fileno())

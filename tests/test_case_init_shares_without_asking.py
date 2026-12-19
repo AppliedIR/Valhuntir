@@ -114,10 +114,10 @@ def test_init_leaves_the_share_alone_when_the_case_is_not_made_active(
     calls = []
     real_write = case_io._atomic_write
 
-    def write(path, text):
+    def write(path, text, mode=None):
         if Path(path).name == "active_case":
             raise OSError(28, "No space left on device")
-        return real_write(path, text)
+        return real_write(path, text, mode)
 
     monkeypatch.setattr(case_io, "_atomic_write", write)
     monkeypatch.setattr(main, "_wintools_configured", lambda: True)

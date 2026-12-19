@@ -99,6 +99,8 @@ These rules replace the previous generic denylist (rm -rf, mkfs, dd) with target
 
 Case data files with forensic value (findings.json, timeline.json, approvals.jsonl) are set to chmod 444 (read-only) after every write. The owning process unlocks before writing and relocks after. This is a speed bump, not a wall — the LLM process can chmod — but combined with deny rules and the PreToolUse hook it adds another layer.
 
+CASE.yaml, evidence.json, todos.json, the `vhir` command's own audit logs and new reports saved with `vhir report --save` are made 0640 whatever the umask, so the wintools share can read them through the case's group; a file whose group can already read it keeps its mode.
+
 At case initialization, the filesystem is checked. Non-POSIX filesystems (NTFS, exFAT, VFAT) trigger a warning since chmod has no effect.
 
 ### L6 — One Verdict Source

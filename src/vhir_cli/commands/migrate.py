@@ -32,6 +32,7 @@ from vhir_cli.case_io import (
     case_id_of,
     get_case_dir,
     get_examiner,
+    open_case_file,
 )
 
 
@@ -241,7 +242,8 @@ def cmd_migrate(args, identity: dict) -> None:
 
     # Merge actions
     if all_actions:
-        with open(case_dir / "actions.jsonl", "a", encoding="utf-8") as f:
+        fd = open_case_file(case_dir / "actions.jsonl")
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             for entry in all_actions:
                 f.write(json.dumps(entry, default=str) + "\n")
             f.flush()
@@ -249,7 +251,8 @@ def cmd_migrate(args, identity: dict) -> None:
 
     # Merge approvals
     if all_approvals:
-        with open(case_dir / "approvals.jsonl", "a", encoding="utf-8") as f:
+        fd = open_case_file(case_dir / "approvals.jsonl")
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             for entry in all_approvals:
                 f.write(json.dumps(entry, default=str) + "\n")
             f.flush()
@@ -277,7 +280,8 @@ def cmd_migrate(args, identity: dict) -> None:
     # Copy evidence_access.jsonl
     access_file = examiners_root / examiner / "evidence_access.jsonl"
     if access_file.exists():
-        with open(case_dir / "evidence_access.jsonl", "a", encoding="utf-8") as f:
+        fd = open_case_file(case_dir / "evidence_access.jsonl")
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(access_file.read_text())
 
     # --- Phase 4: Update CASE.yaml ---

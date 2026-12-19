@@ -66,10 +66,10 @@ def test_a_pointer_that_cannot_be_written_is_not_reported_as_a_switch(
 
     real = case_io._atomic_write
 
-    def write(path, text):
+    def write(path, text, mode=None):
         if path.name == "active_case":
             raise OSError("read-only")
-        real(path, text)
+        real(path, text, mode)
 
     monkeypatch.setattr(case_io, "_atomic_write", write)
     data = main._case_init_data(

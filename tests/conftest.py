@@ -166,6 +166,16 @@ def data_installed(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_case_repair(monkeypatch):
+    """vhir update gives the group read access to this box's case files: no
+    test reaches the host's own cases. tests/test_case_file_modes.py restores
+    it over its own folder."""
+    from vhir_cli.commands import update
+
+    monkeypatch.setattr(update, "_repair_case_files", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_codex_version_note(monkeypatch):
     """No test runs the host's `codex --version`: client setup's version note
     is a no-op. tests/test_codex_version_note.py restores it with a stand-in."""

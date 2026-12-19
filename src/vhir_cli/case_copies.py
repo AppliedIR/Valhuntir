@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from vhir_cli import ledger
+from vhir_cli.case_io import CASE_FILE_MODE, set_mode
 
 _CHAIN_ID = re.compile(r"[0-9a-f]{16}")
 _DIVERGED = re.compile(r"chain ([0-9a-f]{16}): copies ")
@@ -50,6 +51,7 @@ def _write(path: Path, data: bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
+            set_mode(f.fileno(), CASE_FILE_MODE)
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
