@@ -1791,12 +1791,29 @@ def _push_smb_credentials(password: str, smb_user: str = "vhir-smb") -> None:
     )
 
 
+def _activation_refused(body: bytes) -> str:
+    """Why a 200 reply to a case activation says it failed, or ""."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    if data.get("error"):
+        return str(data["error"])
+    status = data.get("status")
+    return f"status {status}" if status in ("error", "failed") else ""
+
+
 def notify_wintools_case_activated(case_id: str) -> bool:
-    """Notify wintools-mcp of case activation. Non-fatal on failure.
+    """Notify wintools-mcp of case activation. Non-fatal on failure, which is
+    said on stderr with the command that tries again.
 
     Returns True if notification succeeded or wintools is not configured.
-    Returns False only on actual communication failure.
+    Returns False when wintools wasn't reached or refused it.
     """
+    import shlex
+    import urllib.error
     import urllib.request
     from urllib.parse import urlparse, urlunparse
 
@@ -1813,32 +1830,47 @@ def notify_wintools_case_activated(case_id: str) -> bool:
     if not url or not token:
         return True  # wintools not configured -- not a failure
 
-    parsed = urlparse(url)
-    activate_url = urlunparse(parsed._replace(path="/cases/activate"))
-
-    payload = json.dumps({"case_id": case_id}).encode()
-    req = urllib.request.Request(
-        activate_url,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-        },
-    )
+    case = _shown(case_id)
+    retry = _shown(f"vhir case activate {shlex.quote(case_id)}")
     try:
+        activate_url = urlunparse(urlparse(url)._replace(path="/cases/activate"))
+        req = urllib.request.Request(
+            activate_url,
+            data=json.dumps({"case_id": case_id}).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+            },
+        )
         kwargs = {"timeout": 10}
         if activate_url.startswith("https"):
             kwargs["context"] = _wintools_ssl_context(wt, "the case activation")
-            if kwargs["context"] is None:
+            if kwargs["context"] is None:  # it has said why
+                print(
+                    f"  Windows tools can't write to case {case} until wintools is told "
+                    f"it's active: once it's joined again, run `{retry}`.",
+                    file=sys.stderr,
+                )
                 return False
-        with urllib.request.urlopen(req, **kwargs):
-            pass
-        return True
-    except (ConnectionError, OSError):
-        return False
-    except Exception as e:
-        print(f"Warning: failed to notify wintools of activation: {e}", file=sys.stderr)
-        return False
+        with urllib.request.urlopen(req, **kwargs) as resp:
+            why = _activation_refused(resp.read(10_000))
+        if not why:
+            return True
+    except urllib.error.HTTPError as e:
+        why = f"HTTP {e.code}"
+    except OSError as e:
+        inner = getattr(e, "reason", None)
+        e = inner if isinstance(inner, OSError) else e
+        why = e.strerror or str(inner or e) or type(e).__name__
+    except Exception as e:  # its text can hold the URL or the token: not shown
+        why = type(e).__name__
+    why = _shown(" ".join(why.split())[:200])
+    print(
+        f"Warning: wintools wasn't told that {case} is active ({why}). Windows tools "
+        f"can't write to this case until it is: once wintools answers, run `{retry}`.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def notify_wintools_case_deactivated() -> bool:
