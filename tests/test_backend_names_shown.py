@@ -90,6 +90,22 @@ def test_setup_test_lists_each_backend_escaped(monkeypatch, capsys, name, shown)
     assert f"  {'zz-mcp':25s} FAIL ({ERROR_SHOWN})" in lines, out
 
 
+def test_setup_test_counts_a_degraded_backend_as_running(monkeypatch, capsys):
+    backends = {
+        "sift-mcp": {"status": "ok", "tools": 8},
+        "wintools-mcp": {"status": "degraded", "error": ERROR, "tools": 9},
+        "zz-mcp": {"status": "error", "error": "closed"},
+    }
+    reply = json.dumps({"status": "degraded", "backends": backends}).encode()
+    monkeypatch.setattr(gateway, "get_local_gateway_url", lambda: "http://gw:4508")
+    monkeypatch.setattr(gateway, "get_local_ssl_context", lambda: None)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Reply(reply))
+    _run_connectivity_test()
+    lines = capsys.readouterr().out.splitlines()
+    assert f"  {'wintools-mcp':25s} running, but degraded ({ERROR_SHOWN})" in lines
+    assert "2 of 3 backends running. 1 degraded. 1 failed." in lines, lines
+
+
 GATEWAY = ("http://localhost:4508", "tok", None)
 STDIO_SHOWN = "stdio\\x1b"
 

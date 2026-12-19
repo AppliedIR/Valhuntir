@@ -803,8 +803,8 @@ def refresh_claude_code(budget, clients) -> tuple[str, str] | None:
     if not claude_code_refreshes(clients):
         return None
 
-    def fine(v) -> bool:  # busy: alive, answering a call
-        return isinstance(v, dict) and v.get("status") in ("ok", "busy")
+    def fine(v) -> bool:  # busy: alive, answering a call; degraded: it answers
+        return isinstance(v, dict) and v.get("status") in ("ok", "busy", "degraded")
 
     def up(b) -> bool:  # listed: no wait for a backend that isn't up
         return isinstance(b, dict) and bool(b)

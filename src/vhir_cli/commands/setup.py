@@ -379,6 +379,7 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
         return
 
     ok_count = 0
+    degraded_count = 0  # counted as running too
     starting_count = 0
     stopped_count = 0
     fail_count = 0
@@ -391,6 +392,11 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             tools = _lc_shown(str(health.get("tools", "?")))
             print(f"  {name:25s} running ({tools} tools)")
             ok_count += 1
+        elif bstatus == "degraded":  # it answers, but can't do all its work
+            err = _lc_shown(str(health.get("error", "unknown error")))
+            print(f"  {name:25s} running, but degraded ({err})")
+            ok_count += 1
+            degraded_count += 1
         elif bstatus == "starting":
             print(f"  {name:25s} still starting (the gateway is starting it)")
             starting_count += 1
@@ -404,6 +410,8 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
 
     total = ok_count + starting_count + stopped_count + fail_count
     print(f"\n{ok_count} of {total} backends running.", end="")
+    if degraded_count:
+        print(f" {degraded_count} degraded.", end="")
     if starting_count:
         print(f" {starting_count} still starting.", end="")
     if stopped_count:

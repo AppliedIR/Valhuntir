@@ -1880,8 +1880,9 @@ def _finish_update(
         def named(n):  # the gateway's text, each control character escaped
             e = b[n].get("error") if isinstance(b[n], dict) else None
             e = " ".join(e.split()) if isinstance(e, str) else ""
-            if isinstance(b[n], dict) and b[n].get("status") == "busy":  # it's running
-                e = f"busy: {e}" if e else "busy"
+            s = b[n].get("status") if isinstance(b[n], dict) else None
+            if s in ("busy", "degraded"):  # it's running
+                e = f"{s}: {e}" if e else s
             return client_setup._lc_shown(f"{n} ({e})" if e else str(n))
 
         if down := [

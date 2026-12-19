@@ -438,9 +438,14 @@ BUSY = {"status": "busy", "type": "stdio", "error": "no answer to a ping within 
             BUSY, f"{TRIAGE} (busy: no answer to a ping within 5 s).", id="ping"
         ),
         pytest.param({"status": "busy"}, f"{TRIAGE} (busy).", id="no-text"),
+        pytest.param(
+            {"status": "degraded", "error": "can't write to the case"},
+            f"{TRIAGE} (degraded: can't write to the case).",
+            id="degraded",
+        ),
     ],
 )
-def test_a_busy_backend_with_no_entry_is_added_and_named_busy(
+def test_a_running_backend_not_ok_with_no_entry_is_added_and_named(
     box, capsys, entry, named
 ):
     run = _refresh(
