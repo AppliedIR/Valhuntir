@@ -1880,22 +1880,22 @@ def _finish_update(
     if done:  # each backend not ok, with its error; the refresh didn't add it
         b = health.backends or {}
 
+        def status(n):
+            return b[n].get("status") if isinstance(b[n], dict) else None
+
         def named(n):  # the gateway's text, each control character escaped
             e = b[n].get("error") if isinstance(b[n], dict) else None
             e = " ".join(e.split()) if isinstance(e, str) else ""
-            s = b[n].get("status") if isinstance(b[n], dict) else None
+            s = status(n)
             if s in ("busy", "degraded"):  # it's running
                 e = f"{s}: {e}" if e else s
             return client_setup._lc_shown(f"{n} ({e})" if e else str(n))
 
-        if down := [
-            named(n)
-            for n in sorted(b)
-            if not isinstance(b[n], dict) or b[n].get("status") != "ok"
-        ]:
-            line = f"  These backends aren't ok: {', '.join(down)}."
+        if down := [n for n in sorted(b) if status(n) != "ok"]:
+            line = f"  These backends aren't ok: {', '.join(map(named, down))}."
             line += " Check: vhir service status"
-            if client_setup.claude_code_refreshes(clients):
+            stopped = [n for n in down if status(n) not in ("busy", "degraded")]
+            if stopped and client_setup.claude_code_refreshes(clients):
                 line += (
                     ". A backend that isn't running isn't added to Claude Code;"
                     " run `vhir update` again once it is."

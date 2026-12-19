@@ -456,7 +456,8 @@ def test_a_running_backend_not_ok_with_no_entry_is_added_and_named(
     )
     assert _servers(run).get(TRIAGE) == _entry(TRIAGE), _servers(run)
     assert len(run.asked) == 1
-    assert f"{NOT_OK}{named}{NOT_ADDED}" in run.block, run.block
+    # it was added: nothing says a backend that isn't running isn't
+    assert f"{NOT_OK}{named} Check: vhir service status" in run.block, run.block
     assert run.state.get("status") == "complete", run.state
     assert run.rc == 0
 
