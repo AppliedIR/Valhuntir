@@ -156,3 +156,44 @@ def test_another_backend_not_started_says_how_to_try_now(box, capsys):
         "not started (the gateway keeps retrying it; to try now: "
         "vhir service start opensearch-mcp)"
     )
+
+
+NOTE = (
+    "it writes known_good.db and context.db there;"
+    " point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them"
+)
+
+
+def test_missing_files_in_two_folders_say_where_to_point_the_server(
+    box, tmp_path, capsys
+):
+    a, b = tmp_path / "a", tmp_path / "b"
+    box.entry(
+        {
+            "WT_KNOWN_GOOD_DB": str(a / "known_good.db"),
+            "WT_CONTEXT_DB": str(b / "context.db"),
+        }
+    )
+    line = _line(capsys)
+    assert str(a / "known_good.db") in line and str(b / "context.db") in line
+    assert f"{DOWNLOADER} {a}" in line and NOTE in line
+
+
+def test_a_custom_file_name_says_where_to_point_the_server(box, tmp_path, capsys):
+    fetch = box.bin / "vhir-fetch-triage-db"  # on PATH, but it can't write this name
+    fetch.write_text("#!/bin/sh\n")
+    fetch.chmod(0o755)
+    big = tmp_path / "big" / "baseline.db"
+    box.entry({"WT_DATA_DIR": str(box.data), "WT_KNOWN_GOOD_DB": str(big)})
+    line = _line(capsys)
+    assert str(big) in line and f"{DOWNLOADER} {big.parent}" in line and NOTE in line
+    assert "run: vhir-fetch-triage-db" not in line
+
+
+def test_a_folder_with_a_space_is_quoted(box, tmp_path, capsys):
+    data = tmp_path / "my data"
+    data.mkdir()
+    (data / "context.db").write_bytes(b"x")
+    box.entry({"WT_DATA_DIR": str(data)})
+    line = _line(capsys)
+    assert f"{DOWNLOADER} '{data}'" in line and NOTE not in line

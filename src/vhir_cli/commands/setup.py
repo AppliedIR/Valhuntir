@@ -10,6 +10,7 @@ Subcommands:
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -136,16 +137,24 @@ def _triage_not_downloaded() -> str | None:
     missing = [p for p in paths if not p.is_file()]
     if not missing:
         return None
-    if shutil.which(FETCH_COMMAND):
-        run = FETCH_COMMAND
-    else:
-        python = conf.get("command") or sys.executable
-        folder = missing[0].parent
-        run = f"{python} -m windows_triage.scripts.download_databases --dest {folder}"
+    folder = missing[0].parent
+    run = (
+        f"{shlex.quote(str(conf.get('command') or sys.executable))}"
+        " -m windows_triage.scripts.download_databases"
+        f" --dest {shlex.quote(str(folder))}"
+    )
     names = " and ".join(str(p) for p in missing)
+    why = f"the Windows triage databases aren't downloaded (no {names})."
+    # the downloader writes its own names into one folder: where those are
+    # the files missing, that is all; else the server is pointed at them
+    own = {"known_good.db", "context.db"}
+    if all(p.name in own for p in missing) and {p.parent for p in missing} == {folder}:
+        return f"{why} To download them, run: " + (
+            FETCH_COMMAND if shutil.which(FETCH_COMMAND) else run
+        )
     return (
-        f"the Windows triage databases aren't downloaded (no {names})."
-        f" To download them, run: {run}"
+        f"{why} To download them, run: {run}; it writes known_good.db and"
+        " context.db there; point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them"
     )
 
 

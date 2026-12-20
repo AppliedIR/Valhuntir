@@ -436,7 +436,11 @@ def test_y5_the_flag_leaves_unknown_triage_and_names_the_command(
 # download over a context.db that may be the examiner's own build.
 
 IMAGE = {**st("unknown", TNEW), "missing": ["known_good.db"]}
-IMAGE_LINE = f"Triage databases: {TNEW}, a 13 MB download, known_good.db not installed."
+# the download writes both: the one there is replaced, and the line says so
+IMAGE_LINE = (
+    f"Triage databases: {TNEW}, a 13 MB download, known_good.db not installed."
+    " It replaces context.db."
+)
 
 
 def test_a_missing_database_is_named_in_the_offer(box, capsys):
