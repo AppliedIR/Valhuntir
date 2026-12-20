@@ -141,7 +141,7 @@ class _Frozen:
     def now(tz=None):
         from datetime import datetime, timezone
 
-        return datetime(2026, 12, 20, 9, 0, 0, tzinfo=timezone.utc)
+        return datetime(2999, 1, 1, 9, 0, 0, tzinfo=timezone.utc)  # after any real run
 
 
 def test_key_status_names_each_state(cfg):
@@ -425,7 +425,7 @@ def test_a_folder_with_several_backups_asks_which(cfg, stick, monkeypatch):
     _typed(monkeypatch, PW_A)
     keyport.backup("steve", cfg, stick)
     monkeypatch.setattr(credentials, "_tty_answer", lambda what, prompt: "2")
-    assert keyport._pick(stick).name == "vhir-key-steve-20261220T090000Z.json"
+    assert keyport._pick(stick).name == "vhir-key-steve-29990101T090000Z.json"
 
 
 def test_the_name_comes_from_the_backup(cfg, stick, tmp_path, monkeypatch, capsys):
