@@ -24,12 +24,11 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from vhir_cli import approval_auth, credentials, keys
-from vhir_cli.case_io import DEFAULT_CASES_DIR
+from vhir_cli.case_io import DEFAULT_CASES_DIR, _atomic_write
 
 ONLY_REMOVABLE = (
     "The private key backup goes only to removable media that you keep physically "
@@ -166,19 +165,20 @@ def backup(examiner: str, config_path: Path, target: Path) -> None:
     data = keys.parse(raw)
     approval_auth._check_lockout(examiner)
     pw = approval_auth.getpass_prompt(f"Current passphrase for {examiner}: ")
-    if not keys.check_password(data, pw):
-        approval_auth._record_failure(examiner)
-        raise credentials.CredentialError("Incorrect passphrase. Nothing was written.")
-    try:  # a key that doesn't open is never backed up
-        keys.open_key(data, examiner, pw)
-    except keys.KeyUnwrapFailed as e:
-        raise credentials.CredentialError(keys.KeyUnwrapFailed.MESSAGE) from e
-    approval_auth._clear_failures(examiner)
     now = datetime.now(timezone.utc)
+    envelope = keys.seal_backup(data, examiner, pw, now.isoformat())
+    try:  # the verifier, the seal and the private key all open before anything is written
+        keys.open_backup(envelope, pw)
+    except keys.KeyUnwrapFailed as e:
+        approval_auth._record_failure(examiner)
+        raise credentials.CredentialError(
+            "Incorrect passphrase. Nothing was written."
+        ) from e
+    except keys.BackupInvalid as e:
+        raise credentials.CredentialError(f"{e} Nothing was written.") from e
+    approval_auth._clear_failures(examiner)
     stem = f"vhir-key-{examiner}-{now.strftime('%Y%m%dT%H%M%SZ')}"
-    blob = json.dumps(
-        keys.seal_backup(data, examiner, pw, now.isoformat()), indent=1
-    ).encode()
+    blob = json.dumps(envelope, indent=1).encode()
     path, fp = Path(target) / f"{stem}.json", keys.key_fingerprint(keys.active(data))
     try:
         _write_new(path, blob)
@@ -196,22 +196,19 @@ def backup(examiner: str, config_path: Path, target: Path) -> None:
             os.fsync(dfd)
         finally:
             os.close(dfd)
-        keys.open_backup(json.loads(path.read_bytes()), pw)  # read back: it opens
+        if path.read_bytes() != blob:
+            raise OSError("what was read back differs from what was written")
     except FileExistsError as e:
         raise credentials.CredentialError(
             f"{e.filename} already exists. Nothing was overwritten."
         ) from e
-    except (OSError, ValueError, keys.KeyUnwrapFailed) as e:
+    except OSError as e:
         raise credentials.CredentialError(
             f"The backup couldn't be written and checked ({e}). Don't rely on it; "
             "make another."
         ) from e
-    mark = _mark_path(examiner)
-    mark.with_name(mark.name + ".tmp").write_text(
-        f"sha256 {hashlib.sha256(raw).hexdigest()}\nat {now.isoformat()}\n"
-        f"public-key-fingerprint {fp}\n"
-    )
-    os.replace(mark.with_name(mark.name + ".tmp"), mark)
+    _atomic_write(_mark_path(examiner), f"sha256 {hashlib.sha256(raw).hexdigest()}\n"
+                  f"at {now.isoformat()}\npublic-key-fingerprint {fp}\n", mode=0o600)  # fmt: skip
     print(f"Private key backup saved and read back: {path}")
     print(f"Public key fingerprint: {fp}")
     print(
@@ -253,19 +250,17 @@ def _open(source: Path) -> tuple[str, dict]:
         examiner = keys.backup_examiner(envelope)
     except (OSError, ValueError) as e:  # BackupInvalid is a ValueError
         raise credentials.CredentialError(f"{path}: {e} Nothing was imported.") from e
-    for left in (2, 1, 0):
-        pw = approval_auth.getpass_prompt(
-            f"Passphrase of the key backup for {examiner}: "
-        )
-        try:
-            return examiner, keys.open_backup(envelope, pw)
-        except keys.KeyUnwrapFailed:
-            print(
-                f"Incorrect passphrase. {left} attempt(s) remaining.", file=sys.stderr
-            )
-        except keys.BackupInvalid as e:
-            raise credentials.CredentialError(f"{e} Nothing was imported.") from e
-    raise credentials.CredentialError("Nothing was imported.")
+    approval_auth._check_lockout(examiner)
+    prompt = f"Passphrase of the key backup for {examiner}: "
+    try:
+        pw = credentials.ask_passphrase(examiner, prompt, envelope["keys_file"])
+        data = keys.open_backup(envelope, pw)
+    except credentials.AttemptsExhausted as e:
+        raise credentials.CredentialError("Nothing was imported.") from e
+    except keys.BackupInvalid as e:
+        raise credentials.CredentialError(f"{e} Nothing was imported.") from e
+    approval_auth._clear_failures(examiner)
+    return examiner, data
 
 
 def import_key(config_path: Path, source: Path) -> str:

@@ -150,7 +150,7 @@ def unwrap(entry: dict, kek: bytes, examiner: str) -> Ed25519PrivateKey:
 
 
 # absent or non-empty text; `signer` names the key's signer ("file" when absent)
-_TEXT = ("retired_reason", "confirmed_by", "confirmed_at", "alg", "signer")
+_TEXT = ("retired_reason", "confirmed_by", "confirmed_at", "signer")
 
 
 def keys_path(examiner: str, keys_dir: Path | None = None) -> Path:
@@ -445,17 +445,21 @@ def add_retired(
     return True
 
 
+def carry_confirmation(entry: dict, was: dict) -> None:
+    """A restored key's confirmation goes with it into a new record."""
+    for f in ("confirmed_by", "confirmed_at"):
+        if isinstance(was.get(f), str) and was[f]:
+            entry[f] = was[f]
+
+
 # --- Private key backup -------------------------------------------------------------
-
-
-def _canonical(obj: dict) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("ascii")
 
 
 def _seal(kek: bytes, envelope: dict) -> str:
     body = {k: v for k, v in envelope.items() if k != "seal"}
     key = hmac.new(kek, _SEAL_LABEL, hashlib.sha256).digest()
-    return hmac.new(key, _canonical(body), hashlib.sha256).hexdigest()
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hmac.new(key, canonical, hashlib.sha256).hexdigest()
 
 
 def seal_backup(data: dict, examiner: str, password: str, made_at: str) -> dict:
@@ -530,9 +534,7 @@ def adopt_import(imported: dict, local: dict | None, reason: str) -> dict:
         if fp in by_fp:
             mine = by_fp[fp]
             if held_here(k) and not held_here(mine):
-                mine.update(
-                    {f: k[f] for f in ("confirmed_by", "confirmed_at") if f in k}
-                )
+                carry_confirmation(mine, k)
             continue
         if k["status"] == "active":
             k = retired_entry(k["public_key"], reason, superseded_by=new_fp)
@@ -547,11 +549,10 @@ def add_old_keys(local: dict, imported: dict, reason: str) -> list[str]:
     have = {key_fingerprint(k) for k in local["keys"]}
     added = []
     for k in imported["keys"]:
-        fp = key_fingerprint(k)
-        if fp in have:
-            continue
-        if k["status"] == "active":
-            k = retired_entry(k["public_key"], reason)
-        local["keys"].append(k)
-        added.append(fp)
+        if (fp := key_fingerprint(k)) not in have:
+            active_ = k["status"] == "active"
+            local["keys"].append(
+                retired_entry(k["public_key"], reason) if active_ else k
+            )
+            added.append(fp)
     return added

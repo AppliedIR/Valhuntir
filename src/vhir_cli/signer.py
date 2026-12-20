@@ -1,10 +1,9 @@
 """One signer interface for the CLI and the Examiner Portal.
 
-A signer answers, for one examiner: the public key the ledger records (and its
-public key fingerprint), and signatures over the exact body strings a commit
-plan made. The active key entry's `signer` field names it; "file" (also when
-the field is absent) is the one built in: the private key in the keys file,
-wrapped under the passphrase.
+A signer answers, for one examiner: the public key the ledger records, and
+signatures over the exact body strings a commit plan made. The active key
+entry's `signer` field names it; "file" (also when the field is absent) is the
+one built in: the private key in the keys file, wrapped under the passphrase.
 
 The Portal asks a signer for its `route`:
 - BROWSER_UNWRAP: after the passphrase login the gateway hands the wrapped
@@ -40,20 +39,6 @@ class FileSigner:
     def public_key(self) -> str:
         return self.entry["public_key"]
 
-    @property
-    def fingerprint(self) -> str:
-        return keys.key_fingerprint(self.entry)
-
-    def login_material(self) -> dict:
-        """What the browser derives the login response from."""
-        return {"salt_auth": self.data["salt_auth"], "iterations": keys.ITERATIONS}
-
-    def browser_material(self) -> dict:
-        """What the browser unwraps the private key with, after the login."""
-        return {"wrapped_private": self.entry["wrapped_private"],
-                "public_key": self.public_key, "salt_ledger": self.data["salt_ledger"],
-                "iterations": keys.ITERATIONS}  # fmt: skip
-
     def unlock(self, prompt: str) -> tuple[Callable[[list[dict]], list[str]], str]:
         """The passphrase prompt (credentials.unlock); returns a function that
         signs body strings, and the public key."""
@@ -73,11 +58,6 @@ class ExternalSigner(FileSigner):
     def refusal(self) -> str:
         return (f"{self.examiner}'s signing key is held by the {self.name!r} signer, which "
                 "this Valhuntir doesn't include. Nothing was signed.")  # fmt: skip
-
-    def login_material(self) -> dict:
-        raise credentials.CredentialError(self.refusal())
-
-    browser_material = login_material
 
     def unlock(self, prompt: str):
         raise credentials.CredentialError(self.refusal())

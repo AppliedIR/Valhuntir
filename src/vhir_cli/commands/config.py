@@ -48,18 +48,23 @@ def cmd_enrol(args, identity: dict) -> None:
         _credential(credentials.enrol, name, config_path, by_name=True)
 
 
-def _import(flag: str, source: Path, identity: dict, config_path: Path) -> None:
-    """--import-key / --import-old-key; a backup made under another examiner
-    name makes it this box's name (its key is bound to it)."""
-    from vhir_cli import keyport, keys
+def _import(action, source: Path, config_path: Path) -> str:
+    from vhir_cli import keys
 
-    action = keyport.import_key if flag == "import_key" else keyport.import_old_key
     try:
-        name = action(config_path, source)
+        return action(config_path, source)
     except (credentials.CredentialError, keys.KeysFileInvalid, ValueError) as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
-    if flag == "import_key" and name != identity["examiner"]:
+
+
+def _import_key(source: Path, identity: dict, config_path: Path) -> None:
+    """--import-key; a backup made under another examiner name makes it this
+    box's name (its key is bound to it)."""
+    from vhir_cli import keyport
+
+    name = _import(keyport.import_key, source, config_path)
+    if name != identity["examiner"]:
         if identity["examiner_source"] == "env":
             print(f"VHIR_EXAMINER is set to {identity['examiner']} here: unset it to sign "
                   f"as {name}.", file=sys.stderr)  # fmt: skip
@@ -101,10 +106,14 @@ def cmd_config(args, identity: dict) -> bool | None:
 
         _credential(keyport.backup, examiner, config_path, target=Path(args.backup_key))
         return
-    for flag in ("import_key", "import_old_key"):
-        if getattr(args, flag, None):
-            _import(flag, Path(getattr(args, flag)), identity, config_path)
-            return
+    if getattr(args, "import_key", None):
+        _import_key(Path(args.import_key), identity, config_path)
+        return
+    if getattr(args, "import_old_key", None):
+        from vhir_cli import keyport
+
+        _import(keyport.import_old_key, Path(args.import_old_key), config_path)
+        return
 
     if args.show:
         if config_path.exists():

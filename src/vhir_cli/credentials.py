@@ -237,7 +237,7 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
     for k in (keys.load(examiner) or {"keys": []})["keys"]:  # restored records kept
         if keys.add_retired(data, k["public_key"], k.get("retired_reason") or "restored",
                             k.get("superseded_by")):  # fmt: skip
-            _carry_confirmation(data["keys"][-1], k)
+            keys.carry_confirmation(data["keys"][-1], k)
     _record_ledger_keys(examiner, data)
     keys.save(examiner, data)
     print(f"Passphrase and signing key set up for {examiner}.")
@@ -287,13 +287,6 @@ def _restore_records(examiner: str) -> dict[str, dict]:
         for k in entries
         if isinstance(k.get("public_key"), str) and keys.held_once_confirmed(k)
     }
-
-
-def _carry_confirmation(entry: dict, was: dict) -> None:
-    """A restored key's confirmation goes with it into a new record."""
-    for f in ("confirmed_by", "confirmed_at"):
-        if isinstance(was.get(f), str) and was[f]:
-            entry[f] = was[f]
 
 
 def _is_public_key(value) -> bool:
@@ -733,6 +726,15 @@ def unlock(examiner: str, prompt: str):
     Returns (private key, public key b64). KeyUnwrapFailed (not counted) and
     AttemptsExhausted are for the caller, which saves the decisions unsigned."""
     data = keys.load(examiner)
+    typed = ask_passphrase(examiner, prompt, data)
+    private = keys.open_key(data, examiner, typed)  # KeyUnwrapFailed: not counted
+    approval_auth._clear_failures(examiner)
+    return private, keys.active(data)["public_key"]
+
+
+def ask_passphrase(examiner: str, prompt: str, data: dict) -> str:
+    """The passphrase `data`'s verifier accepts, asked in place for the
+    attempts the lockout leaves (AttemptsExhausted when none are left)."""
     while True:
         if (
             approval_auth._recent_failure_count(examiner)
@@ -740,20 +742,17 @@ def unlock(examiner: str, prompt: str):
         ):
             raise AttemptsExhausted()
         typed = approval_auth.getpass_prompt(prompt)
-        if not keys.check_password(data, typed):
-            approval_auth._record_failure(examiner)
-            left = (
-                approval_auth._MAX_PASSWORD_ATTEMPTS
-                - approval_auth._recent_failure_count(examiner)
-            )
-            print(
-                f"Incorrect passphrase. {max(left, 0)} attempt(s) remaining.",
-                file=sys.stderr,
-            )
-            continue
-        private = keys.open_key(data, examiner, typed)  # KeyUnwrapFailed: not counted
-        approval_auth._clear_failures(examiner)
-        return private, keys.active(data)["public_key"]
+        if keys.check_password(data, typed):
+            return typed
+        approval_auth._record_failure(examiner)
+        left = (
+            approval_auth._MAX_PASSWORD_ATTEMPTS
+            - approval_auth._recent_failure_count(examiner)
+        )
+        print(
+            f"Incorrect passphrase. {max(left, 0)} attempt(s) remaining.",
+            file=sys.stderr,
+        )
 
 
 def retired_fingerprints(examiner: str) -> list[str]:
