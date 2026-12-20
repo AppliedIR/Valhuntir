@@ -524,18 +524,17 @@ def open_backup(envelope: dict, password: str) -> dict:
 def adopt_import(imported: dict, local: dict | None, reason: str) -> dict:
     """An imported keys file as this box's credential: every local entry it
     doesn't hold is kept, the local active key retired with `reason`, superseded
-    by the imported one. A local entry with the same key gives way to the
-    imported one, keeping a confirmation the local one had."""
+    by the imported one. For a key both hold, the imported entry is kept unless
+    only the local one holds it here (active, retired here, or confirmed)."""
     out = json.loads(json.dumps(imported))
     by_fp = {key_fingerprint(k): k for k in out["keys"]}
     new_fp = key_fingerprint(active(out))
     for k in (local or {"keys": []})["keys"]:
         fp = key_fingerprint(k)
         if fp in by_fp:
-            mine = by_fp[fp]
-            if held_here(k) and not held_here(mine):
-                carry_confirmation(mine, k)
-            continue
+            if held_here(by_fp[fp]) or not held_here(k):
+                continue
+            out["keys"].remove(by_fp[fp])
         if k["status"] == "active":
             k = retired_entry(k["public_key"], reason, superseded_by=new_fp)
         out["keys"].append(k)
@@ -545,14 +544,18 @@ def adopt_import(imported: dict, local: dict | None, reason: str) -> dict:
 def add_old_keys(local: dict, imported: dict, reason: str) -> list[str]:
     """The keys of another box's backup recorded here as retired: its active key
     with `reason` (held: its passphrase opened the backup), the others as they
-    were recorded there. Returns the public key fingerprints added."""
-    have = {key_fingerprint(k) for k in local["keys"]}
+    were recorded there. An entry here that doesn't hold its key (a restore's,
+    unconfirmed) gives way to one that does. Returns the public key fingerprints
+    added."""
+    have = {key_fingerprint(k): k for k in local["keys"]}
     added = []
     for k in imported["keys"]:
-        if (fp := key_fingerprint(k)) not in have:
-            active_ = k["status"] == "active"
-            local["keys"].append(
-                retired_entry(k["public_key"], reason) if active_ else k
-            )
-            added.append(fp)
+        fp = key_fingerprint(k)
+        new = retired_entry(k["public_key"], reason) if k["status"] == "active" else k
+        if fp in have:
+            if held_here(have[fp]) or not held_here(new):
+                continue
+            local["keys"].remove(have[fp])
+        local["keys"].append(new)
+        added.append(fp)
     return added

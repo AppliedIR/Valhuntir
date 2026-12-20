@@ -779,3 +779,70 @@ def test_a_home_folder_on_no_disk_leaves_the_stick_usable(tmp_path, monkeypatch)
         },  # fmt: skip
     )
     assert not keyport.media_problem(tmp_path / "usb")
+
+
+@pytest.mark.parametrize("own_key", [True, False])
+def test_a_restore_then_the_old_box_s_backup_ends_anchored(
+    cfg, stick, case, tmp_path, monkeypatch, capsys, own_key
+):
+    old = _make("jdoe", PW_B)
+    f1 = _finding(1)
+    _save(case, findings=[f1])
+    _approve(case, old, f1)
+    path = _backup(monkeypatch, cfg, stick, name="jdoe", pw=PW_B)
+    chain = ledger.chain_path("C1").read_bytes()
+    _new_box(tmp_path, monkeypatch)
+    if own_key:
+        _make("jdoe", PW_A)
+    ledger.chain_path("C1").write_bytes(chain)
+    credentials.merge_restored_keys("jdoe", [old.pub])  # the case came back first
+    _typed(monkeypatch, PW_B)
+    keyport.import_old_key(cfg, path)
+    assert (
+        f"Held here now for jdoe: public key fingerprint {old.fp}"
+        in capsys.readouterr().out
+    )
+    result, st = _statuses(case)
+    assert st == {"F-steve-001": "VALID"} and result.exit_code == 0, render(result)
+    fps = [keys.key_fingerprint(k) for k in keys.load("jdoe")["keys"]]
+    assert fps.count(old.fp) == 1
+
+
+@pytest.mark.parametrize("here", ["active", "retired"])
+def test_an_import_never_unanchors_a_key_trusted_here(
+    cfg, stick, case, tmp_path, monkeypatch, here
+):
+    # this box's key, which the old box only restored
+    bdata = keys.new_credential("steve", PW_B)
+    b = Key("steve", bdata, PW_B)
+    _make("steve", PW_A)
+    data = keys.load("steve")
+    data["keys"].append(keys.retired_entry(b.pub, "restored from a backup"))
+    keys.save("steve", data)
+    path = _backup(monkeypatch, cfg, stick)
+    _new_box(tmp_path, monkeypatch)
+    keys.save("steve", bdata)
+    f1 = _finding(1)
+    _save(case, findings=[f1])
+    _approve(case, b, f1)
+    if here == "retired":
+        keys.save(
+            "steve", keys.replace_key(bdata, "steve", PW_X, "passphrase forgotten")
+        )
+    _typed(monkeypatch, PW_A)
+    keyport.import_key(cfg, path)
+    result, st = _statuses(case)
+    assert st == {"F-steve-001": "VALID"} and result.exit_code == 0, render(result)
+    (mine,) = [k for k in keys.load("steve")["keys"] if keys.key_fingerprint(k) == b.fp]
+    assert keys.held_here(mine) and mine["status"] == "retired"
+
+
+def test_a_subvolume_or_bind_mount_source_is_its_device(machine, tmp_path, monkeypatch):
+    sub = {"/dev/sda2": [{"name": "sda2", "type": "part", "children": [_disk("sda", "sata")]}],
+           "/dev/sdb1": [{"name": "sdb1", "type": "part", "children": [_disk("sdb", "usb", True)]}]}  # fmt: skip
+    _fake_disks(monkeypatch, {"/": ("/dev/sda2[/@]", "btrfs"),
+                              str(tmp_path / "home"): ("/dev/sda2[/@home]", "btrfs"),
+                              str(machine / "usb"): ("/dev/sdb1[/keys]", "ext4"),
+                              str(machine / "internal"): ("/dev/sda2[/@]", "btrfs")}, sub)  # fmt: skip
+    assert keyport.media_problem(machine / "usb") == ""
+    assert "this machine's own disk" in keyport.media_problem(machine / "internal")
