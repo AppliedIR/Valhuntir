@@ -530,3 +530,36 @@ def test_a_registered_signer_signs_the_cli_s_decisions(cfg, case, monkeypatch):
     A._approve_specific(case, ["F-steve-001"], {"examiner": "steve", "os_user": "steve",
                                                 "analyst": "steve"}, cfg)  # fmt: skip
     assert used and verify_case(case).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "flags, typed, said",
+    [
+        (["--key-status"], [], "schema3 missing"),
+        (["--backup-key", "{stick}"], [PW_A], "Private key backup saved and read back"),
+        (["--import-key", "{backup}"], [PW_A], "Private key imported for steve."),
+        (["--import-old-key", "{backup}"], [PW_A], "already held here for steve"),
+    ],
+)
+def test_each_key_flag_reaches_its_step_from_the_command_line(
+    cfg, stick, tmp_path, monkeypatch, capsys, flags, typed, said
+):
+    import sys
+
+    from vhir_cli import main as vmain
+
+    _make("steve", PW_A)
+    backup = _backup(monkeypatch, cfg, stick) if "{backup}" in flags else None
+    if "--import-key" in flags:
+        _new_box(tmp_path, monkeypatch)
+    (tmp_path / ".vhir").mkdir()
+    (tmp_path / ".vhir" / "config.yaml").write_text("examiner: steve\n")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.delenv("VHIR_EXAMINER", raising=False)
+    monkeypatch.delenv("VHIR_ANALYST", raising=False)
+    argv = [f.format(stick=stick, backup=backup) for f in flags]
+    monkeypatch.setattr(sys, "argv", ["vhir", "config", *argv])
+    _typed(monkeypatch, *typed)
+    capsys.readouterr()
+    vmain.main()
+    assert said in capsys.readouterr().out
