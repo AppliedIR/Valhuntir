@@ -266,11 +266,18 @@ def test_unsigned_save_notes_keep_tab_columns(case, monkeypatch, capsys):
     assert f"  {_shown(f'l{T}m')}" in lines, lines
 
 
+class _Signer:
+    """The examiner's signer, with the unlock the test gives it."""
+
+    def __init__(self, unlock):
+        self.unlock = unlock
+
+
 def test_passphrase_prompt_failure_keeps_tab_column(case, monkeypatch, capsys):
     def damaged(*a, **k):
         raise ValueError("keys\tfile damaged")
 
-    monkeypatch.setattr(decide.credentials, "unlock", damaged)
+    monkeypatch.setattr(decide.signer, "for_examiner", lambda e: _Signer(damaged))
     monkeypatch.setattr(decide, "save_unsigned", lambda *a, **k: ([], []))
     with pytest.raises(SystemExit):
         decide.sign_and_commit(case, {"examiner": "analyst1"}, [_decision()], [])
@@ -293,7 +300,8 @@ def test_todos_kept_nowhere_keeps_tab_columns(case, monkeypatch, capsys):
     def fails(*a, **k):
         raise OSError("full\tdisk")
 
-    monkeypatch.setattr(decide.credentials, "unlock", lambda *a, **k: ("priv", "pub"))
+    unlocked = _Signer(lambda prompt: ((lambda bodies: []), "pub"))
+    monkeypatch.setattr(decide.signer, "for_examiner", lambda e: unlocked)
     monkeypatch.setattr(decide.ledger, "case_lock", lock)
     monkeypatch.setattr(decide, "save_unsigned", fails)
     todo = {"description": "d", "related_findings": ["F-tester-001"]}
