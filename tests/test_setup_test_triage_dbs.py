@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import sys
 import types
 import urllib.request
@@ -159,8 +160,9 @@ def test_another_backend_not_started_says_how_to_try_now(box, capsys):
 
 
 NOTE = (
-    "it writes known_good.db and context.db there;"
-    " point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them"
+    "It writes known_good.db and context.db there: point WT_KNOWN_GOOD_DB and"
+    " WT_CONTEXT_DB at them in gateway.yaml, then restart the gateway:"
+    " systemctl --user restart vhir-gateway"
 )
 
 
@@ -186,7 +188,7 @@ def test_a_custom_file_name_says_where_to_point_the_server(box, tmp_path, capsys
     big = tmp_path / "big" / "baseline.db"
     box.entry({"WT_DATA_DIR": str(box.data), "WT_KNOWN_GOOD_DB": str(big)})
     line = _line(capsys)
-    assert str(big) in line and f"{DOWNLOADER} {big.parent}" in line and NOTE in line
+    assert str(big) in line and f"{DOWNLOADER} {big.parent}" in line and ONE in line
     assert "run: vhir-fetch-triage-db" not in line
 
 
@@ -199,7 +201,7 @@ def test_a_folder_with_a_space_is_quoted(box, tmp_path, capsys):
     assert f"{DOWNLOADER} '{data}'" in line and NOTE not in line
 
 
-START = "then: vhir service start windows-triage-mcp"
+START = "Then start it: vhir service start windows-triage-mcp"
 
 
 def test_the_downloader_form_says_to_start_it_after(box, tmp_path, capsys):
@@ -220,3 +222,52 @@ def test_the_image_command_needs_no_start_step(box, tmp_path, capsys):
     box.entry({"WT_DATA_DIR": str(data)})
     line = _line(capsys)
     assert "run: vhir-fetch-triage-db" in line and START not in line
+
+
+def _command(line: str) -> list[str]:
+    """What the line gives to run: from "run: " to the first ". "."""
+    return shlex.split(line.split("run: ", 1)[1].split(". ", 1)[0])
+
+
+def test_the_command_runs_as_given(box, tmp_path, capsys):
+    data = tmp_path / "my dl"
+    data.mkdir()
+    (data / "context.db").write_bytes(b"x")
+    box.entry({"WT_DATA_DIR": str(data)})
+    words = _command(_line(capsys))
+    assert words[1:] == [
+        "-m",
+        "windows_triage.scripts.download_databases",
+        "--dest",
+        str(data),
+    ]
+
+
+def test_a_pointed_command_runs_as_given_and_says_to_restart_the_gateway(
+    box, tmp_path, capsys
+):
+    a, b = tmp_path / "a x", tmp_path / "b"
+    box.entry(
+        {
+            "WT_KNOWN_GOOD_DB": str(a / "known_good.db"),
+            "WT_CONTEXT_DB": str(b / "context.db"),
+        }
+    )
+    line = _line(capsys).rstrip()
+    assert _command(line)[-2:] == ["--dest", str(a)] and line.endswith(NOTE)
+
+
+RESTART = "then restart the gateway: systemctl --user restart vhir-gateway"
+ONE = (
+    "It writes known_good.db and context.db there: point WT_KNOWN_GOOD_DB at the"
+    f" known_good.db in gateway.yaml, {RESTART}"
+)
+
+
+def test_only_the_missing_files_variable_is_named(box, tmp_path, capsys):
+    # context.db is there: its setting needs no change
+    (box.data / "context.db").write_bytes(b"x")
+    big = tmp_path / "big" / "baseline.db"
+    box.entry({"WT_DATA_DIR": str(box.data), "WT_KNOWN_GOOD_DB": str(big)})
+    line = _line(capsys).rstrip()
+    assert line.endswith(ONE) and "WT_CONTEXT_DB" not in line

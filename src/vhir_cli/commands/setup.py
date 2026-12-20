@@ -15,6 +15,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from vhir_cli.commands.service import RESTART_GATEWAY
+
 
 def cmd_setup(args, identity: dict) -> None:
     """Run interactive setup or connectivity test."""
@@ -130,11 +132,15 @@ def _triage_not_downloaded() -> str | None:
         if spec is None or not spec.origin:
             return None
         data = Path(spec.origin).parents[2] / "data"
-    paths = [
-        Path(env.get("WT_KNOWN_GOOD_DB") or Path(data or ".") / "known_good.db"),
-        Path(env.get("WT_CONTEXT_DB") or Path(data or ".") / "context.db"),
+    gone = [
+        (path, var)
+        for var, name in (
+            ("WT_KNOWN_GOOD_DB", "known_good.db"),
+            ("WT_CONTEXT_DB", "context.db"),
+        )
+        if not (path := Path(env.get(var) or Path(data or ".") / name)).is_file()
     ]
-    missing = [p for p in paths if not p.is_file()]
+    missing = [p for p, _ in gone]
     if not missing:
         return None
     folder = missing[0].parent
@@ -143,7 +149,8 @@ def _triage_not_downloaded() -> str | None:
         " -m windows_triage.scripts.download_databases"
         f" --dest {shlex.quote(str(folder))}"
     )
-    start = f"then: vhir service start {TRIAGE_BACKEND}"
+    # the start is its own sentence: what follows "run: " is a command as it is
+    start = f"Then start it: vhir service start {TRIAGE_BACKEND}"
     names = " and ".join(str(p) for p in missing)
     why = f"the Windows triage databases aren't downloaded (no {names})."
     # the downloader writes its own names into one folder: where those are
@@ -151,13 +158,21 @@ def _triage_not_downloaded() -> str | None:
     own = {"known_good.db", "context.db"}
     if all(p.name in own for p in missing) and {p.parent for p in missing} == {folder}:
         # the image's command asks the gateway to start it; the downloader doesn't
-        return f"{why} To download them, run: " + (
-            FETCH_COMMAND if shutil.which(FETCH_COMMAND) else f"{run}; {start}"
-        )
+        if shutil.which(FETCH_COMMAND):
+            return f"{why} To download them, run: {FETCH_COMMAND}"
+        return f"{why} To download them, run: {run}. {start}"
+    # only the variables of files missing are pointed; the entry's settings
+    # are loaded at the gateway's start: a restart applies them
+    pointed = [var for _, var in gone]
+    point = (
+        f"{' and '.join(pointed)} at them"
+        if len(pointed) > 1
+        else f"{pointed[0]} at the "
+        + ("known_good.db" if pointed[0] == "WT_KNOWN_GOOD_DB" else "context.db")
+    )
     return (
-        f"{why} To download them, run: {run}; it writes known_good.db and"
-        " context.db there; point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them;"
-        f" {start}"
+        f"{why} To download them, run: {run}. It writes known_good.db and"
+        f" context.db there: point {point} in gateway.yaml, then {RESTART_GATEWAY}"
     )
 
 
