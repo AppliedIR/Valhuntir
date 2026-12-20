@@ -77,6 +77,7 @@ def _create_backup(args, identity: dict) -> None:
     # Detect OpenSearch availability
     os_info = _detect_opensearch(case_dir)
 
+    scan: dict = {}
     # Interactive prompts (only when TTY and no flags)
     if not include_all and sys.stdin.isatty():
         scan = scan_case_dir(case_dir)
@@ -121,6 +122,19 @@ def _create_backup(args, identity: dict) -> None:
         )
         print(f"Total backup size: {human_size(total)} (excluding OpenSearch)")
 
+    # A mount Valhuntir couldn't trace, in a part being backed up: asked about
+    # at a terminal, also with --all; without one it isn't copied, and named
+    copy_mounts = set()
+    for m in scan.get("mounts", []) if sys.stdin.isatty() else []:
+        top = Path(m["path"]).parts[0]
+        if m["kind"] != "unknown" or m["point"] in copy_mounts or (
+            top == "evidence" and not include_evidence) or (
+            top == "extractions" and not include_extractions):  # fmt: skip
+            continue
+        resp = input(f"{case_dir / m['path']} is {UNTRACED}. Back it up? [y/N] ")
+        if resp.strip().lower() in ("y", "yes"):
+            copy_mounts.add(m["point"])
+
     # Explicit --include-opensearch must succeed
     if include_opensearch_flag and not os_info.get("available"):
         print("Error: OpenSearch is not available.", file=sys.stderr)
@@ -147,6 +161,7 @@ def _create_backup(args, identity: dict) -> None:
             include_opensearch=include_opensearch,
             progress_fn=progress,
             skip_unreadable=getattr(args, "skip_unreadable", False),
+            copy_mounts=frozenset(copy_mounts),
         )
     except OSError as e:
         print(f"Error: {e}", file=sys.stderr)
@@ -186,10 +201,13 @@ def _create_backup(args, identity: dict) -> None:
         )
         if gone
     ]
+    unknown = result.get("unknown_mounts_not_copied") or []
+    named = (f". {len(unknown)} unknown mount{'s' if len(unknown) > 1 else ''} not "
+             f"copied: {', '.join(unknown)}" if unknown else "")  # fmt: skip
     if missing:  # the headline says so: stdout is what a script or an AI reads
-        print(f"Backup PARTIAL: {result['backup_path']} (see the warning above)")
+        print(f"Backup PARTIAL: {result['backup_path']} (see the warning above){named}")
     else:
-        print(f"Backup complete: {result['backup_path']}")
+        print(f"Backup complete: {result['backup_path']}{named}")
     print(f"  Files: {result['file_count']}")
     print(f"  Size:  {human_size(result['total_bytes'])}")
     if result.get("includes_opensearch"):
@@ -278,6 +296,7 @@ def _create_backup_data(
     purpose: str = "",
     progress_fn=None,
     skip_unreadable: bool = False,
+    copy_mounts=frozenset(),
 ) -> dict:
     """Create a case backup and return result dict.
 
@@ -295,6 +314,8 @@ def _create_backup_data(
         progress_fn: Optional callback(label, i, total) for progress.
         skip_unreadable: Leave out what can't be read or followed, and list
             it in the manifest, instead of stopping.
+        copy_mounts: Points of untraced mounts a person said to back up at
+            a terminal (the CLI's question; MCP backup_case never passes it).
 
     Returns:
         Dict with backup_path, file_count, total_bytes, manifest,
@@ -320,7 +341,18 @@ def _create_backup_data(
         case_dir,
         include_evidence=include_evidence,
         include_extractions=include_extractions,
+        copy_mounts=copy_mounts,
     )
+    # The mounts left out, in the parts this backup copies; registered
+    # evidence inside one is in the backup as the item mounted, or else (an
+    # untraced mount) can't be reached
+    mounts = [m for m in scan["mounts"]
+              if include_extractions or Path(m["path"]).parts[0] != "extractions"]  # fmt: skip
+    mount_notes: list[dict] = []
+
+    def mounted(real: str):
+        return next((m for m in scan["mounts"] if (real + os.sep).startswith(
+            m["point"].rstrip(os.sep) + os.sep)), None)  # fmt: skip
 
     # What the scan couldn't read or follow stops the backup before anything
     # is copied, unless it is in a part of the case this backup leaves out;
@@ -352,6 +384,12 @@ def _create_backup_data(
         reached = {os.path.realpath(a) for r, a, _s in scan["evidence"]
                    if not _is_credential_copy(r)}  # fmt: skip
         reached |= {os.path.realpath(e.filename) for e in problems}
+        for r in [*scan["registered"], *sum((m or [] for m in _folder_members(
+                case_dir, scan.get("registered_folders", set())).values()), [])]:  # fmt: skip
+            if (m := mounted(r)) and m["kind"] == "evidence" and r not in reached:
+                reached.add(r)
+                mount_notes.append({"path": os.path.relpath(r, case_dir), "reason":
+                                    f"inside {m['reason'].split(' (')[0]}, which is in the backup"})  # fmt: skip
         # A registered folder is reached when every file its manifest lists
         # is; each one that isn't is reported by name. One whose manifest is
         # missing or changed isn't reached, and is reported as the folder.
@@ -395,6 +433,10 @@ def _create_backup_data(
             )
             for r in scan["registered"] - reached
         ]
+    problems = [FileNotFoundError(errno.ENOENT, f"registered evidence inside {UNTRACED} "
+                f"({m['point']}), which the backup doesn't copy", e.filename)
+                if (m := mounted(os.path.realpath(e.filename))) and m["kind"] == "unknown"
+                else e for e in problems]  # fmt: skip
     problems.sort(key=lambda e: e.filename)
     if problems and not skip_unreadable:
         raise OSError(
@@ -424,6 +466,7 @@ def _create_backup_data(
         for rel in sorted(scan["pruned_backups"])
         if os.path.realpath(case_dir / rel) != this
     ]
+    skipped += mounts + mount_notes
 
     # Build file list
     files_to_copy = list(scan["case_data"])
@@ -627,6 +670,9 @@ def _create_backup_data(
         },
         "symlinks": scan["symlinks"],
         "skipped": skipped,
+        "unknown_mounts_not_copied": [
+            str(case_dir / m["path"]) for m in mounts if m["kind"] == "unknown"
+        ],  # fmt: skip
     }
 
 
@@ -887,12 +933,86 @@ def _is_backup(path: Path) -> bool:
     )
 
 
+UNTRACED = "a mounted volume Valhuntir couldn't trace"
+_OWN = ("evidence", "extractions", "mnt")  # folders Valhuntir defines
+
+
+def _mount_rule(case_dir: Path, registered: set, folders: set, copy=frozenset()):
+    """``skip(path)``: why the mount holding ``path``'s real path is left out
+    of the backup, or None to copy it. The mounts holding the case and its
+    evidence/, extractions/ and mnt/ are never checked. Any other is left out
+    when it duplicates evidence: its source file, as run_command recorded it
+    (the same mount, still mounted) or else traced through its layers now, is
+    an evidence file of this case (registered, or under evidence/). One that
+    can't be traced is left out too, unless its point is in ``copy`` (a
+    person said yes at a terminal); anything else is copied."""
+    try:
+        from sift_common import file_place, provenance
+    except ImportError:  # nothing to trace with: any mount point is unknown
+        return lambda p: {"point": str(p), "kind": "unknown", "reason": UNTRACED} \
+            if os.path.ismount(p) and Path(p) not in [case_dir / d for d in _OWN] else None  # fmt: skip
+    table = {mid: point for mid, point, _t, _s in file_place.mount_table()}
+    trace = getattr(file_place, "source_files", lambda mid: None)
+    ev = os.path.realpath(case_dir / "evidence") + os.sep
+    seen: dict = {}
+
+    def held(real: str):  # the mount holding a real path: the last at the longest point
+        inside = [(len(p), m) for m, p in table.items()
+                  if real == p or real.startswith(p.rstrip("/") + "/")]  # fmt: skip
+        return max(inside)[1] if inside else None
+
+    own = {held(os.path.realpath(case_dir / d)) for d in ("", *_OWN)}
+
+    def recorded():  # the audit's mount records, read once, only when a mount needs it
+        if "rec" not in seen:
+            try:
+                entries = provenance.load_case(case_dir).by_id.values()
+            except (OSError, ValueError):
+                entries = []
+            seen["rec"] = {(p.get("realpath"), p.get("mnt_id")): p for items in entries
+                           for e, _ in items if isinstance(e.get("mount"), dict)
+                           for p in e["mount"].get("points") or [] if isinstance(p, dict)}  # fmt: skip
+        return seen["rec"]
+
+    def judge(mid: int, point: str):
+        p = recorded().get((point, mid)) or {}
+        with contextlib.suppress(OSError):
+            if p.get("st_dev") not in (None, os.stat(point).st_dev):
+                p = {}  # the id was reused by another mount
+        files = [p["source_file"]] if p.get("source_file") else trace(mid)
+        how = "recorded by run_command" if p.get("source_file") else "traced"
+        if files is None:
+            return (
+                None
+                if point in copy
+                else {"point": point, "kind": "unknown", "reason": UNTRACED}
+            )
+        if files and all(f in registered or _in_folder(f, folders) or f.startswith(ev)
+                         for f in files):  # fmt: skip
+            item = os.path.relpath(files[0], case_dir)
+            return {"point": point, "kind": "evidence", "evidence": item,
+                    "reason": f"a mounted volume of evidence {item} ({how}): in the "
+                    "backup when evidence is included"}  # fmt: skip
+        return None
+
+    def skip(path):
+        mid = held(os.path.realpath(path))
+        if mid is None or mid in own:
+            return None
+        if mid not in seen:
+            seen[mid] = judge(mid, table[mid])
+        return seen[mid]
+
+    return skip
+
+
 def scan_case_dir(
     case_dir: Path,
     within: set | None = None,
     *,
     include_evidence: bool = True,
     include_extractions: bool = True,
+    copy_mounts=frozenset(),
 ) -> dict:
     """Scan case directory and categorize files (only the root names in
     `within`, and what lies under them, when it's given).
@@ -906,7 +1026,9 @@ def scan_case_dir(
     Returns dict with keys: case_data, evidence, extractions, symlinks,
     unreadable (the OSError for each entry the walk could not list, stat,
     read or follow), registered, pruned_backups (the folders left out as
-    Valhuntir backups, relative to the case).
+    Valhuntir backups, relative to the case), mounts (the paths the walk
+    left out by the mount rule, ``_mount_rule``, each with its point, kind
+    and reason; ``copy_mounts`` are the untraced points to copy).
     Each list contains (relative_path, absolute_path, size) tuples.
     """
     case_data = []
@@ -929,6 +1051,14 @@ def scan_case_dir(
     # extractions/ is still walked: registered evidence may be reachable only
     # through it (a link there to a folder the walk skips, or to outside).
     walk_extractions = include_extractions or (include_evidence and bool(registered))
+    mount_skip = _mount_rule(case_dir, registered, registered_folders, copy_mounts)
+    mounts: list[dict] = []
+
+    def _mounted_out(path: Path) -> bool:  # left out by the mount rule, and noted
+        why = mount_skip(path)
+        if why:
+            mounts.append({"path": str(path.relative_to(case_dir)), **why})
+        return bool(why)
 
     # (st_dev, st_ino) of every directory from case_dir down to the current
     # root, keyed by the path os.walk yields. A directory symlink pointing back
@@ -985,6 +1115,7 @@ def scan_case_dir(
             if d not in _SKIP_NAMES
             and not _leaves_case(root_path / d)
             and not _loops(root_path / d)
+            and not _mounted_out(root_path / d)
         ]
         backups = [d for d in dirs if _is_backup(root_path / d)]
         pruned_backups += [str((root_path / d).relative_to(case_dir)) for d in backups]
@@ -1013,7 +1144,9 @@ def scan_case_dir(
                 continue
             abs_path = root_path / fname
             rel_path = abs_path.relative_to(case_dir)
-            if _leaves_case(abs_path):
+            if _leaves_case(abs_path) or (
+                os.path.islink(abs_path) and _mounted_out(abs_path)
+            ):
                 continue
 
             try:
@@ -1069,6 +1202,7 @@ def scan_case_dir(
         "registered": registered,
         "registered_folders": registered_folders,
         "pruned_backups": pruned_backups,
+        "mounts": mounts,
     }
 
 
