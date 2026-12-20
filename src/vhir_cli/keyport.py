@@ -133,6 +133,12 @@ def backup_state(examiner: str) -> str:
     )
 
 
+def _write_mark(examiner: str, raw: bytes, fp: str) -> None:
+    at = datetime.now(timezone.utc).isoformat()
+    _atomic_write(_mark_path(examiner), f"sha256 {hashlib.sha256(raw).hexdigest()}\n"
+                  f"at {at}\npublic-key-fingerprint {fp}\n", mode=0o600)  # fmt: skip
+
+
 def key_status(examiner: str, config_path: Path) -> str:
     """One line for scripts: `none`, `legacy`, `invalid` or `schema3 <backup state>`."""
     try:
@@ -207,8 +213,7 @@ def backup(examiner: str, config_path: Path, target: Path) -> None:
             f"The backup couldn't be written and checked ({e}). Don't rely on it; "
             "make another."
         ) from e
-    _atomic_write(_mark_path(examiner), f"sha256 {hashlib.sha256(raw).hexdigest()}\n"
-                  f"at {now.isoformat()}\npublic-key-fingerprint {fp}\n", mode=0o600)  # fmt: skip
+    _write_mark(examiner, raw, fp)
     print(f"Private key backup saved and read back: {path}")
     print(f"Public key fingerprint: {fp}")
     print(
@@ -287,8 +292,11 @@ def import_key(config_path: Path, source: Path) -> str:
                 f"The key this machine had for {examiner} (public key fingerprint "
                 f"{keys.key_fingerprint(was)}) is kept as retired: what it signed stays verified."
             )
+    fp = keys.key_fingerprint(keys.active(data))
+    if keys.load(examiner) == data:  # the backup holds this very file: it's backed up
+        _write_mark(examiner, keys.keys_path(examiner).read_bytes(), fp)
     print(f"Private key imported for {examiner}.")
-    print(f"Public key fingerprint: {keys.key_fingerprint(keys.active(data))}")
+    print(f"Public key fingerprint: {fp}")
     return examiner
 
 

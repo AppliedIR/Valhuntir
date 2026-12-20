@@ -309,6 +309,8 @@ def test_the_import_makes_cases_from_the_old_box_verify_anchored_with_no_confirm
     assert st == {"F-steve-001": "VALID"} and result.exit_code == 0, render(result)
     fps = [keys.key_fingerprint(k) for k in keys.load("steve")["keys"]]
     assert fps.count(a.fp) == 1  # the restored record gave way to the imported key
+    # the stick holds this very file
+    assert keyport.key_status("steve", cfg) == "schema3 current"
     assert f"Public key fingerprint: {a.fp}" in capsys.readouterr().out
 
 
@@ -338,6 +340,8 @@ def test_importing_where_a_local_key_signed_keeps_both_anchored_and_no_key_chang
         and keys.held_here(old)
     )
     assert keys.check_password(data, PW_A)
+    # b's key isn't on the stick
+    assert keyport.key_status("steve", cfg) == "schema3 missing"
 
 
 @pytest.mark.parametrize("tamper, pw, says", [

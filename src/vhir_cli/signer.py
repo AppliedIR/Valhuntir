@@ -1,16 +1,17 @@
 """One signer interface for the CLI and the Examiner Portal.
 
-A signer answers, for one examiner: the public key the ledger records, and
-signatures over the exact body strings a commit plan made. The active key
-entry's `signer` field names it; "file" (also when the field is absent) is the
-one built in: the private key in the keys file, wrapped under the passphrase.
+A signer answers, for one examiner: the public key the ledger records (and its
+public key fingerprint), and signatures over the exact body strings a commit
+plan made. The active key entry's `signer` field names it; "file" (also when
+the field is absent) is the one built in: the private key in the keys file,
+wrapped under the passphrase.
 
 The Portal asks a signer for its `route`:
 - BROWSER_UNWRAP: after the passphrase login the gateway hands the wrapped
   private key to the browser, which unwraps it and signs (the gateway never
   holds a private key);
 - EXTERNAL: a signer this release doesn't include. The Portal refuses and
-  names the terminal; the CLI says the same.
+  names the terminal, which refuses too until that signer is installed.
 
 Verify doesn't change for any signer: a key is anchored when its public key is
 held in this box's keys file, whatever signs with it.
@@ -38,6 +39,21 @@ class FileSigner:
     @property
     def public_key(self) -> str:
         return self.entry["public_key"]
+
+    @property
+    def fingerprint(self) -> str:
+        return keys.key_fingerprint(self.entry)
+
+    def login_material(self) -> dict:
+        """What the browser derives the login response from: the count is the
+        one the terminal derives the verifier with, whatever the file says."""
+        return {"salt_auth": self.data["salt_auth"], "iterations": keys.ITERATIONS}
+
+    def browser_material(self) -> dict:
+        """What the browser unwraps the private key with, after the login."""
+        return {"wrapped_private": self.entry["wrapped_private"],
+                "public_key": self.public_key, "salt_ledger": self.data["salt_ledger"],
+                "iterations": keys.ITERATIONS}  # fmt: skip
 
     def unlock(self, prompt: str) -> tuple[Callable[[list[dict]], list[str]], str]:
         """The passphrase prompt (credentials.unlock); returns a function that
