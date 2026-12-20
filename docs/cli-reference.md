@@ -503,7 +503,7 @@ vhir backup --verify /path/to/backup/INC-2026-0225/  # Verify backup integrity
 | `--include-extractions` | Include extraction files |
 | `--include-opensearch` | Include OpenSearch index snapshot (local Docker only) |
 | `--all` | Include evidence + extractions + OpenSearch (if available) |
-| `--skip-unreadable` | Leave out paths that can't be read and files that aren't regular (a named pipe, socket or device), and list them in the manifest. Without it, any of these stops the backup |
+| `--skip-unreadable` | Leave out paths that can't be read and files that aren't regular (a named pipe, socket or device), and list them in the manifest. Without it, any of these stops the backup. The NTFS system files `$ObjId`, `$Quota` and `$Reparse` of a mounted volume have no content to copy, and are always left out and listed |
 | `--verify BACKUP_PATH` | Verify an existing backup's integrity |
 
 A filesystem mounted inside the case is left out when it duplicates evidence: a disk image mounted with `vhir-mount-image`, say, whose BitLocker volume would be copied decrypted. The image and its key file are backed up with the rest of the evidence. Each mount left out is printed and listed in the manifest as skipped, with the evidence file it comes from and whether that file is in the backup. Other storage mounted in the case, such as a network share or an external disk, is copied. A mount Valhuntir can't trace to its source, or an image file that isn't evidence of the case, is asked about at a terminal; without one it is left out and named in the result. Register an image before you mount it. The manifest lists the ones copied on a yes (`unknown_mounts_copied`).

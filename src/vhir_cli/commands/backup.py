@@ -497,6 +497,11 @@ def _create_backup_data(
             note["reason"] += f": that file {here}"
         skipped.append(note)
     skipped += mount_notes
+    skipped += [
+        {"path": rel, "reason": "an NTFS system file with no content to copy"}
+        for rel in scan["no_content"]
+        if included(rel) and (include_evidence or Path(rel).parts[0] != "evidence")
+    ]
 
     # Build file list
     files_to_copy = list(scan["case_data"])
@@ -1077,6 +1082,24 @@ def _mount_rule(case_dir: Path, registered: set, folders: set, copy=frozenset())
     return rule
 
 
+# System files of an NTFS volume (in its $Extend folder) that hold only an index:
+# mounted with its system files shown, they are listed but can't be opened
+_NTFS_NO_CONTENT = ("$ObjId", "$Quota", "$Reparse")
+
+
+def _cant_open(path: Path) -> OSError | None:
+    """Why a regular file can't be opened, or None. Opened, not just checked
+    for permission: a mounted volume can list a file it can't open."""
+    try:
+        os.close(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+    except OSError as e:
+        why = (
+            e.strerror if e.errno == errno.EACCES else f"can't be opened: {e.strerror}"
+        )
+        return OSError(e.errno, why, str(path))
+    return None
+
+
 def scan_case_dir(
     case_dir: Path,
     within: set | None = None,
@@ -1096,7 +1119,8 @@ def scan_case_dir(
 
     Returns dict with keys: case_data, evidence, extractions, symlinks,
     unreadable (the OSError for each entry the walk could not list, stat,
-    read or follow), registered, pruned_backups (the folders left out as
+    open or follow), no_content (NTFS system files with nothing to copy,
+    relative to the case), registered, pruned_backups (the folders left out as
     Valhuntir backups, relative to the case), mounts (the paths the walk
     left out by the mount rule, ``_mount_rule``, each with its point, kind
     and reason; ``copy_mounts`` are the untraced points to copy), copied_mounts
@@ -1109,6 +1133,7 @@ def scan_case_dir(
     symlinks = []
     pruned_backups: list[str] = []  # Valhuntir backups made into the case
     unreadable: list[OSError] = []
+    no_content: list[str] = []
     # Registered evidence is evidence wherever it sits (the case root, work/);
     # a registered folder's files are evidence too.
     registered_folders: set[str] = set()
@@ -1244,10 +1269,16 @@ def scan_case_dir(
                     errno.EEXIST, "the backup writes its own file under this name; "
                     "rename it", str(abs_path)))  # fmt: skip
                 continue
-            if not os.access(abs_path, os.R_OK):
-                unreadable.append(
-                    PermissionError(errno.EACCES, "Permission denied", str(abs_path))
-                )
+            if err := _cant_open(abs_path):
+                real = os.path.realpath(abs_path)
+                if (
+                    err.errno == errno.ENOENT
+                    and (root_path.name == "$Extend" and fname in _NTFS_NO_CONTENT)
+                    and not (real in registered or _in_folder(real, registered_folders))
+                ):
+                    no_content.append(str(rel_path))
+                else:
+                    unreadable.append(err)
                 continue
 
             # Track symlinks
@@ -1278,6 +1309,7 @@ def scan_case_dir(
         "extractions": extractions,
         "symlinks": symlinks,
         "unreadable": unreadable,
+        "no_content": no_content,
         "registered": registered,
         "registered_folders": registered_folders,
         "pruned_backups": pruned_backups,
