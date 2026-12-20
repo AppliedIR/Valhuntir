@@ -848,6 +848,26 @@ def test_a_subvolume_or_bind_mount_source_is_its_device(machine, tmp_path, monke
     assert "this machine's own disk" in keyport.media_problem(machine / "internal")
 
 
+def test_the_import_names_every_key_it_adds_here(
+    cfg, stick, tmp_path, monkeypatch, capsys
+):
+    a = _make("jdoe", PW_A)
+    x = Key("jdoe", keys.new_credential("jdoe", PW_X), PW_X)  # retired on the old box
+    data = keys.load("jdoe")
+    keys.add_retired(data, x.pub, "superseded by a newer key")
+    keys.save("jdoe", data)
+    path = _backup(monkeypatch, cfg, stick, name="jdoe")
+    _new_box(tmp_path, monkeypatch)
+    b = _make("jdoe", PW_B)
+    _typed(monkeypatch, PW_A)
+    keyport.import_key(cfg, path)
+    out = capsys.readouterr().out
+    for fp in (a.fp, x.fp):
+        assert f"Held here now for jdoe: public key fingerprint {fp}" in out
+    # b is held here already
+    assert f"Held here now for jdoe: public key fingerprint {b.fp}" not in out
+
+
 def test_a_cases_folder_not_made_yet_leaves_the_stick_usable(tmp_path, monkeypatch):
     (tmp_path / "usb").mkdir()
     home = tmp_path / "home"
@@ -882,3 +902,21 @@ def test_the_read_back_comes_from_the_disk_not_the_page_cache(cfg, stick, monkey
     _backup(monkeypatch, cfg, stick)
     # the backup and its fingerprint file
     assert dropped.count(keyport.os.POSIX_FADV_DONTNEED) == 2
+
+
+@pytest.mark.parametrize("box", ["own key", "same file"])
+def test_an_import_says_when_it_replaces_this_machine_s_passphrase(
+    cfg, stick, tmp_path, monkeypatch, capsys, box
+):
+    _make("steve", PW_A)
+    path = _backup(monkeypatch, cfg, stick)
+    if box == "own key":
+        _new_box(tmp_path, monkeypatch)
+        _make("steve", PW_B)
+    capsys.readouterr()
+    _typed(monkeypatch, PW_A)
+    keyport.import_key(cfg, path)
+    said = (
+        "Your passphrase for steve here is now the backup's." in capsys.readouterr().out
+    )
+    assert said == (box == "own key")

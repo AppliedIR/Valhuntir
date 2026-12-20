@@ -274,6 +274,11 @@ def _open(source: Path) -> tuple[str, dict]:
     return examiner, data
 
 
+def _held(data: dict | None) -> list[str]:
+    entries = (data or {"keys": []})["keys"]
+    return [keys.key_fingerprint(k) for k in entries if keys.held_here(k)]
+
+
 def import_key(config_path: Path, source: Path) -> str:
     """Install a backup as its examiner's credential; returns the examiner."""
     examiner, data = _open(source)
@@ -283,16 +288,18 @@ def import_key(config_path: Path, source: Path) -> str:
         raise credentials.CredentialError(
             f"{examiner}'s keys file on this machine doesn't load ({e}). Nothing was imported."
         ) from e
+    before = keys.load(examiner)
     if state == "legacy":  # a 0.6 passphrase: its keys file is set aside, then a stub
         credentials._replace_credential(examiner, data, credentials._found_keys(examiner),
                                         "set aside at import",
                                         "A signing-key file found beside your 0.6 passphrase")  # fmt: skip
         print(f"Your earlier passphrase for {examiner} is replaced by the backup's.")
     else:
-        local = keys.load(examiner)
-        was = keys.active(local) if local else None
+        was = keys.active(before) if before else None
+        if before and before.get("auth_hash", data["auth_hash"]) != data["auth_hash"]:
+            print(f"Your passphrase for {examiner} here is now the backup's.")
         keys.save(
-            examiner, keys.adopt_import(data, local, "superseded by an imported key")
+            examiner, keys.adopt_import(data, before, "superseded by an imported key")
         )
         if was and keys.key_fingerprint(was) != keys.key_fingerprint(keys.active(data)):
             print(
@@ -302,6 +309,8 @@ def import_key(config_path: Path, source: Path) -> str:
     fp = keys.key_fingerprint(keys.active(data))
     if keys.load(examiner) == data:  # the backup holds this very file: it's backed up
         _write_mark(examiner, keys.keys_path(examiner).read_bytes(), fp)
+    for added in [f for f in _held(keys.load(examiner)) if f not in _held(before)]:
+        print(f"Held here now for {examiner}: public key fingerprint {added}")
     print(f"Private key imported for {examiner}.")
     print(f"Public key fingerprint: {fp}")
     return examiner
