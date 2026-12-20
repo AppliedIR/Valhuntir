@@ -296,9 +296,10 @@ def import_key(config_path: Path, source: Path) -> str:
         was = keys.active(before) if before else None
         if before and before.get("auth_hash", data["auth_hash"]) != data["auth_hash"]:
             print(f"Your passphrase for {examiner} here is now the backup's.")
-        keys.save(
-            examiner, keys.adopt_import(data, before, "superseded by an imported key")
-        )
+        merged = json.loads(json.dumps(data))  # `data` is compared with the saved file
+        new_fp = keys.key_fingerprint(keys.active(merged))
+        keys.merge_keys(merged, before, "superseded by an imported key", new_fp)
+        keys.save(examiner, merged)
         if was and keys.key_fingerprint(was) != keys.key_fingerprint(keys.active(data)):
             print(
                 f"The key this machine had for {examiner} (public key fingerprint "
@@ -318,9 +319,8 @@ def import_old_key(config_path: Path, source: Path) -> str:
     """Add another box's backed-up keys to its examiner's keys file here."""
     examiner, data = _open(source)
     local = keys.load(examiner) or keys.public_only()
-    added = keys.add_old_keys(
-        local, data, "imported from a key backup of another machine"
-    )
+    why = "imported from a key backup of another machine"
+    added = keys.merge_keys(local, data, why)
     if added:
         keys.save(examiner, local)
     for fp in added:
