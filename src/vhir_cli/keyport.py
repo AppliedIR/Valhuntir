@@ -161,6 +161,8 @@ def _write_new(path: Path, data: bytes) -> None:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
+        # out of the page cache: the read-back below reads the disk
+        os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
 
 def backup(examiner: str, config_path: Path, target: Path) -> None:

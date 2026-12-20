@@ -871,3 +871,14 @@ def test_a_cases_folder_not_made_yet_leaves_the_stick_usable(tmp_path, monkeypat
 
     monkeypatch.setattr(keyport, "_run", run)
     assert keyport.media_problem(tmp_path / "usb") == ""
+
+
+def test_the_read_back_comes_from_the_disk_not_the_page_cache(cfg, stick, monkeypatch):
+    _make("steve", PW_A)
+    dropped = []
+    monkeypatch.setattr(
+        keyport.os, "posix_fadvise", lambda fd, off, n, advice: dropped.append(advice)
+    )
+    _backup(monkeypatch, cfg, stick)
+    # the backup and its fingerprint file
+    assert dropped.count(keyport.os.POSIX_FADV_DONTNEED) == 2
