@@ -756,6 +756,7 @@ def test_the_file_signer_serves_its_key_and_refuses_a_missing_one(cfg):
 def test_a_home_folder_on_no_disk_leaves_the_stick_usable(tmp_path, monkeypatch):
     (tmp_path / "usb").mkdir()
     home = tmp_path / "home"
+    home.mkdir()  # a folder not made is skipped; this one is made, on a tmpfs
     monkeypatch.setattr(keyport, "_local_roots", lambda: [(home / "cases", "your cases folder"),
                                                           (home, "your home folder")])  # fmt: skip
     _fake_disks(
