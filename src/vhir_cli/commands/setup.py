@@ -143,18 +143,21 @@ def _triage_not_downloaded() -> str | None:
         " -m windows_triage.scripts.download_databases"
         f" --dest {shlex.quote(str(folder))}"
     )
+    start = f"then: vhir service start {TRIAGE_BACKEND}"
     names = " and ".join(str(p) for p in missing)
     why = f"the Windows triage databases aren't downloaded (no {names})."
     # the downloader writes its own names into one folder: where those are
     # the files missing, that is all; else the server is pointed at them
     own = {"known_good.db", "context.db"}
     if all(p.name in own for p in missing) and {p.parent for p in missing} == {folder}:
+        # the image's command asks the gateway to start it; the downloader doesn't
         return f"{why} To download them, run: " + (
-            FETCH_COMMAND if shutil.which(FETCH_COMMAND) else run
+            FETCH_COMMAND if shutil.which(FETCH_COMMAND) else f"{run}; {start}"
         )
     return (
         f"{why} To download them, run: {run}; it writes known_good.db and"
-        " context.db there; point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them"
+        " context.db there; point WT_KNOWN_GOOD_DB and WT_CONTEXT_DB at them;"
+        f" {start}"
     )
 
 

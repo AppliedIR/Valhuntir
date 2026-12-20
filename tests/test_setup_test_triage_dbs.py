@@ -197,3 +197,26 @@ def test_a_folder_with_a_space_is_quoted(box, tmp_path, capsys):
     box.entry({"WT_DATA_DIR": str(data)})
     line = _line(capsys)
     assert f"{DOWNLOADER} '{data}'" in line and NOTE not in line
+
+
+START = "then: vhir service start windows-triage-mcp"
+
+
+def test_the_downloader_form_says_to_start_it_after(box, tmp_path, capsys):
+    # vhir-fetch-triage-db asks the gateway to start it; the downloader doesn't
+    data = tmp_path / "dl"
+    data.mkdir()
+    (data / "context.db").write_bytes(b"x")
+    box.entry({"WT_DATA_DIR": str(data)})
+    assert _line(capsys).rstrip().endswith(START)
+
+
+def test_the_image_command_needs_no_start_step(box, tmp_path, capsys):
+    fetch = box.bin / "vhir-fetch-triage-db"
+    fetch.write_text("#!/bin/sh\n")
+    fetch.chmod(0o755)
+    data = tmp_path / "dl"
+    data.mkdir()
+    box.entry({"WT_DATA_DIR": str(data)})
+    line = _line(capsys)
+    assert "run: vhir-fetch-triage-db" in line and START not in line
