@@ -41,10 +41,11 @@ def _run(args: list[str]) -> str:
 
 
 def _source(path: Path) -> tuple[str, str]:
-    """(SOURCE, FSTYPE) of the mount holding `path`."""
+    """(SOURCE, FSTYPE) of the mount holding `path`; a Btrfs subvolume's or a bind
+    mount's "[/path]" after the device is dropped."""
     out = json.loads(_run(["findmnt", "-J", "-o", "SOURCE,FSTYPE", "-T", str(path)]))
     fs = out["filesystems"][0]
-    return fs.get("source") or "", fs.get("fstype") or ""
+    return (fs.get("source") or "").split("[")[0], fs.get("fstype") or ""
 
 
 def _disks(source: str) -> tuple[dict[str, bool], bool]:
