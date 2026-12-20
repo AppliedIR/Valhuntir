@@ -563,3 +563,219 @@ def test_each_key_flag_reaches_its_step_from_the_command_line(
     capsys.readouterr()
     vmain.main()
     assert said in capsys.readouterr().out
+
+
+def _other_wrap(env):
+    """A wrapped key that isn't this file's, resealed with the right passphrase."""
+    data = env["keys_file"]
+    other = keys.new_credential("steve", PW_A)
+    data["keys"][0]["wrapped_private"] = other["keys"][0]["wrapped_private"]
+    env["seal"] = keys.seal_backup(data, "steve", PW_A, env["made_at"])["seal"]
+
+
+def _no_private(env):
+    data = keys.public_only()
+    data["keys"].append(
+        keys.retired_entry(env["keys_file"]["keys"][0]["public_key"], "superseded")
+    )
+    env["keys_file"] = data
+
+
+@pytest.mark.parametrize(
+    "change, refusal",
+    [
+        (lambda e: e.update(vhir_key_backup=2), "isn't a Valhuntir private key backup"),
+        (lambda e: e.update(examiner="../steve"), "doesn't name a valid examiner"),
+        (
+            lambda e: e.update(keys_file={"schema": 3}),
+            "keys file in the backup isn't valid",
+        ),
+        (_no_private, "holds no private key"),
+        (_other_wrap, "private key in the backup doesn't open"),
+    ],
+)
+def test_a_backup_this_release_can_t_trust_is_refused(change, refusal):
+    env = keys.seal_backup(
+        keys.new_credential("steve", PW_A), "steve", PW_A, "2026-12-20"
+    )
+    change(env)
+    with pytest.raises(keys.BackupInvalid, match=refusal):
+        keys.open_backup(env, PW_A)
+
+
+def test_no_key_means_no_backup(cfg, stick):
+    with pytest.raises(
+        credentials.CredentialError, match="no signing key on this machine"
+    ):
+        keyport.backup("steve", cfg, stick)
+    assert not any(stick.iterdir())
+
+
+def test_a_backup_that_doesn_t_open_writes_nothing(cfg, stick, monkeypatch):
+    _make("steve", PW_A)
+
+    def changed(envelope, pw):
+        raise keys.BackupInvalid("The backup was changed after it was made.")
+
+    monkeypatch.setattr(keys, "open_backup", changed)
+    _typed(monkeypatch, PW_A)
+    with pytest.raises(credentials.CredentialError, match="made. Nothing was written."):
+        keyport.backup("steve", cfg, stick)
+    assert not any(stick.iterdir())
+
+
+def test_a_backup_that_reads_back_differently_isn_t_counted(cfg, stick, monkeypatch):
+    _make("steve", PW_A)
+    real = keyport._write_new
+    monkeypatch.setattr(
+        keyport, "_write_new", lambda path, blob: real(path, blob + b" ")
+    )
+    _typed(monkeypatch, PW_A)
+    with pytest.raises(credentials.CredentialError, match="Don't rely on it"):
+        keyport.backup("steve", cfg, stick)
+    assert keyport.key_status("steve", cfg) == "schema3 missing"
+
+
+def test_an_import_folder_with_no_backup_or_one(cfg, stick, tmp_path, monkeypatch):
+    with pytest.raises(credentials.CredentialError, match="No private key backup"):
+        keyport.import_key(cfg, stick)
+    _make("steve", PW_A)
+    _backup(monkeypatch, cfg, stick)
+    _new_box(tmp_path, monkeypatch)
+    _typed(monkeypatch, PW_A)
+    assert keyport.import_key(cfg, stick) == "steve"  # the one backup, not asked
+
+
+def test_an_answer_naming_no_backup_imports_nothing(cfg, stick, monkeypatch):
+    _make("steve", PW_A)
+    _backup(monkeypatch, cfg, stick)
+    monkeypatch.setattr(keyport, "datetime", _Frozen)
+    _typed(monkeypatch, PW_A)
+    keyport.backup("steve", cfg, stick)
+    monkeypatch.setattr(credentials, "_tty_answer", lambda what, prompt: "9")
+    with pytest.raises(credentials.CredentialError, match="Nothing was imported"):
+        keyport.import_key(cfg, stick)
+
+
+def test_a_keys_file_here_that_doesn_t_load_stops_the_import(cfg, stick, monkeypatch):
+    _make("steve", PW_A)
+    path = _backup(monkeypatch, cfg, stick)
+    keys.keys_path("steve").write_text("{")
+    assert keyport.key_status("steve", cfg) == "invalid"
+    _typed(monkeypatch, PW_A)
+    with pytest.raises(credentials.CredentialError, match="doesn't load"):
+        keyport.import_key(cfg, path)
+    assert keys.keys_path("steve").read_text() == "{"
+
+
+def test_a_key_confirmed_here_stays_confirmed_after_an_import(
+    cfg, stick, tmp_path, monkeypatch
+):
+    x, y = keys.b64(b"\x03" * 32), keys.b64(b"\x04" * 32)
+    _make("steve", PW_A)
+    data = keys.load("steve")
+    data["keys"].append(keys.retired_entry(x, "restored from a backup"))
+    keys.save("steve", data)
+    path = _backup(monkeypatch, cfg, stick)
+    _new_box(tmp_path, monkeypatch)
+    here = keys.public_only()
+    here["keys"] += [{**keys.retired_entry(x, "restored from a backup"),
+                      "confirmed_by": "steve", "confirmed_at": "20261220T000000Z"},
+                     keys.retired_entry(y, "restored from a backup")]  # fmt: skip
+    keys.save("steve", here)
+    _typed(monkeypatch, PW_A)
+    keyport.import_key(cfg, path)
+    got = {k["public_key"]: k for k in keys.load("steve")["keys"]}
+    assert got[x]["confirmed_by"] == "steve" and keys.held_here(got[x])
+    assert y in got  # a record only this box had is kept
+
+
+def test_a_file_or_a_disk_that_can_t_be_told_is_refused(tmp_path, monkeypatch):
+    import subprocess
+
+    (tmp_path / "f").write_text("")
+    assert "isn't a folder" in keyport.media_problem(tmp_path / "f")
+    # this source tree's own folder: on this machine's disk, or on no disk at all
+    assert keyport.ONLY_REMOVABLE in keyport.media_problem(
+        Path(keyport.__file__).parent
+    )
+    monkeypatch.setattr(keyport, "_local_roots", lambda: [])
+
+    def unreadable(args):
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(keyport, "_run", unreadable)
+    assert "Can't tell which disk" in keyport.media_problem(tmp_path)
+
+
+@pytest.mark.parametrize("source, says", [("env", "VHIR_EXAMINER is set to examiner here"),
+                                          ("os_user", None)])  # fmt: skip
+def test_a_name_from_the_backup_that_can_t_be_set_is_said(
+    cfg, stick, tmp_path, monkeypatch, capsys, source, says
+):
+    _make("jdoe", PW_A)
+    path = _backup(monkeypatch, cfg, stick, name="jdoe")
+    _new_box(tmp_path, monkeypatch)
+    monkeypatch.setattr(config_cmd.Path, "home", lambda: tmp_path)
+    (tmp_path / ".vhir" / "config.yaml").mkdir(parents=True)  # can't be written
+    _typed(monkeypatch, PW_A)
+    ident = {"examiner": "examiner", "examiner_source": source}
+    if says:
+        config_cmd.cmd_config(Namespace(show=False, import_key=str(path)), ident)
+        assert says in capsys.readouterr().err
+    else:
+        with pytest.raises(SystemExit):
+            config_cmd.cmd_config(Namespace(show=False, import_key=str(path)), ident)
+        assert "Failed to write configuration" in capsys.readouterr().err
+
+
+def test_a_backup_that_can_t_be_read_exits_with_its_reason(cfg, stick, capsys):
+    ident = {"examiner": "steve", "examiner_source": "config"}
+    with pytest.raises(SystemExit):
+        config_cmd.cmd_config(
+            Namespace(show=False, import_key=str(stick / "gone.json")), ident
+        )
+    assert "Nothing was imported." in capsys.readouterr().err
+
+
+def test_the_file_signer_serves_its_key_and_refuses_a_missing_one(cfg):
+    a, data = _make("steve", PW_A), keys.load("steve")
+    s = signer.for_examiner("steve")
+    assert s.fingerprint == a.fp
+    assert s.login_material() == {
+        "salt_auth": data["salt_auth"],
+        "iterations": keys.ITERATIONS,
+    }
+    assert (
+        s.browser_material()["wrapped_private"] == keys.active(data)["wrapped_private"]
+    )
+    with pytest.raises(credentials.CredentialError, match="has no signing key"):
+        signer.for_examiner("nobody")
+
+
+def test_a_home_folder_on_no_disk_leaves_the_stick_usable(tmp_path, monkeypatch):
+    (tmp_path / "usb").mkdir()
+    home = tmp_path / "home"
+    monkeypatch.setattr(keyport, "_local_roots", lambda: [(home / "cases", "your cases folder"),
+                                                          (home, "your home folder")])  # fmt: skip
+    _fake_disks(
+        monkeypatch,
+        {
+            "/": ("/dev/sda2", "ext4"),
+            str(home): ("tmpfs", "tmpfs"),
+            str(tmp_path / "usb"): ("/dev/sdb1", "vfat"),
+        },  # fmt: skip
+        {
+            "/dev/sda2": [
+                {"name": "sda2", "type": "part", "children": [_disk("sda", "sata")]}
+            ],
+            "/dev/sdb1": [
+                {
+                    "name": "sdb1",
+                    "type": "part",
+                    "children": [_disk("sdb", "usb", True)],
+                }
+            ],
+        },  # fmt: skip
+    )
+    assert not keyport.media_problem(tmp_path / "usb")
