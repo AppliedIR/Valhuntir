@@ -101,6 +101,7 @@ def test_a_degraded_answer_is_reported_at_once(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert len(calls) == 1 and sleeps == []
     assert (
-        "forensic-rag-mcp          not started (the gateway retries every 30 s)" in out
+        "forensic-rag-mcp          not started (the gateway keeps retrying it; to try now: "
+        "vhir service start forensic-rag-mcp)" in out
     )
     assert "starting" not in out

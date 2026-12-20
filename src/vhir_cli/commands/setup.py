@@ -9,6 +9,8 @@ Subcommands:
 
 from __future__ import annotations
 
+import importlib.util
+import shutil
 import sys
 from pathlib import Path
 
@@ -103,6 +105,48 @@ def _install_rerun() -> str:
     except (OSError, ValueError):
         manifest = {}
     return _setup_rerun(manifest if isinstance(manifest, dict) else {})
+
+
+TRIAGE_BACKEND = "windows-triage-mcp"
+# the command the image installs to download the triage databases; named where on PATH
+FETCH_COMMAND = "vhir-fetch-triage-db"
+
+
+def _triage_not_downloaded() -> str | None:
+    """Why windows-triage can't start, when its databases aren't on disk: they
+    are looked for where its gateway entry's env puts them, else in the
+    server's own default folder. The gateway can't say: it holds only
+    "Connection closed", and the server's own error goes to the journal.
+    None when they are there, or where they would be can't be told."""
+    from vhir_cli.gateway import _read_gateway_config
+
+    conf = (_read_gateway_config().get("backends") or {}).get(TRIAGE_BACKEND) or {}
+    env = conf.get("env") if isinstance(conf.get("env"), dict) else {}
+    data = env.get("WT_DATA_DIR")
+    named = env.get("WT_KNOWN_GOOD_DB") and env.get("WT_CONTEXT_DB")
+    if not data and not named:  # the server's default: data/ in its package
+        spec = importlib.util.find_spec("windows_triage")
+        if spec is None or not spec.origin:
+            return None
+        data = Path(spec.origin).parents[2] / "data"
+    paths = [
+        Path(env.get("WT_KNOWN_GOOD_DB") or Path(data or ".") / "known_good.db"),
+        Path(env.get("WT_CONTEXT_DB") or Path(data or ".") / "context.db"),
+    ]
+    missing = [p for p in paths if not p.is_file()]
+    if not missing:
+        return None
+    if shutil.which(FETCH_COMMAND):
+        run = FETCH_COMMAND
+    else:
+        python = conf.get("command") or sys.executable
+        folder = missing[0].parent
+        run = f"{python} -m windows_triage.scripts.download_databases --dest {folder}"
+    names = " and ".join(str(p) for p in missing)
+    return (
+        f"the Windows triage databases aren't downloaded (no {names})."
+        f" To download them, run: {run}"
+    )
 
 
 def _run_connectivity_test(sift_tools: bool = True) -> None:
@@ -401,7 +445,14 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             print(f"  {name:25s} still starting (the gateway is starting it)")
             starting_count += 1
         elif bstatus == "stopped":
-            print(f"  {name:25s} not started (the gateway retries every 30 s)")
+            why = _triage_not_downloaded() if key == TRIAGE_BACKEND else None
+            if why:
+                print(f"  {name:25s} not started: {_lc_shown(why)}")
+            else:
+                print(
+                    f"  {name:25s} not started (the gateway keeps retrying it;"
+                    f" to try now: vhir service start {name})"
+                )
             stopped_count += 1
         else:
             err = _lc_shown(str(health.get("error", "unknown error")))

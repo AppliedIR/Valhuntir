@@ -757,9 +757,12 @@ def _offer_data(manifest: dict, venv_python: str) -> bool:
         if not newest or not state.get("absent") and state.get("installed") == newest:
             continue
         mb = -(-int(state.get("download_bytes") or 0) // 1_000_000)
+        missing = [str(m) for m in state.get("missing") or []]
         line = f"{what.capitalize()}: {newest}, a {mb} MB download, " + (
             "not installed."
             if state.get("absent")
+            else f"{' and '.join(missing)} not installed."
+            if missing
             else f"yours is {state.get('installed')}. It replaces {replaces}."
         )
         cmd = [venv_python, "-I", "-m", module, "--tag", newest]
