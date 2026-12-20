@@ -122,8 +122,8 @@ def _create_backup(args, identity: dict) -> None:
         )
         print(f"Total backup size: {human_size(total)} (excluding OpenSearch)")
 
-    # A mount Valhuntir couldn't trace, in a part being backed up: asked about
-    # at a terminal, also with --all; without one it isn't copied, and named
+    # A mount that doesn't trace to evidence or to storage, in a part being
+    # backed up: asked about at a terminal, also with --all; without one it isn't copied, and named
     copy_mounts = set()
     for m in scan.get("mounts", []) if sys.stdin.isatty() else []:
         top = Path(m["path"]).parts[0]
@@ -131,7 +131,7 @@ def _create_backup(args, identity: dict) -> None:
             top == "evidence" and not include_evidence) or (
             top == "extractions" and not include_extractions):  # fmt: skip
             continue
-        resp = input(f"{case_dir / m['path']} is {UNTRACED}. Back it up? [y/N] ")
+        resp = input(f"{case_dir / m['path']} is {m['reason']}. Back it up? [y/N] ")
         if resp.strip().lower() in ("y", "yes"):
             copy_mounts.add(m["point"])
 
@@ -966,8 +966,8 @@ def _is_backup(path: Path) -> bool:
     )
 
 
-UNTRACED = "a mounted volume Valhuntir couldn't trace"
-_OWN = ("evidence", "extractions", "mnt")  # folders Valhuntir defines
+UNTRACED = "a mounted volume that doesn't seem to trace back to evidence"
+_OWN = ("evidence", "extractions")  # the case's folders that can be any storage
 
 
 def _inside(real: str, folder: str) -> bool:
@@ -980,17 +980,19 @@ def _mount_rule(case_dir: Path, registered: set, folders: set, copy=frozenset())
     duplicates evidence and is left out. A file it stands on, at any layer, as
     traced now or as run_command recorded it (the same mount, still mounted),
     is an evidence file of this case (registered, or under evidence/). Kind
-    "unknown": it can't be traced, and is left out; "copied" instead when its
-    point is in ``copy`` (a person said yes at a terminal). Anything else is
-    copied. The mount holding the case is never checked, and those of its
-    evidence/, extractions/ and mnt/ are copied unless they duplicate evidence:
-    they can be storage of any kind."""
+    "unknown": it can't be traced, or it is an image file that isn't evidence
+    of this case, and is left out; "copied" instead when its point is in
+    ``copy`` (a person said yes at a terminal). Anything else (a disk, a share)
+    is copied. The mount holding the case is never checked, and those of its
+    evidence/ and extractions/ are copied unless they duplicate evidence: they
+    can be storage of any kind."""
     case_real = os.path.realpath(case_dir)
     tops = [os.path.realpath(case_dir / d) for d in _OWN]
 
-    def untraced(point: str) -> dict:
+    def untraced(point: str, chains=None) -> dict:
         kind = "copied" if point in copy else "unknown"
-        return {"point": point, "kind": kind, "reason": UNTRACED}
+        image = f", mounted from {chains[0][0]}" if chains else ""
+        return {"point": point, "kind": kind, "reason": UNTRACED + image}
 
     try:
         from sift_common import file_place, provenance
@@ -1061,7 +1063,8 @@ def _mount_rule(case_dir: Path, registered: set, folders: set, copy=frozenset())
                     "evidence": os.path.relpath(item, case_real),
                     "reason": "a mounted volume of evidence "
                     f"{os.path.relpath(item, case_real)} ({how})"}  # fmt: skip
-        return None if chains is not None or mid in own else untraced(point)
+        # [] is storage of its own (a disk, a share)
+        return None if chains == [] or mid in own else untraced(point, chains)
 
     def rule(path):
         mid = held(os.path.realpath(path))
