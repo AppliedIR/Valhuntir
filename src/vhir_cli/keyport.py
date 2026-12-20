@@ -176,16 +176,14 @@ def backup(examiner: str, config_path: Path, target: Path) -> None:
     raw = keys.keys_path(examiner).read_bytes()
     data = keys.parse(raw)
     approval_auth._check_lockout(examiner)
-    pw = approval_auth.getpass_prompt(f"Current passphrase for {examiner}: ")
     now = datetime.now(timezone.utc)
-    envelope = keys.seal_backup(data, examiner, pw, now.isoformat())
     try:  # the verifier, the seal and the private key all open before anything is written
+        prompt = f"Current passphrase for {examiner}: "
+        pw = credentials.ask_passphrase(examiner, prompt, data)
+        envelope = keys.seal_backup(data, examiner, pw, now.isoformat())
         keys.open_backup(envelope, pw)
-    except keys.KeyUnwrapFailed as e:
-        approval_auth._record_failure(examiner)
-        raise credentials.CredentialError(
-            "Incorrect passphrase. Nothing was written."
-        ) from e
+    except credentials.AttemptsExhausted as e:
+        raise credentials.CredentialError("Nothing was written.") from e
     except keys.BackupInvalid as e:
         raise credentials.CredentialError(f"{e} Nothing was written.") from e
     approval_auth._clear_failures(examiner)

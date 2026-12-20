@@ -110,13 +110,21 @@ def test_the_backup_is_the_whole_sealed_keys_file_and_a_public_key_fingerprint_f
 
 def test_a_wrong_passphrase_writes_no_backup(cfg, stick, monkeypatch):
     _make("steve", PW_A)
-    _typed(monkeypatch, PW_B)
-    with pytest.raises(
-        credentials.CredentialError, match="Incorrect passphrase. Nothing was written"
-    ):
+    _typed(monkeypatch, *[PW_B] * approval_auth._MAX_PASSWORD_ATTEMPTS)
+    with pytest.raises(credentials.CredentialError, match="Nothing was written"):
         keyport.backup("steve", cfg, stick)
     assert list(stick.iterdir()) == []
     assert keyport.key_status("steve", cfg) == "schema3 missing"
+
+
+def test_a_wrong_passphrase_at_a_backup_is_asked_again_as_at_an_import(
+    cfg, stick, monkeypatch, capsys
+):
+    _make("jdoe", PW_A)
+    _typed(monkeypatch, PW_B, PW_A)
+    keyport.backup("jdoe", cfg, stick)
+    assert "Incorrect passphrase. 2 attempt(s) remaining." in capsys.readouterr().err
+    assert keyport.key_status("jdoe", cfg) == "schema3 current"
 
 
 def test_a_backup_never_overwrites_and_a_passphrase_change_puts_it_out_of_date(
