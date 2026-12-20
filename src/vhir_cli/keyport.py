@@ -81,7 +81,8 @@ def media_problem(target: Path) -> str:
     "". The folder must be on a USB or hot-pluggable disk that isn't the disk
     holding this system, the home folder or the cases folder; a network,
     memory, FUSE or shared-folder mount, or a loop device, is refused. This
-    guards against mistakes; it isn't a security boundary."""
+    guards against mistakes; it isn't a security boundary. The Workstation's
+    vhir-keymedia (usable, own_disks) keeps its own copy of this rule."""
     t = Path(os.path.realpath(target))
     if not t.is_dir():
         return f"{target} isn't a folder. {ONLY_REMOVABLE}"
@@ -98,6 +99,8 @@ def media_problem(target: Path) -> str:
             return f"{target} is in a file on another disk (a loop device). {ONLY_REMOVABLE}"
         own = set()
         for p in ["/"] + [root for root, _ in _local_roots()[:2]]:  # cases, home
+            if not os.path.exists(p):  # findmnt can't place a folder not made yet
+                continue
             s, _ = _source(Path(p))
             if s.startswith("/dev/"):
                 own |= set(_disks(s)[0])

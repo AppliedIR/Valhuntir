@@ -846,3 +846,28 @@ def test_a_subvolume_or_bind_mount_source_is_its_device(machine, tmp_path, monke
                               str(machine / "internal"): ("/dev/sda2[/@]", "btrfs")}, sub)  # fmt: skip
     assert keyport.media_problem(machine / "usb") == ""
     assert "this machine's own disk" in keyport.media_problem(machine / "internal")
+
+
+def test_a_cases_folder_not_made_yet_leaves_the_stick_usable(tmp_path, monkeypatch):
+    (tmp_path / "usb").mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(keyport, "_local_roots", lambda: [(home / "cases", "your cases folder"),
+                                                          (home, "your home folder")])  # fmt: skip
+    trees = {"/dev/sda2": [{"name": "sda2", "type": "part", "children": [_disk("sda", "sata")]}],
+             "/dev/sdb1": [{"name": "sdb1", "type": "part", "children": [_disk("sdb", "usb", True)]}]}  # fmt: skip
+    _fake_disks(
+        monkeypatch,
+        {"/": ("/dev/sda2", "ext4"), str(tmp_path / "usb"): ("/dev/sdb1", "vfat")},
+        trees,
+    )
+    fake = keyport._run
+
+    # findmnt -T exits 1 for a path that doesn't exist, as the real one does
+    def run(args):
+        if args[0] == "findmnt" and not Path(args[-1]).exists():
+            raise keyport.subprocess.CalledProcessError(1, args)
+        return fake(args)
+
+    monkeypatch.setattr(keyport, "_run", run)
+    assert keyport.media_problem(tmp_path / "usb") == ""
