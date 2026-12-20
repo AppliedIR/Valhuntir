@@ -237,7 +237,7 @@ def enrol(examiner: str, config_path: Path, *, by_name: bool = False) -> None:
     for k in (keys.load(examiner) or {"keys": []})["keys"]:  # restored records kept
         if keys.add_retired(data, k["public_key"], k.get("retired_reason") or "restored",
                             k.get("superseded_by")):  # fmt: skip
-            keys.carry_confirmation(data["keys"][-1], k)
+            _carry_confirmation(data["keys"][-1], k)
     _record_ledger_keys(examiner, data)
     keys.save(examiner, data)
     print(f"Passphrase and signing key set up for {examiner}.")
@@ -287,6 +287,13 @@ def _restore_records(examiner: str) -> dict[str, dict]:
         for k in entries
         if isinstance(k.get("public_key"), str) and keys.held_once_confirmed(k)
     }
+
+
+def _carry_confirmation(entry: dict, was: dict) -> None:
+    """A restored key's confirmation goes with it into a new record."""
+    for f in ("confirmed_by", "confirmed_at"):
+        if isinstance(was.get(f), str) and was[f]:
+            entry[f] = was[f]
 
 
 def _is_public_key(value) -> bool:

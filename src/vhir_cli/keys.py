@@ -445,13 +445,6 @@ def add_retired(
     return True
 
 
-def carry_confirmation(entry: dict, was: dict) -> None:
-    """A restored key's confirmation goes with it into a new record."""
-    for f in ("confirmed_by", "confirmed_at"):
-        if isinstance(was.get(f), str) and was[f]:
-            entry[f] = was[f]
-
-
 # --- Private key backup -------------------------------------------------------------
 
 
