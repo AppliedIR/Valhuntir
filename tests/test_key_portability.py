@@ -401,7 +401,7 @@ def test_three_wrong_passphrases_import_nothing(cfg, stick, tmp_path, monkeypatc
 
 
 def test_a_0_6_password_file_doesn_t_set_the_imported_key_aside(
-    cfg, stick, tmp_path, monkeypatch
+    cfg, stick, tmp_path, monkeypatch, capsys
 ):
     a = _make("steve", PW_A)
     path = _backup(monkeypatch, cfg, stick)
@@ -415,6 +415,7 @@ def test_a_0_6_password_file_doesn_t_set_the_imported_key_aside(
     assert credentials.state("steve", cfg) == "schema3"
     assert credentials.preflight("steve", cfg) is False  # no upgrade: the key stays
     assert keys.key_fingerprint(keys.active(keys.load("steve"))) == a.fp
+    assert "earlier passphrase for steve is replaced" in capsys.readouterr().out
 
 
 def test_a_folder_with_several_backups_asks_which(cfg, stick, monkeypatch):

@@ -281,6 +281,7 @@ def import_key(config_path: Path, source: Path) -> str:
         credentials._replace_credential(examiner, data, credentials._found_keys(examiner),
                                         "set aside at import",
                                         "A signing-key file found beside your 0.6 passphrase")  # fmt: skip
+        print(f"Your earlier passphrase for {examiner} is replaced by the backup's.")
     else:
         local = keys.load(examiner)
         was = keys.active(local) if local else None
