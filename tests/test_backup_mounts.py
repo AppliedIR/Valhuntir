@@ -2,7 +2,7 @@
 evidence (its source file, as run_command recorded it or as traced through its
 layers, is an evidence file of this case) and one it can't trace, notes each in
 the manifest, and copies any other. The case's evidence/, extractions/ and mnt/
-are never checked themselves.
+themselves are left out only when they duplicate evidence.
 
 Nothing is really mounted: a stand-in mount table, /sys and /proc are read in
 place of the real ones, and each "mount point" is a folder holding a file.
@@ -116,7 +116,7 @@ def _copied(m: dict, rel: str) -> bool:
 # Every row of the rule: (where the point is, its mountinfo row, devices,
 # processes, its run_command record), then whether it is copied and the note
 ROWS = {
-    "evidence/ itself is never checked": (
+    "evidence/ itself is copied when it can't be traced": (
         "evidence",
         "101 22 0:1 / {case}/evidence rw - fuse.archivemount am rw\n",
         {},
@@ -125,7 +125,7 @@ ROWS = {
         True,
         None,
     ),
-    "extractions/ itself is never checked": (
+    "extractions/ itself is copied when it can't be traced": (
         "extractions",
         "102 22 0:2 / {case}/extractions rw - fuse.archivemount am rw\n",
         {},
@@ -134,7 +134,7 @@ ROWS = {
         True,
         None,
     ),
-    "mnt/ itself is never checked": (
+    "mnt/ itself is copied when it can't be traced": (
         "mnt",
         "103 22 0:3 / {case}/mnt rw - fuse.archivemount am rw\n",
         {},
@@ -410,3 +410,128 @@ def test_the_core_copies_an_untraced_mount_only_when_told(case, tmp_path):
     assert not _copied(m, "work/arch")
     _r, m = _backup(case, tmp_path, copy_mounts={str((case / "work/arch").resolve())})
     assert _copied(m, "work/arch")
+
+
+IMAGE = "{case}/evidence/H.E01"
+LOOP4 = "104 22 7:4 / {case}/%s ro - ntfs3 /dev/loop4 ro\n"
+
+
+def _loop4(case: Path, rel: str, backing: str = IMAGE, *rows: str) -> None:
+    _point(case, rel)
+    _table(case, [*rows, LOOP4 % rel])
+    _device(case, "loop4", {"loop/backing_file": backing + "\n"})
+
+
+@pytest.mark.parametrize("rel", ["mnt", "extractions"])
+def test_an_evidence_image_mounted_on_the_cases_own_folder_is_left_out(
+    case, tmp_path, rel
+):
+    _loop4(case, rel)
+    _r, m = _backup(case, tmp_path)
+    assert not _copied(m, rel)
+    (s,) = m["skipped"]
+    assert (s["path"], s["evidence"]) == (rel, "evidence/H.E01")
+    assert s["reason"].endswith("that file is in this backup") and "source" not in s
+
+
+def test_an_image_on_a_mounted_container_file_is_still_evidence(case, tmp_path):
+    """evidence/ is on a container file: the mount's bottom is the container,
+    which isn't evidence, but the image on the way down is."""
+    _device(case, "loop3", {"loop/backing_file": "{case}/../vault.img\n"})
+    (tmp_path / "vault.img").write_bytes(b"container")
+    vault = "103 22 7:3 / {case}/evidence rw - ext4 /dev/loop3 rw\n"
+    _loop4(case, "mnt/x/p1", IMAGE, vault)
+    _r, m = _backup(case, tmp_path)
+    assert not _copied(m, "mnt/x/p1")
+    names = {f["path"] for f in m["files"]}
+    assert "evidence/H.E01" in names  # the container's own folder is copied
+    assert [s["evidence"] for s in m["skipped"]] == ["evidence/H.E01"]
+
+
+def test_a_recorded_chain_is_used_when_the_mount_cant_be_traced(case, tmp_path):
+    _point(case, "mnt/x/p1")
+    _table(case, ["104 22 0:4 / {case}/mnt/x/p1 ro - fuse /dev/fuse ro\n"])
+    _recorded(case, "mnt/x/p1", 104, "/vault.img")
+    log = case / "audit" / "sift-mcp.jsonl"
+    e = json.loads(log.read_text())
+    e["mount"]["points"][0]["source_chains"] = [
+        [str(case.resolve() / "evidence/H.E01"), "/vault.img"]
+    ]
+    log.write_text(json.dumps(e) + "\n")
+    _r, m = _backup(case, tmp_path)
+    assert not _copied(m, "mnt/x/p1")
+
+
+def test_a_stale_record_doesnt_let_an_evidence_mount_through(case, tmp_path):
+    _loop4(case, "mnt/x/p1")
+    _recorded(case, "mnt/x/p1", 104, "{case}/work/other.raw")
+    _r, m = _backup(case, tmp_path)
+    assert not _copied(m, "mnt/x/p1")
+
+
+def test_of_two_mounts_on_one_point_the_last_one_counts(case, tmp_path):
+    share = "900 22 0:9 / {case}/mnt/x rw - nfs4 h:/ex rw\n"
+    _loop4(case, "mnt/x", IMAGE, share)  # a lower id, mounted later
+    _r, m = _backup(case, tmp_path)
+    assert not _copied(m, "mnt/x")
+
+
+def test_a_volume_of_two_images_is_copied_unless_both_are_evidence(case, tmp_path):
+    _point(case, "mnt/x")
+    _table(case, ["109 22 253:0 / {case}/mnt/x ro - ext4 /dev/dm-0 ro\n"])
+    _device(case, "loop8", {"loop/backing_file": IMAGE})
+    _device(case, "loop9", {"loop/backing_file": "{case}/work/other.raw"})
+    _device(case, "dm-0", {"slaves/loop8": "", "slaves/loop9": ""})
+    assert _copied(_backup(case, tmp_path)[1], "mnt/x")
+    _register(case, "evidence/H.E01", "work/other.raw")
+    assert not _copied(_backup(case, tmp_path)[1], "mnt/x")
+
+
+@pytest.mark.parametrize("rel", ["evidence/HOST", "evidence"])
+def test_an_image_hidden_by_its_own_mount_stops_the_backup(case, tmp_path, rel):
+    """An image mounted over its own folder: neither it nor the volume would be
+    in the backup."""
+    _register(case)
+    _loop4(case, rel, "{case}/" + rel + "/H2.E01")
+    with pytest.raises(OSError, match="can't reach"):
+        _backup(case, tmp_path)
+    _r, m = _backup(case, tmp_path, skip_unreadable=True)
+    (s,) = m["skipped"]
+    assert s["path"] == rel and not _copied(m, rel)
+
+
+def test_a_case_data_backup_says_the_image_isnt_in_it(case, tmp_path):
+    _loop4(case, "mnt/x/p1")
+    r = B.create_backup_data(case, str(tmp_path / "out"), "tester")
+    (s,) = r["skipped"]
+    assert s["reason"].endswith("that file isn't in this backup")
+
+
+def test_a_yes_at_the_terminal_is_in_the_result_and_the_manifest(
+    case, tmp_path, monkeypatch, capsys
+):
+    (case / "work" / "arch" / "sub").mkdir(parents=True)
+    _asked, m = _cli(case, tmp_path, monkeypatch, tty=True, answer="y")
+    assert m["unknown_mounts_copied"] == ["work/arch"]
+    assert f"Copied as you answered: {case / 'work/arch'}" in capsys.readouterr().out
+    _r, m = _backup(case, tmp_path)
+    assert "unknown_mounts_copied" not in m
+
+
+@pytest.mark.parametrize("older", ["no mount table", "no tracer"])
+def test_an_older_sift_common_never_breaks_a_backup(case, tmp_path, monkeypatch, older):
+    """It can't trace, so a mount inside the case is left out and named."""
+    _loop4(case, "mnt/x/p1")
+    (case / "work" / "vol").symlink_to(case / "mnt/x/p1")
+    name = "mount_table" if older == "no mount table" else "source_chains"
+    monkeypatch.delattr(file_place, name)
+    real = os.path.ismount
+    point = str((case / "mnt/x/p1").resolve())
+    monkeypatch.setattr(os.path, "ismount", lambda p: str(p) == point or real(p))
+    r, m = _backup(case, tmp_path)
+    assert not _copied(m, "mnt/x/p1") and not _copied(m, "work/vol")
+    assert set(r["unknown_mounts_not_copied"]) == {
+        str(case / "mnt/x/p1"),
+        str(case / "work/vol"),
+    }
+    assert "evidence/H.E01" in {f["path"] for f in m["files"]}
