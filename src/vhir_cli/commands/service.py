@@ -159,7 +159,8 @@ def _service_status(args) -> None:
         print(f"{name:<25s} {status:<12s} {stype:<10s} {health}")
 
 
-RESTART_GATEWAY = "restart the gateway: systemctl --user restart vhir-gateway"
+GATEWAY_RESTART = "systemctl --user restart vhir-gateway"
+RESTART_GATEWAY = f"restart the gateway: {GATEWAY_RESTART}"
 _RESTART_NOTE = (
     "Note: a backend that was already loaded keeps the settings the gateway "
     f"loaded at its start. To apply a gateway.yaml change to it, {RESTART_GATEWAY}"

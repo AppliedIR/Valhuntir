@@ -81,12 +81,23 @@ def box(tmp_path, monkeypatch):
     )
 
 
-def _line(capsys, name=TRIAGE) -> str:
+def _block(capsys, name=TRIAGE) -> list[str]:
+    """The backend's line, and the lines under its status column after it."""
     _run_connectivity_test(False)  # no tools check
-    out = capsys.readouterr().out
-    lines = [ln for ln in out.splitlines() if ln.strip().startswith(name)]
-    assert len(lines) == 1, out
-    return lines[0]
+    out = capsys.readouterr().out.splitlines()
+    at = [i for i, ln in enumerate(out) if ln.strip().startswith(name)]
+    assert len(at) == 1, out
+    block = [out[at[0]]]
+    for ln in out[at[0] + 1 :]:
+        if not ln.startswith(" " * 28) or not ln.strip():
+            break
+        block.append(ln)
+    return block
+
+
+def _line(capsys, name=TRIAGE) -> str:
+    """The backend's block as one line, for its words."""
+    return " ".join(ln.strip() for ln in _block(capsys, name))
 
 
 def test_a_missing_known_good_db_is_named_with_the_download_command(box, capsys):
@@ -224,9 +235,14 @@ def test_the_image_command_needs_no_start_step(box, tmp_path, capsys):
     assert "run: vhir-fetch-triage-db" in line and START not in line
 
 
-def _command(line: str) -> list[str]:
-    """What the line gives to run: from "run: " to the first ". "."""
-    return shlex.split(line.split("run: ", 1)[1].split(". ", 1)[0])
+def _commands(block: list[str]) -> list[list[str]]:
+    """What the block gives to run: each line after one that ends in ":",
+    indented under the text and, split as the shell does, the command alone."""
+    found = [
+        ln for before, ln in zip(block, block[1:], strict=False) if before.endswith(":")
+    ]
+    assert all(ln.startswith(" " * 32) for ln in found), block
+    return [shlex.split(ln) for ln in found]
 
 
 def test_the_command_runs_as_given(box, tmp_path, capsys):
@@ -234,7 +250,7 @@ def test_the_command_runs_as_given(box, tmp_path, capsys):
     data.mkdir()
     (data / "context.db").write_bytes(b"x")
     box.entry({"WT_DATA_DIR": str(data)})
-    words = _command(_line(capsys))
+    words = _commands(_block(capsys))[0]
     assert words[1:] == [
         "-m",
         "windows_triage.scripts.download_databases",
@@ -253,8 +269,19 @@ def test_a_pointed_command_runs_as_given_and_says_to_restart_the_gateway(
             "WT_CONTEXT_DB": str(b / "context.db"),
         }
     )
-    line = _line(capsys).rstrip()
-    assert _command(line)[-2:] == ["--dest", str(a)] and line.endswith(NOTE)
+    block = _block(capsys)
+    commands = _commands(block)
+    assert commands[0][-2:] == ["--dest", str(a)]
+    assert commands[1:] == [
+        ["systemctl", "--user", "restart", "vhir-gateway"],
+        [
+            "vhir",
+            "service",
+            "start",
+            "windows-triage-mcp",
+        ],  # a stopped one stays stopped
+    ]
+    assert " ".join(ln.strip() for ln in block).endswith(f"{NOTE} {START}")
 
 
 RESTART = "then restart the gateway: systemctl --user restart vhir-gateway"
@@ -270,4 +297,18 @@ def test_only_the_missing_files_variable_is_named(box, tmp_path, capsys):
     big = tmp_path / "big" / "baseline.db"
     box.entry({"WT_DATA_DIR": str(box.data), "WT_KNOWN_GOOD_DB": str(big)})
     line = _line(capsys).rstrip()
-    assert line.endswith(ONE) and "WT_CONTEXT_DB" not in line
+    assert line.endswith(f"{ONE} {START}") and "WT_CONTEXT_DB" not in line
+
+
+def test_each_command_is_alone_on_its_own_line(box, tmp_path, capsys):
+    data = tmp_path / "dl"
+    data.mkdir()
+    (data / "context.db").write_bytes(b"x")
+    box.entry({"WT_DATA_DIR": str(data)})
+    block = _block(capsys)
+    assert block[0].endswith("To download them, run:")
+    assert [ln.strip() for ln in block[2:]] == [
+        "Then start it:",
+        "vhir service start windows-triage-mcp",
+    ]
+    assert _commands(block)[0][-2:] == ["--dest", str(data)]

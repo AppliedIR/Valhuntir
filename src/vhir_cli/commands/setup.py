@@ -15,7 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from vhir_cli.commands.service import RESTART_GATEWAY
+from vhir_cli.commands.service import GATEWAY_RESTART
 
 
 def cmd_setup(args, identity: dict) -> None:
@@ -115,7 +115,7 @@ TRIAGE_BACKEND = "windows-triage-mcp"
 FETCH_COMMAND = "vhir-fetch-triage-db"
 
 
-def _triage_not_downloaded() -> str | None:
+def _triage_not_downloaded() -> list[str] | None:
     """Why windows-triage can't start, when its databases aren't on disk: they
     are looked for where its gateway entry's env puts them, else in the
     server's own default folder. The gateway can't say: it holds only
@@ -149,8 +149,8 @@ def _triage_not_downloaded() -> str | None:
         " -m windows_triage.scripts.download_databases"
         f" --dest {shlex.quote(str(folder))}"
     )
-    # the start is its own sentence: what follows "run: " is a command as it is
-    start = f"Then start it: vhir service start {TRIAGE_BACKEND}"
+    # each command alone on its own indented line, as it is to be run
+    start = ["Then start it:", f"    vhir service start {TRIAGE_BACKEND}"]
     names = " and ".join(str(p) for p in missing)
     why = f"the Windows triage databases aren't downloaded (no {names})."
     # the downloader writes its own names into one folder: where those are
@@ -159,10 +159,11 @@ def _triage_not_downloaded() -> str | None:
     if all(p.name in own for p in missing) and {p.parent for p in missing} == {folder}:
         # the image's command asks the gateway to start it; the downloader doesn't
         if shutil.which(FETCH_COMMAND):
-            return f"{why} To download them, run: {FETCH_COMMAND}"
-        return f"{why} To download them, run: {run}. {start}"
+            return [f"{why} To download them, run:", f"    {FETCH_COMMAND}"]
+        return [f"{why} To download them, run:", f"    {run}", *start]
     # only the variables of files missing are pointed; the entry's settings
-    # are loaded at the gateway's start: a restart applies them
+    # are loaded at the gateway's start: a restart applies them; a backend
+    # the examiner stopped stays stopped across it
     pointed = [var for _, var in gone]
     point = (
         f"{' and '.join(pointed)} at them"
@@ -170,10 +171,14 @@ def _triage_not_downloaded() -> str | None:
         else f"{pointed[0]} at the "
         + ("known_good.db" if pointed[0] == "WT_KNOWN_GOOD_DB" else "context.db")
     )
-    return (
-        f"{why} To download them, run: {run}. It writes known_good.db and"
-        f" context.db there: point {point} in gateway.yaml, then {RESTART_GATEWAY}"
-    )
+    return [
+        f"{why} To download them, run:",
+        f"    {run}",
+        "It writes known_good.db and context.db there: point"
+        f" {point} in gateway.yaml, then restart the gateway:",
+        f"    {GATEWAY_RESTART}",
+        *start,
+    ]
 
 
 def _run_connectivity_test(sift_tools: bool = True) -> None:
@@ -473,8 +478,10 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             starting_count += 1
         elif bstatus == "stopped":
             why = _triage_not_downloaded() if key == TRIAGE_BACKEND else None
-            if why:
-                print(f"  {name:25s} not started: {_lc_shown(why)}")
+            if why:  # its lines under the status column, each shown safely
+                print(f"  {name:25s} not started: {_lc_shown(why[0])}")
+                for line in why[1:]:
+                    print(f"  {'':25s} {_lc_shown(line)}")
             else:
                 print(
                     f"  {name:25s} not started (the gateway keeps retrying it;"
