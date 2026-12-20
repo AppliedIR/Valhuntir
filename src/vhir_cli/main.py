@@ -307,7 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_review.add_argument(
         "--expect-key",
         action="append",
-        metavar="NAME=SHA256:<fingerprint>[:FROM-TO]",
+        metavar="NAME=SHA256:<public-key-fingerprint>[:FROM-TO]",
         help="With --verify, a key you recorded off this machine (repeatable)",
     )
     p_review.add_argument(
@@ -572,13 +572,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_config.add_argument(
         "--upgrade-key",
         action="store_true",
-        help="Make the signing key for a 0.6 passphrase (prints the fingerprint if done)",
+        help="Make the signing key for a 0.6 passphrase (prints the public key fingerprint if done)",
+    )
+    p_config.add_argument(
+        "--backup-key",
+        metavar="DIR",
+        help="Save a backup of your private key (still encrypted with your passphrase) "
+        "to DIR on removable media; refused anywhere else",
+    )
+    p_config.add_argument(
+        "--import-key",
+        metavar="PATH",
+        help="Make a private key backup (a file, or a folder holding one) your signing "
+        "key here; your passphrase must open it",
+    )
+    p_config.add_argument(
+        "--import-old-key",
+        metavar="PATH",
+        help="Add the keys in another machine's private key backup to yours, as held "
+        "here; your signing key stays as it is",
+    )
+    p_config.add_argument(
+        "--key-status",
+        action="store_true",
+        help="Print your signing key's state and whether its backup is current",
     )
     p_config.add_argument(
         "--confirm-key",
         action="store_true",
         help="Confirm a key restored from a backup as yours (on a terminal only: "
-        "its full fingerprint, then your passphrase)",
+        "its full public key fingerprint, then your passphrase)",
     )
 
     # enrol

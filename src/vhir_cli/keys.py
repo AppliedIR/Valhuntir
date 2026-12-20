@@ -13,12 +13,20 @@ in the clear, and its fingerprint is always recomputed from its bytes.
 The key list is append-only: a write may add a key or retire one, and never
 drops an entry. Credential files can be read and written by processes running
 as the examiner, so they are a target for offline guessing (stated limit 2).
+
+A private key backup is the whole file in a sealed envelope that names the
+examiner. The seal is an HMAC over the envelope under a key derived from the
+KEK with its own label, so only someone who knows the passphrase can make or
+change one:
+
+    seal = HMAC-SHA256(HMAC-SHA256(KEK, "vhir-key-backup-seal\\0"), envelope)
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -42,11 +50,18 @@ ITERATIONS = 600_000
 KDF_ALG = "pbkdf2-sha256"
 _AUTH_PREFIX = b"vhir-auth\x00"
 _KEK_PREFIX = b"vhir-kek\x00"
+_SEAL_LABEL = b"vhir-key-backup-seal\x00"
+BACKUP_FORMAT = 1
 
 
 class KeysFileInvalid(ValueError):
     """The keys file doesn't parse, or its parameters are weaker than this
     release writes (KEYS_FILE_INVALID)."""
+
+
+class BackupInvalid(ValueError):
+    """A private key backup this release can't import; the message says why
+    in plain words."""
 
 
 class KeyUnwrapFailed(Exception):
@@ -134,7 +149,8 @@ def unwrap(entry: dict, kek: bytes, examiner: str) -> Ed25519PrivateKey:
 # --- The file -----------------------------------------------------------------
 
 
-_TEXT = ("retired_reason", "confirmed_by", "confirmed_at")  # absent or non-empty
+# absent or non-empty text; `signer` names the key's signer ("file" when absent)
+_TEXT = ("retired_reason", "confirmed_by", "confirmed_at", "alg", "signer")
 
 
 def keys_path(examiner: str, keys_dir: Path | None = None) -> Path:
@@ -171,6 +187,8 @@ def _validate(data: object) -> dict:
         raise KeysFileInvalid("malformed keys file") from e
     if sum(1 for k in keys if k["status"] == "active") > 1:
         raise KeysFileInvalid("more than one active key")
+    if len({key_fingerprint(k) for k in keys}) != len(keys):
+        raise KeysFileInvalid("the same key is listed twice")
     return data
 
 
@@ -425,3 +443,115 @@ def add_retired(
         return False
     data["keys"].append(retired_entry(public_b64, reason, superseded_by))
     return True
+
+
+# --- Private key backup -------------------------------------------------------------
+
+
+def _canonical(obj: dict) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def _seal(kek: bytes, envelope: dict) -> str:
+    body = {k: v for k, v in envelope.items() if k != "seal"}
+    key = hmac.new(kek, _SEAL_LABEL, hashlib.sha256).digest()
+    return hmac.new(key, _canonical(body), hashlib.sha256).hexdigest()
+
+
+def seal_backup(data: dict, examiner: str, password: str, made_at: str) -> dict:
+    """The sealed envelope of a keys file (`password` already checked)."""
+    envelope = {"vhir_key_backup": BACKUP_FORMAT, "examiner": examiner,
+                "made_at": made_at, "keys_file": data}  # fmt: skip
+    envelope["seal"] = _seal(derive_kek(password, data["salt_ledger"]), envelope)
+    return envelope
+
+
+def backup_examiner(envelope: object) -> str:
+    """The examiner a backup names, once its form is one this release imports
+    (BackupInvalid otherwise). Checks nothing that needs the passphrase."""
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("vhir_key_backup") != BACKUP_FORMAT
+    ):
+        raise BackupInvalid(
+            "This isn't a Valhuntir private key backup this release can read."
+        )
+    name, data = envelope.get("examiner"), envelope.get("keys_file")
+    if not (isinstance(name, str) and valid_name(name)):
+        raise BackupInvalid("The backup doesn't name a valid examiner.")
+    if not isinstance(envelope.get("seal"), str):
+        raise BackupInvalid(
+            "The backup has no seal; it wasn't made by `vhir config --backup-key`."
+        )
+    try:
+        _validate(data)
+    except KeysFileInvalid as e:
+        raise BackupInvalid(f"The keys file in the backup isn't valid ({e}).") from e
+    if data["kdf"]["iterations"] != ITERATIONS:
+        raise BackupInvalid(
+            f"The backup uses {data['kdf']['iterations']} key-derivation rounds; this "
+            f"release imports only {ITERATIONS}. Import it with the release that made it.")  # fmt: skip
+    entry = active(data)
+    if entry is None or not entry.get("wrapped_private"):
+        raise BackupInvalid("The backup holds no private key.")
+    return name
+
+
+def open_backup(envelope: dict, password: str) -> dict:
+    """The keys file in a backup, only when `password` passes its verifier,
+    opens its seal and unwraps its active private key. A wrong passphrase
+    raises KeyUnwrapFailed; a backup changed since it was sealed (an entry
+    added, a verifier swapped) raises BackupInvalid."""
+    name, data = backup_examiner(envelope), envelope["keys_file"]
+    if not check_password(data, password):
+        raise KeyUnwrapFailed("Incorrect passphrase.")
+    kek = derive_kek(password, data["salt_ledger"])
+    if not hmac.compare_digest(_seal(kek, envelope), envelope["seal"]):
+        raise BackupInvalid(
+            "The backup was changed after it was made (its seal doesn't match)."
+        )
+    try:
+        unwrap(active(data), kek, name)
+    except KeyUnwrapFailed as e:
+        raise BackupInvalid("The private key in the backup doesn't open.") from e
+    return data
+
+
+def adopt_import(imported: dict, local: dict | None, reason: str) -> dict:
+    """An imported keys file as this box's credential: every local entry it
+    doesn't hold is kept, the local active key retired with `reason`, superseded
+    by the imported one. A local entry with the same key gives way to the
+    imported one, keeping a confirmation the local one had."""
+    out = json.loads(json.dumps(imported))
+    by_fp = {key_fingerprint(k): k for k in out["keys"]}
+    new_fp = key_fingerprint(active(out))
+    for k in (local or {"keys": []})["keys"]:
+        fp = key_fingerprint(k)
+        if fp in by_fp:
+            mine = by_fp[fp]
+            if held_here(k) and not held_here(mine):
+                mine.update(
+                    {f: k[f] for f in ("confirmed_by", "confirmed_at") if f in k}
+                )
+            continue
+        if k["status"] == "active":
+            k = retired_entry(k["public_key"], reason, superseded_by=new_fp)
+        out["keys"].append(k)
+    return out
+
+
+def add_old_keys(local: dict, imported: dict, reason: str) -> list[str]:
+    """The keys of another box's backup recorded here as retired: its active key
+    with `reason` (held: its passphrase opened the backup), the others as they
+    were recorded there. Returns the public key fingerprints added."""
+    have = {key_fingerprint(k) for k in local["keys"]}
+    added = []
+    for k in imported["keys"]:
+        fp = key_fingerprint(k)
+        if fp in have:
+            continue
+        if k["status"] == "active":
+            k = retired_entry(k["public_key"], reason)
+        local["keys"].append(k)
+        added.append(fp)
+    return added

@@ -564,7 +564,9 @@ def test_a_key_found_only_in_the_ledger_is_unanchored_and_waits(
     result = verify_case(case)
     assert _status(result, "F-steve-001") == "UNANCHORED" and result.exit_code == 3
     _tty(monkeypatch, "SHA256:wrong\n")  # the waiting keys print before this is read
-    with pytest.raises(credentials.CredentialError, match="isn't the fingerprint"):
+    with pytest.raises(
+        credentials.CredentialError, match="isn't the public key fingerprint"
+    ):
         credentials.confirm_restored_key("steve", config)
     assert "found in ledger, not confirmed" in capsys.readouterr().out
 

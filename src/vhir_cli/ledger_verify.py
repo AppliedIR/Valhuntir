@@ -34,12 +34,12 @@ from vhir_cli.identity import valid_name
 from vhir_cli.keys import fingerprint
 
 NOT_ANCHORED = (
-    "Not anchored: to prove this independently of this machine, compare the key "
+    "Not anchored: to prove this independently of this machine, compare the public key "
     "fingerprint with a copy kept off it (any earlier report, export or backup)."
 )
 KEY_CHANGED = (
     "Key changed at seq {seq} without the previous key's signature (expected only "
-    "after a forgotten-passphrase reset): compare the fingerprint with an earlier copy."
+    "after a forgotten-passphrase reset): compare the public key fingerprint with an earlier copy."
 )
 LIMITS_URL = "https://appliedir.github.io/Valhuntir/security/#stated-limits"
 FAILED_FOOTER = (
@@ -48,7 +48,7 @@ FAILED_FOOTER = (
 )
 LIMITS = (
     "What this shows: the case files and the ledger agree, and each line was signed "
-    "by the key it carries. The keys are your examiners' own only if their "
+    "by the key it carries. The keys are your examiners' own only if their public key "
     "fingerprints match a copy kept off this machine (or --expect-key). Code or a "
     "process with administrative rights on this machine can observe a passphrase or "
     "use a key while it's unlocked, and a verdict is independent of this machine only "
@@ -197,7 +197,7 @@ RECOVERY = {
     "UNANCHORED": (
         "The key that signed it isn't held here or pinned (an imported or merged case, a "
         "case copy, a box restored from a backup, a key enrolment found only in this "
-        "box's ledger, or a key from a keys file vhir set aside). Compare its "
+        "box's ledger, or a key from a keys file vhir set aside). Compare its public key "
         "fingerprint with your record. If it's a key of yours restored, found in the "
         "ledger or set aside, confirm it on a terminal with `vhir config "
         "--confirm-key`; otherwise pin it: `vhir review --findings --verify "
