@@ -950,7 +950,7 @@ def _case_status_data(case_dir) -> dict:
         case_dir: Path to the case directory.
 
     Returns:
-        Dict with case_id, name, status, examiner, path, counts.
+        Dict with case_id, name, status, examiner, path, counts, mounts.
 
     Raises:
         ValueError: If case_dir is not a valid case directory.
@@ -960,6 +960,7 @@ def _case_status_data(case_dir) -> dict:
     import yaml
 
     from vhir_cli.case_io import load_findings, load_timeline, load_todos
+    from vhir_cli.case_mounts import case_mounts
 
     case_dir = Path(case_dir)
     meta_file = case_dir / "CASE.yaml"
@@ -997,6 +998,7 @@ def _case_status_data(case_dir) -> dict:
         "timeline_rejected": rejected_t,
         "todo_open": open_todos,
         "todo_total": len(todos),
+        "mounts": case_mounts(case_dir),
     }
 
 
@@ -1029,6 +1031,11 @@ def _case_status(args, identity: dict) -> None:
         f"  Timeline: {data['timeline_count']} ({data['timeline_draft']} draft, {data['timeline_approved']} approved, {data['timeline_rejected']} rejected)"
     )
     print(f"  TODOs:    {data['todo_open']} open / {data['todo_total']} total")
+    from vhir_cli import case_mounts
+
+    print(f"  Mounts:   {len(data['mounts']) or 'none'}")
+    for line in case_mounts.lines(data["mounts"]):
+        print(f"    {line}")
 
     pending = data["finding_draft"] + data["timeline_draft"]
     if pending:
@@ -1716,6 +1723,35 @@ def _case_activate(args, identity: dict) -> None:
         _share_active_case(Path(data["case_dir"]), args.case_id)
 
 
+def _offer_unmount(case_id: str, case_dir, mounts: list[dict]) -> None:
+    """Offer to take down the images vhir-mount-image mounted in the case, and
+    warn about any that stay mounted."""
+    import shlex
+
+    from vhir_cli import case_mounts
+
+    if not mounts:
+        return
+    try:
+        answer = input(f"Unmount what {case_mounts.TOOL} mounted? [Y/n] ")
+    except EOFError:  # a script that only answers the first question
+        print()
+        answer = "n"
+    if answer.strip().lower() in ("", "y", "yes"):
+        mounts = case_mounts.unmount(case_dir)
+        if not mounts:
+            return
+    sys.stdout.flush()  # what the tool said about them comes first, in a pipe too
+    print("Warning: still mounted, and readable on this machine:", file=sys.stderr)
+    for line in case_mounts.lines(mounts):
+        print(f"  {line}", file=sys.stderr)
+    again = shlex.join(["vhir", "case", "close", case_id])
+    print(f"To unmount, run `{again}` again, or:", file=sys.stderr)
+    for folder in sorted({m["folder"] for m in mounts}):
+        command = shlex.join(case_mounts.unmount_command(folder))
+        print(f"  {command}", file=sys.stderr)
+
+
 def _case_close(args, identity: dict) -> None:
     """Close a case."""
     import os
@@ -1724,6 +1760,7 @@ def _case_close(args, identity: dict) -> None:
 
     import yaml
 
+    from vhir_cli import case_mounts
     from vhir_cli.case_io import _validate_case_id
 
     case_id = args.case_id
@@ -1734,6 +1771,12 @@ def _case_close(args, identity: dict) -> None:
     if not case_dir.exists():
         print(f"Case not found: {case_id}", file=sys.stderr)
         sys.exit(1)
+
+    mounts = case_mounts.case_mounts(case_dir)
+    if mounts:
+        print("Still mounted in this case:")
+        for line in case_mounts.lines(mounts):
+            print(f"  {line}")
 
     try:
         confirm = input(f"Close case {case_id}? [y/N] ")
@@ -1747,6 +1790,10 @@ def _case_close(args, identity: dict) -> None:
     if confirm.lower() != "y":
         print("Cancelled.")
         return
+
+    # Before the case is marked closed, so the unmount's audit entry is in its
+    # open life. A mount that stays never keeps the case open
+    _offer_unmount(case_id, case_dir, [m for m in mounts if m["folder"]])
 
     meta_file = case_dir / "CASE.yaml"
     with open(meta_file) as f:

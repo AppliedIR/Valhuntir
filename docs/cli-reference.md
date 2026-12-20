@@ -52,7 +52,7 @@ vhir case list
 
 ### `vhir case status`
 
-Show active case summary.
+Show active case summary, with whatever is mounted inside the case folder, such as a disk image mounted by `vhir-mount-image`.
 
 ```bash
 vhir case status
@@ -65,6 +65,8 @@ Close a case.
 ```bash
 vhir case close INC-2026-0225 --summary "Investigation complete, all findings approved"
 ```
+
+When something is still mounted in the case, it is listed first. Closing then offers to unmount what `vhir-mount-image` mounted, and records that in the case's audit. The case closes whether or not they come down: a mount that stays, because it is busy or you said no, is named in a warning with the command to unmount it. Any other mount, such as a running ingest's or the storage your evidence is on, is listed and never touched.
 
 ### `vhir case reopen`
 
