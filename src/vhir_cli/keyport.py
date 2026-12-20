@@ -71,7 +71,7 @@ def _local_roots() -> list[tuple[Path, str]]:
     return [
         (cases, "your cases folder"),
         (home, "your home folder"),
-        (Path("/tmp"), "/tmp"),
+        (Path("/tmp"), "the temporary folder"),
     ]
 
 

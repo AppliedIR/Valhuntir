@@ -271,7 +271,7 @@ def test_home_cases_and_the_system_disk_are_refused(machine, tmp_path, monkeypat
 
 
 def test_the_real_tmp_and_home_are_refused_by_path():
-    assert "/tmp" in keyport.media_problem(Path("/tmp"))
+    assert "the temporary folder" in keyport.media_problem(Path("/tmp"))
     assert "home folder" in keyport.media_problem(Path.home())
 
 
