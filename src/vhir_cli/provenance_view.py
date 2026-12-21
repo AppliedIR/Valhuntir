@@ -286,9 +286,26 @@ def _grouped_links(links: list[dict]) -> list[dict]:
     return out
 
 
-def finding_lines(finding: dict, indent: str = "  ") -> list[str]:
+def break_lines(art: dict, advice: bool = True) -> list[str]:
+    """Where an artifact's chain stops, when its reason doesn't already say,
+    and (with `advice`) the fix the AI was given, as stored when it was
+    recorded: an old finding shows its own advice, not today's."""
+    brk = art.get("provenance_break")
+    if not isinstance(brk, dict) or art.get("provenance_grade") in (None, "FULL"):
+        return []
+    detail, fix = _s(brk.get("detail") or ""), _s(brk.get("fix") or "")
+    lines = []
+    if detail and detail != _s(art.get("provenance_reason") or ""):
+        lines.append(f"where the chain stops: {detail}")
+    if fix and advice:
+        lines.append(f"what the AI was told: {fix}")
+    return lines
+
+
+def finding_lines(finding: dict, indent: str = "  ", advice: bool = True) -> list[str]:
     """The finding's grade, then each artifact's grade, root and links, root
-    first. An import lists no chain: it lives in the other case."""
+    first; `advice` adds what the AI was told of a break. An import lists no
+    chain: it lives in the other case."""
     lines = [f"{indent}Provenance: {_s(grade_label(finding))}"]
     if finding.get("provenance_schema") != 2 or isinstance(
         finding.get("imported_from"), dict
@@ -296,6 +313,7 @@ def finding_lines(finding: dict, indent: str = "  ") -> list[str]:
         return lines
     for n, art in enumerate(_artifacts(finding), 1):
         lines.append(f"{indent}  [{n}] {_s(grade_label(finding, art))}")
+        lines += [f"{indent}      {line}" for line in break_lines(art, advice)]
         for root in roots_of(art):
             lines.append(f"{indent}      root: {root_line(root)}")
         links = [x for x in art.get("provenance_chain") or [] if isinstance(x, dict)]
@@ -323,12 +341,13 @@ def withheld(view: dict) -> bool:
 def provenance_block(view: dict, findings_unreadable: bool = False) -> list[str]:
     """The block both reports end with, after VERIFICATION: each approved,
     verified finding's provenance. With none, why: findings.json can't be
-    read (`findings_unreadable`), or the case fails verification."""
+    read (`findings_unreadable`), or the case fails verification. A report
+    says where a chain stops, not what the AI was told."""
     lines = ["PROVENANCE", "=" * 50]
     findings = view.get("findings") or []
     for f in findings:
         lines.append(f"[{_s(f.get('id', '?'))}] {_s(f.get('title', ''))}")
-        lines += finding_lines(f)
+        lines += finding_lines(f, advice=False)
     if not findings:
         if findings_unreadable:
             lines.append(f"Approved findings: {UNREADABLE}")
