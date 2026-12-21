@@ -29,7 +29,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from vhir_cli import approval_auth, case_io, credentials, keys, ledger, provenance_view
+from vhir_cli import (
+    approval_auth,
+    case_io,
+    credentials,
+    keys,
+    ledger,
+    provenance_view,
+    signer,
+)
 from vhir_cli.case_io import (
     case_id_of,
     compute_content_hash,
@@ -563,7 +571,7 @@ def sign_and_commit(
                        why, lead, after)  # fmt: skip
 
     try:
-        private, public = credentials.unlock(examiner, prompt)
+        sign, public = signer.for_examiner(examiner).unlock(prompt)
     except KeyboardInterrupt:  # the examiner chose to stop (at the prompt, or deriving)
         print(f"\n{INTERRUPTED}", file=sys.stderr)
         sys.exit(130)
@@ -625,7 +633,7 @@ def sign_and_commit(
                     prior_chains=refs or None,
                     case_uuid=load_case_meta(case_dir).get("case_uuid"),
                 )  # fmt: skip
-                lines = [ledger.sign_body(b, private) for b in bodies]
+                lines = sign(bodies)
                 head = ledger.commit(  # all or nothing
                     lock, bodies, lines, public,
                     before_write=lambda: record_folder(case_dir),  # once they verify

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -10,10 +11,10 @@ import yaml
 from vhir_cli import credentials
 
 
-def _credential(action, name: str, config_path: Path, **kw) -> None:
+def _credential(action, *args, **kw):
     try:
-        action(name, config_path, **kw)
-    except credentials.CredentialError as e:
+        return action(*args, **kw)
+    except (credentials.CredentialError, ValueError) as e:  # KeysFileInvalid is one
         print(str(e), file=sys.stderr)
         sys.exit(1)
 
@@ -47,7 +48,25 @@ def cmd_enrol(args, identity: dict) -> None:
         _credential(credentials.enrol, name, config_path, by_name=True)
 
 
-def cmd_config(args, identity: dict) -> None:
+def _import_key(source: Path, identity: dict, config_path: Path) -> None:
+    """--import-key; a backup made under another examiner name makes it this
+    box's name (its key is bound to it)."""
+    from vhir_cli import keyport
+
+    name = _credential(keyport.import_key, config_path, source)
+    if name != identity["examiner"]:
+        if identity["examiner_source"] == "env":
+            print(f"VHIR_EXAMINER is set to {identity['examiner']} here: unset it to sign "
+                  f"as {name}.", file=sys.stderr)  # fmt: skip
+        elif not cmd_config(argparse.Namespace(examiner=name, show=False), identity):
+            sys.exit(1)
+        print(
+            f"Your approvals on this machine are signed as {name}, the name in the backup. "
+            "Restart the gateway so the Examiner Portal signs as that name too."
+        )
+
+
+def cmd_config(args, identity: dict) -> bool | None:
     """Configure Valhuntir settings."""
     config_path = Path.home() / ".vhir" / "config.yaml"
     examiner = identity["examiner"]
@@ -66,6 +85,24 @@ def cmd_config(args, identity: dict) -> None:
         return
     if getattr(args, "confirm_key", False):
         _credential(credentials.confirm_restored_key, examiner, config_path)
+        return
+    if getattr(args, "key_status", False):
+        from vhir_cli import keyport
+
+        print(keyport.key_status(examiner, config_path))
+        return
+    if getattr(args, "backup_key", None):
+        from vhir_cli import keyport
+
+        _credential(keyport.backup, examiner, config_path, target=Path(args.backup_key))
+        return
+    if getattr(args, "import_key", None):
+        _import_key(Path(args.import_key), identity, config_path)
+        return
+    if getattr(args, "import_old_key", None):
+        from vhir_cli import keyport
+
+        _credential(keyport.import_old_key, config_path, Path(args.import_old_key))
         return
 
     if args.show:
@@ -134,9 +171,9 @@ def cmd_config(args, identity: dict) -> None:
             )
         except (OSError, yaml.YAMLError) as e:
             print(f"Failed to write configuration: {e}", file=sys.stderr)
-            return
+            return False
         print(f"Examiner identity set to: {examiner_val}")
-        return
+        return True
 
     print(
         "Use --examiner <name> to set identity, --show to view config, --setup-password to set the signing passphrase."

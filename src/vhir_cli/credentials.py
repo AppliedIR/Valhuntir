@@ -30,7 +30,7 @@ from vhir_cli.display import one_line
 from vhir_cli.identity import valid_name
 
 FINGERPRINT_NOTE = (
-    "This fingerprint is printed on every report and export. Any copy that leaves "
+    "This public key fingerprint is printed on every report and export. Any copy that leaves "
     "this machine lets you confirm later that this key is yours."
 )
 
@@ -149,7 +149,7 @@ def _new_passphrase(examiner: str, current_checks=(), lead: str = "") -> str:
 
 
 def _print_new_key(data: dict) -> None:
-    print(f"Signing key fingerprint: {keys.key_fingerprint(keys.active(data))}")
+    print(f"Public key fingerprint: {keys.key_fingerprint(keys.active(data))}")
     print(FINGERPRINT_NOTE)
 
 
@@ -425,7 +425,7 @@ def reset(examiner: str, config_path: Path) -> None:
     new = keys.rewrap(data, examiner, typed, pw)
     keys.save(examiner, new)
     print(f"Passphrase changed for {examiner}; the signing key is unchanged.")
-    print(f"Signing key fingerprint: {keys.key_fingerprint(keys.active(new))}")
+    print(f"Public key fingerprint: {keys.key_fingerprint(keys.active(new))}")
 
 
 def _tty_answer(what: str, prompt: str) -> str:
@@ -499,8 +499,8 @@ def forgot(examiner: str, config_path: Path) -> None:
     new = keys.replace_key(data, examiner, pw, "forgotten-passphrase reset")
     keys.save(examiner, new)
     old_fp, new_fp = keys.key_fingerprint(old), keys.key_fingerprint(keys.active(new))
-    print(f"Old signing key (retired): {old_fp}")
-    print(f"New signing key:           {new_fp}")
+    print(f"Old signing key (retired), public key fingerprint: {old_fp}")
+    print(f"New signing key, public key fingerprint:           {new_fp}")
     print(FINGERPRINT_NOTE)
     for case_id, last, head in _ledgers_signed_by(examiner, old["public_key"]):
         print(f"  Case {case_id}: the old key signed up to seq {last}.")
@@ -578,13 +578,13 @@ def confirm_restored_key(examiner: str, config_path: Path) -> None:
             print("    signed in no ledger on this box")
     print(
         "Compare each with your own record (an earlier report, export or backup), "
-        "then type the full fingerprint of the key you confirm as yours."
+        "then type the full public key fingerprint of the key you confirm as yours."
     )
-    typed_fp = _tty_answer("Confirming a key", "Fingerprint (SHA256:...): ")
+    typed_fp = _tty_answer("Confirming a key", "Public key fingerprint (SHA256:...): ")
     entry = next((k for k in waiting if keys.key_fingerprint(k) == typed_fp), None)
     if entry is None:
         raise CredentialError(
-            "That isn't the fingerprint of a key waiting for confirmation. "
+            "That isn't the public key fingerprint of a key waiting for confirmation. "
             "Nothing was changed."
         )
     approval_auth._check_lockout(examiner)
@@ -733,6 +733,15 @@ def unlock(examiner: str, prompt: str):
     Returns (private key, public key b64). KeyUnwrapFailed (not counted) and
     AttemptsExhausted are for the caller, which saves the decisions unsigned."""
     data = keys.load(examiner)
+    typed = ask_passphrase(examiner, prompt, data)
+    private = keys.open_key(data, examiner, typed)  # KeyUnwrapFailed: not counted
+    approval_auth._clear_failures(examiner)
+    return private, keys.active(data)["public_key"]
+
+
+def ask_passphrase(examiner: str, prompt: str, data: dict) -> str:
+    """The passphrase `data`'s verifier accepts, asked in place for the
+    attempts the lockout leaves (AttemptsExhausted when none are left)."""
     while True:
         if (
             approval_auth._recent_failure_count(examiner)
@@ -740,20 +749,17 @@ def unlock(examiner: str, prompt: str):
         ):
             raise AttemptsExhausted()
         typed = approval_auth.getpass_prompt(prompt)
-        if not keys.check_password(data, typed):
-            approval_auth._record_failure(examiner)
-            left = (
-                approval_auth._MAX_PASSWORD_ATTEMPTS
-                - approval_auth._recent_failure_count(examiner)
-            )
-            print(
-                f"Incorrect passphrase. {max(left, 0)} attempt(s) remaining.",
-                file=sys.stderr,
-            )
-            continue
-        private = keys.open_key(data, examiner, typed)  # KeyUnwrapFailed: not counted
-        approval_auth._clear_failures(examiner)
-        return private, keys.active(data)["public_key"]
+        if keys.check_password(data, typed):
+            return typed
+        approval_auth._record_failure(examiner)
+        left = (
+            approval_auth._MAX_PASSWORD_ATTEMPTS
+            - approval_auth._recent_failure_count(examiner)
+        )
+        print(
+            f"Incorrect passphrase. {max(left, 0)} attempt(s) remaining.",
+            file=sys.stderr,
+        )
 
 
 def retired_fingerprints(examiner: str) -> list[str]:

@@ -220,8 +220,12 @@ def test_forgot_retires_the_old_key_and_prints_both_fingerprints_and_the_pin(
     assert keys.check_password(data, NEW)
     captured = capsys.readouterr()
     old_fp, new_fp = keys.key_fingerprint(old), keys.key_fingerprint(keys.active(data))
-    assert f"Old signing key (retired): {old_fp}" in captured.out
-    assert f"New signing key:           {new_fp}" in captured.out
+    assert (
+        f"Old signing key (retired), public key fingerprint: {old_fp}" in captured.out
+    )
+    assert (
+        f"New signing key, public key fingerprint:           {new_fp}" in captured.out
+    )
     assert f"--expect-key steve={old_fp}:1-1" in captured.out
     assert "different from the current one" in captured.err
 
