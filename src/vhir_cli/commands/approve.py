@@ -615,7 +615,7 @@ def _approval_lines(item: dict, checks: dict) -> list[str]:
             lines.append(
                 f"  {_YELLOW}WARNING: BROKEN provenance: what this finding cites "
                 f"doesn't trace back to registered evidence (reasons below). "
-                f"You can still approve it.{_RESET}"
+                f"To approve it anyway, type why when asked.{_RESET}"
             )
         for n, a in enumerate(arts if item.get("provenance_schema") == 2 else [], 1):
             label, why = provenance_view.grade(item, a)

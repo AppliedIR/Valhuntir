@@ -66,7 +66,11 @@ def check(case, *chain):
         got = approval_checks.check_item(case, item, "finding")
     except Exception as e:  # noqa: BLE001 - what it raised is the result
         return f"raised {type(e).__name__}: {str(e)[:200]}"
-    return sorted((i["status"], i["subject"], i["detail"]) for i in got["items"])
+    return sorted(
+        (i["status"], i["subject"], i["detail"])
+        for i in got["items"]
+        if i["check"] != "GRADE"
+    )
 
 
 def ok(*ids):
@@ -88,9 +92,11 @@ def test_the_portals_signing_checks_read_past_a_giant_line(case):
     item = {"provenance_schema": 2, "artifacts": [{"provenance_chain": [
         {"audit_id": i, "entry_sha256": sha(b)} for i, b in ((A_ID, A), (B_ID, B))]}]}  # fmt: skip
     got = approval_checks.check_item(case, item, "finding", background=True)
-    assert sorted((i["status"], i["subject"], i["detail"]) for i in got["items"]) == ok(
-        A_ID, B_ID
-    )
+    assert sorted(
+        (i["status"], i["subject"], i["detail"])
+        for i in got["items"]
+        if i["check"] != "GRADE"
+    ) == ok(A_ID, B_ID)
 
 
 def test_the_giant_line_itself_can_be_chained_and_a_change_is_seen(case):
@@ -128,7 +134,11 @@ def item_of(*chain):
 
 
 def got_of(result):
-    return sorted((i["status"], i["subject"], i["detail"]) for i in result["items"])
+    return sorted(
+        (i["status"], i["subject"], i["detail"])
+        for i in result["items"]
+        if i["check"] != "GRADE"
+    )
 
 
 @pytest.fixture
@@ -433,7 +443,7 @@ from vhir_cli import approval_checks
 case, chain = sys.argv[1], json.loads(sys.argv[2])
 item = {"provenance_schema": 2, "artifacts": [{"provenance_chain": chain}]}
 try:
-    got = [(i["status"], i["detail"]) for i in approval_checks.check_item(case, item, "finding")["items"]]
+    got = [(i["status"], i["detail"]) for i in approval_checks.check_item(case, item, "finding")["items"] if i["check"] != "GRADE"]
 except Exception as e:
     got = f"{type(e).__name__}: {str(e)[:200]}"
 with open("/proc/self/status") as f:

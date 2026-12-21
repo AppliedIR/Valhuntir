@@ -261,7 +261,7 @@ def test_a_new_approval_line_is_v4_view_2_and_carries_its_checks(
     assert (o["v"], o["view"]) == (4, 2)
     assert o["checks"]["result"] == "ok" and "approval_override_reason" not in o
     assert [(i["check"], i["status"]) for i in o["checks"]["items"]] == [
-        ("ENTRY", "ok"), ("ENTRY", "ok"), ("ROOT", "ok"),
+        ("ENTRY", "ok"), ("ENTRY", "ok"), ("GRADE", "ok"), ("ROOT", "ok"),
     ]  # fmt: skip
 
 
@@ -857,8 +857,9 @@ def _grade(case, grade: str) -> dict:
     return f
 
 
-GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "BROKEN", "CITED-UNVERIFIED",
-          "IMPORTED", "legacy"]  # fmt: skip
+# Approved with no prompt; BROKEN needs a typed reason (the GRADE check)
+GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "CITED-UNVERIFIED", "IMPORTED",
+          "legacy"]  # fmt: skip
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -892,6 +893,106 @@ def test_each_grade_on_each_path_is_shown_then_approved_without_an_override(
     reason = (f["artifacts"] or [{}])[0].get("provenance_reason")
     if grade not in ("FULL", "IMPORTED", "legacy"):
         assert reason in before
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_broken_finding_stays_draft_on_each_path_without_a_reason(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "BROKEN")
+    for typed in (None, ""):
+        before, out = run(route, case, capsys, monkeypatch, reason=typed)
+        assert status(case) == "DRAFT"
+        assert "Provenance: BROKEN" in before or "Provenance: BROKEN" in out
+        assert (
+            "Check failed: GRADE_BROKEN artifact 1 (sift-analyst1-002): "
+            "no recorded origin: made outside recorded tools" in out
+        )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_broken_finding_is_approved_on_each_path_with_a_signed_reason(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "BROKEN")
+    run(route, case, capsys, monkeypatch, reason="examiner saw the file made")
+    o = last_line()
+    assert status(case) == "APPROVED"
+    assert o["approval_override_reason"] == "examiner saw the file made"
+    assert o["checks"]["result"] == "failed"
+    assert approval_checks.failed_codes(o["checks"]) == ["GRADE_BROKEN"]
+
+
+def _arts(*arts: dict) -> dict:
+    """A chain-graded finding with these artifacts and no links to check."""
+    return {"id": FID, "title": "t", "provenance_schema": 2,
+            "provenance_grade": "BROKEN", "artifacts": list(arts)}  # fmt: skip
+
+
+def _art(grade: str, kind: str | None = None, **more) -> dict:
+    a = {"audit_id": "sift-analyst1-009", "provenance_grade": grade,
+         "provenance_reason": f"{grade.lower()} reason", **more}  # fmt: skip
+    if kind:
+        a["provenance_break"] = {"kind": kind}
+    return a
+
+
+def _grade_items(tmp_path, item: dict) -> list[dict]:
+    checks = approval_checks.check_item(tmp_path, item, "finding")
+    return [i for i in checks["items"] if i["check"] == "GRADE"]
+
+
+def test_grade_fails_each_broken_artifact_with_its_reason_and_fix(tmp_path):
+    brk = _art("BROKEN", "no-recorded-origin")
+    brk["provenance_break"]["fix"] = "log it with log_external_action"
+    got = _grade_items(tmp_path, _arts(_art("FULL"), brk))
+    assert got == [{
+        "check": "GRADE", "status": "failed", "code": "GRADE_BROKEN",
+        "subject": "artifact 2 (sift-analyst1-009)",
+        "detail": "broken reason Fix: log it with log_external_action",
+    }]  # fmt: skip
+
+
+def test_grade_is_ok_when_nothing_is_broken(tmp_path):
+    for grade in ("FULL", "DECLARED", "AMBIGUOUS", "CITED-UNVERIFIED"):
+        got = _grade_items(tmp_path, _arts(_art(grade)))
+        assert [(i["status"], i["subject"]) for i in got] == [("ok", "finding")]
+    got = approval_checks.check_item(tmp_path, _arts(), "finding")
+    assert got["result"] == "ok"
+
+
+def test_grade_leaves_out_broken_reference_data_beside_evidence(tmp_path):
+    item = _arts(_art("FULL"), _art("BROKEN", "reference"))
+    assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+    only = _arts(_art("BROKEN", "reference"))
+    assert approval_checks.failed_codes(
+        approval_checks.check_item(tmp_path, only, "finding")
+    ) == ["GRADE_BROKEN"]
+
+
+def test_grade_passes_a_query_logged_before_0_6_4(tmp_path):
+    item = _arts(_art("BROKEN", "recorded-before-0.6.4"))
+    assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+
+
+def test_grade_finds_a_broken_artifact_under_a_worse_finding_grade(tmp_path):
+    item = _arts(_art("CITED-UNVERIFIED"), _art("BROKEN", "no-recorded-origin"))
+    item["provenance_grade"] = "CITED-UNVERIFIED"  # as finding_grade stores it
+    once = approval_checks.check_item(tmp_path, item, "finding")
+    assert "GRADE_BROKEN" in approval_checks.failed_codes(once)
+    again = approval_checks.check_item(tmp_path, item, "finding")
+    assert approval_checks.failed_sha256(once) == approval_checks.failed_sha256(again)
+
+
+def test_grade_doesn_t_apply_to_imports_timeline_events_or_legacy(tmp_path):
+    imported = _arts(_art("BROKEN", "no-recorded-origin"))
+    imported["imported_from"] = {"case_id": "INC-OTHER"}
+    legacy = _arts(_art("BROKEN", "no-recorded-origin"))
+    del legacy["provenance_schema"]
+    for item, kind in ((imported, "finding"), (legacy, "finding"),
+                       (_arts(_art("BROKEN")), "timeline")):  # fmt: skip
+        got = approval_checks.check_item(tmp_path, item, kind)
+        assert got["result"] == "not-applicable" and got["items"] == []
 
 
 @pytest.mark.parametrize("route", ROUTES)

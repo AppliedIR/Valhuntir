@@ -3,6 +3,8 @@
 ROOT: the evidence the finding resolves to is still what was registered.
 ENTRY: each audit entry its chain names is still the line it was resolved
 through. DOC: each OpenSearch document it cites is still the one recorded.
+GRADE: none of its evidence artifacts was graded BROKEN when it was recorded
+(the stored grade; nothing is graded again here).
 
 A failed check doesn't stop an approval: the examiner types why they approve
 anyway (``approval_override_reason``), and the reason is signed with the
@@ -30,7 +32,7 @@ from vhir_cli.case_io import (
     open_log,
 )
 from vhir_cli.display import one_line
-from vhir_cli.provenance_view import roots_of
+from vhir_cli.provenance_view import grade, roots_of
 
 # A root bigger than this whose stat fields don't vouch for it is hashed in
 # the background where the caller can't wait (the portal): until then it is
@@ -114,6 +116,7 @@ def check_item(
     )
     if docs:
         found += _documents(docs, client)
+    found += _grade(item, artifacts)
 
     found.sort(key=lambda i: (i["check"], i["subject"], i["status"], i["detail"]))
     failed = any(i["status"] == "failed" for i in found)
@@ -212,6 +215,46 @@ def _ok(check: str, subject: str, detail: str) -> dict:
 def _failed(check: str, code: str, subject: str, detail: str) -> dict:
     return {"check": check, "status": "failed", "subject": subject,
             "detail": detail, "code": code}  # fmt: skip
+
+
+# --- GRADE ------------------------------------------------------------------
+
+# The stored artifact grades an approval needs a typed reason for, and the
+# code each fails with
+NEEDS_REASON = {"BROKEN": "GRADE_BROKEN"}
+
+
+def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
+    """A failed GRADE item for each evidence artifact whose stored grade is in
+    `NEEDS_REASON`, else one ok item. Evidence is picked as the finding's
+    grade picks it: reference data (break kind "reference") is left out
+    unless the finding cites nothing else. A query logged before 0.6.4 is
+    stored BROKEN but shown as LEGACY, and fails nothing. Read per artifact,
+    not from the finding's grade: a CITED-UNVERIFIED artifact ranks below
+    BROKEN and would hide one there."""
+    evidence = [
+        (n, a)
+        for n, a in enumerate(artifacts, 1)
+        if _break(a).get("kind") != "reference"
+    ] or list(enumerate(artifacts, 1))
+    out = []
+    for n, a in evidence:
+        code = NEEDS_REASON.get(grade(item, a)[0])
+        if not code:
+            continue
+        subject = f"artifact {n}" + (f" ({a['audit_id']})" if a.get("audit_id") else "")
+        detail = str(a.get("provenance_reason") or a.get("provenance_grade"))
+        if fix := _break(a).get("fix"):
+            detail += f" Fix: {fix}"
+        out.append(_failed("GRADE", code, one_line(subject), one_line(detail)))
+    return out or [
+        _ok("GRADE", "finding", "no artifact graded " + " or ".join(NEEDS_REASON))
+    ]
+
+
+def _break(artifact: dict) -> dict:
+    brk = artifact.get("provenance_break")
+    return brk if isinstance(brk, dict) else {}
 
 
 # --- ROOT -------------------------------------------------------------------

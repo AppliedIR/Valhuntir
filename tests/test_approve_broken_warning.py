@@ -1,4 +1,4 @@
-"""vhir approve warns, without refusing, when a finding to be approved has
+"""vhir approve warns, and asks for a reason (the GRADE check), when a finding to be approved has
 BROKEN provenance: on the finding's own lines before the passphrase, and once
 more, naming every such finding, just above the passphrase prompt."""
 
@@ -30,7 +30,7 @@ def test_a_broken_finding_shows_a_warning_before_the_passphrase():
     assert any("Provenance: BROKEN" in line for line in lines)
     warning = [line for line in lines if "WARNING" in line]
     assert len(warning) == 1 and "BROKEN provenance" in warning[0]
-    assert "still approve" in warning[0]
+    assert "type why" in warning[0]
 
 
 def test_full_and_legacy_findings_show_no_warning():
