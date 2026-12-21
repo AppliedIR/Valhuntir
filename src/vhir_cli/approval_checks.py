@@ -3,8 +3,8 @@
 ROOT: the evidence the finding resolves to is still what was registered.
 ENTRY: each audit entry its chain names is still the line it was resolved
 through. DOC: each OpenSearch document it cites is still the one recorded.
-GRADE: none of its evidence artifacts was graded BROKEN when it was recorded
-(the stored grade; nothing is graded again here).
+GRADE: none of its evidence artifacts was graded BROKEN or CITED-UNVERIFIED
+when it was recorded (the stored grade; nothing is graded again here).
 
 A failed check doesn't stop an approval: the examiner types why they approve
 anyway (``approval_override_reason``), and the reason is signed with the
@@ -221,7 +221,7 @@ def _failed(check: str, code: str, subject: str, detail: str) -> dict:
 
 # The stored artifact grades an approval needs a typed reason for, and the
 # code each fails with
-NEEDS_REASON = {"BROKEN": "GRADE_BROKEN"}
+NEEDS_REASON = {"BROKEN": "GRADE_BROKEN", "CITED-UNVERIFIED": "GRADE_CITED_UNVERIFIED"}
 
 
 def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
@@ -230,8 +230,7 @@ def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
     grade picks it: reference data (break kind "reference") is left out
     unless the finding cites nothing else. A query logged before 0.6.4 is
     stored BROKEN but shown as LEGACY, and fails nothing. Read per artifact,
-    not from the finding's grade: a CITED-UNVERIFIED artifact ranks below
-    BROKEN and would hide one there."""
+    not from the finding's grade, which names only the worst."""
     evidence = [
         (n, a)
         for n, a in enumerate(artifacts, 1)

@@ -857,9 +857,9 @@ def _grade(case, grade: str) -> dict:
     return f
 
 
-# Approved with no prompt; BROKEN needs a typed reason (the GRADE check)
-GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "CITED-UNVERIFIED", "IMPORTED",
-          "legacy"]  # fmt: skip
+# Approved with no prompt; BROKEN and CITED-UNVERIFIED need a typed reason
+# (the GRADE check)
+GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "IMPORTED", "legacy"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -954,7 +954,7 @@ def test_grade_fails_each_broken_artifact_with_its_reason_and_fix(tmp_path):
 
 
 def test_grade_is_ok_when_nothing_is_broken(tmp_path):
-    for grade in ("FULL", "DECLARED", "AMBIGUOUS", "CITED-UNVERIFIED"):
+    for grade in ("FULL", "DECLARED", "AMBIGUOUS"):
         got = _grade_items(tmp_path, _arts(_art(grade)))
         assert [(i["status"], i["subject"]) for i in got] == [("ok", "finding")]
     got = approval_checks.check_item(tmp_path, _arts(), "finding")
@@ -979,7 +979,9 @@ def test_grade_finds_a_broken_artifact_under_a_worse_finding_grade(tmp_path):
     item = _arts(_art("CITED-UNVERIFIED"), _art("BROKEN", "no-recorded-origin"))
     item["provenance_grade"] = "CITED-UNVERIFIED"  # as finding_grade stores it
     once = approval_checks.check_item(tmp_path, item, "finding")
-    assert "GRADE_BROKEN" in approval_checks.failed_codes(once)
+    assert approval_checks.failed_codes(once) == [
+        "GRADE_CITED_UNVERIFIED", "GRADE_BROKEN"
+    ]  # fmt: skip
     again = approval_checks.check_item(tmp_path, item, "finding")
     assert approval_checks.failed_sha256(once) == approval_checks.failed_sha256(again)
 
@@ -1523,3 +1525,18 @@ def test_the_withdrawal_count_doesnt_wait_on_a_held_fifo(case, held, which):
     )
     held(path, b'{"tool": "record_finding"}\n')
     assert _within(lambda: load_withdrawals(case)) == ("ok", [])
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_cited_unverified_finding_needs_a_reason_on_each_path(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "CITED-UNVERIFIED")
+    _, out = run(route, case, capsys, monkeypatch, reason="")
+    assert status(case) == "DRAFT"
+    assert "Check failed: GRADE_CITED_UNVERIFIED artifact 1" in out
+    run(route, case, capsys, monkeypatch, reason="the quote is in the tool's file")
+    o = last_line()
+    assert status(case) == "APPROVED"
+    assert approval_checks.failed_codes(o["checks"]) == ["GRADE_CITED_UNVERIFIED"]
+    assert o["approval_override_reason"] == "the quote is in the tool's file"
