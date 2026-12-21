@@ -43,7 +43,8 @@ def test_each_backend_line_says_what_was_checked(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "threatintel-mcp           running (8 tools)" in out
     assert (
-        "opensearch-mcp            not started (the gateway retries every 30 s)" in out
+        "opensearch-mcp            not started (the gateway keeps retrying it; to try now: "
+        "vhir service start opensearch-mcp)" in out
     )
     assert "windows-triage-mcp        FAIL (database missing)" in out
     assert "1 of 3 backends running. 1 not started. 1 failed." in out

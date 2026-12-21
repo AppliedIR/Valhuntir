@@ -14,6 +14,7 @@ import fcntl
 import importlib.metadata
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -757,9 +758,15 @@ def _offer_data(manifest: dict, venv_python: str) -> bool:
         if not newest or not state.get("absent") and state.get("installed") == newest:
             continue
         mb = -(-int(state.get("download_bytes") or 0) // 1_000_000)
+        missing = [str(m) for m in state.get("missing") or []]
+        # the download writes every file: those still there are replaced
+        kept = [n for n in re.findall(r"[\w.-]+\.db\b", replaces) if n not in missing]
         line = f"{what.capitalize()}: {newest}, a {mb} MB download, " + (
             "not installed."
             if state.get("absent")
+            else f"{' and '.join(missing)} not installed."
+            + (f" It replaces {' and '.join(kept)}." if kept else "")
+            if missing
             else f"yours is {state.get('installed')}. It replaces {replaces}."
         )
         cmd = [venv_python, "-I", "-m", module, "--tag", newest]

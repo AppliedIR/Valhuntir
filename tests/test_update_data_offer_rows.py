@@ -431,6 +431,43 @@ def test_y5_the_flag_leaves_unknown_triage_and_names_the_command(
     assert _downloads(run) == [[_python(box), "-I", "-m", INDEX, "--tag", NEW]]
 
 
+# --- an image's triage data: context.db kept, known_good.db never shipped -----
+# --check names it (missing); absent stays False, so the flag still doesn't
+# download over a context.db that may be the examiner's own build.
+
+IMAGE = {**st("unknown", TNEW), "missing": ["known_good.db"]}
+# the download writes both: the one there is replaced, and the line says so
+IMAGE_LINE = (
+    f"Triage databases: {TNEW}, a 13 MB download, known_good.db not installed."
+    " It replaces context.db."
+)
+
+
+def test_a_missing_database_is_named_in_the_offer(box, capsys):
+    run = _run(
+        box, capsys, tty=True, answers=["y"], manifest=_with_triage,
+        data=_answers(CURRENT, IMAGE),
+    )  # fmt: skip
+    assert _asked(run) == [f"\n  {IMAGE_LINE} Download it now? [Y/n] "]
+    assert _downloads(run) == [[_python(box), "-I", "-m", TRIAGE, "--tag", TNEW]]
+
+
+def test_the_flag_still_doesnt_download_beside_a_kept_database(
+    box, capsys, monkeypatch
+):
+    monkeypatch.setenv("VHIR_ASSUME_DEFAULTS", "true")
+    run = _run(
+        box, capsys, tty=False, answers=[_never], manifest=_with_triage,
+        data=_answers(CURRENT, IMAGE),
+    )  # fmt: skip
+    cmd = f"{_python(box)} -I -m {TRIAGE} --tag {TNEW}"
+    assert (
+        f"Not asked (VHIR_ASSUME_DEFAULTS is set): {IMAGE_LINE} To download it: {cmd}"
+        in _block(run)
+    )
+    assert _downloads(run) == []
+
+
 # --- Y7: the other offers keep "[y/N] ", "" as No, and the flag's No (GUARD) --
 
 

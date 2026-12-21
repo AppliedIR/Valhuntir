@@ -9,8 +9,13 @@ Subcommands:
 
 from __future__ import annotations
 
+import importlib.util
+import shlex
+import shutil
 import sys
 from pathlib import Path
+
+from vhir_cli.commands.service import GATEWAY_RESTART
 
 
 def cmd_setup(args, identity: dict) -> None:
@@ -103,6 +108,77 @@ def _install_rerun() -> str:
     except (OSError, ValueError):
         manifest = {}
     return _setup_rerun(manifest if isinstance(manifest, dict) else {})
+
+
+TRIAGE_BACKEND = "windows-triage-mcp"
+# the command the image installs to download the triage databases; named where on PATH
+FETCH_COMMAND = "vhir-fetch-triage-db"
+
+
+def _triage_not_downloaded() -> list[str] | None:
+    """Why windows-triage can't start, when its databases aren't on disk: they
+    are looked for where its gateway entry's env puts them, else in the
+    server's own default folder. The gateway can't say: it holds only
+    "Connection closed", and the server's own error goes to the journal.
+    None when they are there, or where they would be can't be told."""
+    from vhir_cli.gateway import _read_gateway_config
+
+    conf = (_read_gateway_config().get("backends") or {}).get(TRIAGE_BACKEND) or {}
+    env = conf.get("env") if isinstance(conf.get("env"), dict) else {}
+    data = env.get("WT_DATA_DIR")
+    named = env.get("WT_KNOWN_GOOD_DB") and env.get("WT_CONTEXT_DB")
+    if not data and not named:  # the server's default: data/ in its package
+        spec = importlib.util.find_spec("windows_triage")
+        if spec is None or not spec.origin:
+            return None
+        data = Path(spec.origin).parents[2] / "data"
+    gone = [
+        (path, var)
+        for var, name in (
+            ("WT_KNOWN_GOOD_DB", "known_good.db"),
+            ("WT_CONTEXT_DB", "context.db"),
+        )
+        if not (path := Path(env.get(var) or Path(data or ".") / name)).is_file()
+    ]
+    missing = [p for p, _ in gone]
+    if not missing:
+        return None
+    folder = missing[0].parent
+    run = (
+        f"{shlex.quote(str(conf.get('command') or sys.executable))}"
+        " -m windows_triage.scripts.download_databases"
+        f" --dest {shlex.quote(str(folder))}"
+    )
+    # each command alone on its own indented line, as it is to be run
+    start = ["Then start it:", f"    vhir service start {TRIAGE_BACKEND}"]
+    names = " and ".join(str(p) for p in missing)
+    why = f"the Windows triage databases aren't downloaded (no {names})."
+    # the downloader writes its own names into one folder: where those are
+    # the files missing, that is all; else the server is pointed at them
+    own = {"known_good.db", "context.db"}
+    if all(p.name in own for p in missing) and {p.parent for p in missing} == {folder}:
+        # the image's command asks the gateway to start it; the downloader doesn't
+        if shutil.which(FETCH_COMMAND):
+            return [f"{why} To download them, run:", f"    {FETCH_COMMAND}"]
+        return [f"{why} To download them, run:", f"    {run}", *start]
+    # only the variables of files missing are pointed; the entry's settings
+    # are loaded at the gateway's start: a restart applies them; a backend
+    # the examiner stopped stays stopped across it
+    pointed = [var for _, var in gone]
+    point = (
+        f"{' and '.join(pointed)} at them"
+        if len(pointed) > 1
+        else f"{pointed[0]} at the "
+        + ("known_good.db" if pointed[0] == "WT_KNOWN_GOOD_DB" else "context.db")
+    )
+    return [
+        f"{why} To download them, run:",
+        f"    {run}",
+        "It writes known_good.db and context.db there: point"
+        f" {point} in gateway.yaml, then restart the gateway:",
+        f"    {GATEWAY_RESTART}",
+        *start,
+    ]
 
 
 def _run_connectivity_test(sift_tools: bool = True) -> None:
@@ -401,7 +477,16 @@ def _run_connectivity_test(sift_tools: bool = True) -> None:
             print(f"  {name:25s} still starting (the gateway is starting it)")
             starting_count += 1
         elif bstatus == "stopped":
-            print(f"  {name:25s} not started (the gateway retries every 30 s)")
+            why = _triage_not_downloaded() if key == TRIAGE_BACKEND else None
+            if why:  # its lines under the status column, each shown safely
+                print(f"  {name:25s} not started: {_lc_shown(why[0])}")
+                for line in why[1:]:
+                    print(f"  {'':25s} {_lc_shown(line)}")
+            else:
+                print(
+                    f"  {name:25s} not started (the gateway keeps retrying it;"
+                    f" to try now: vhir service start {name})"
+                )
             stopped_count += 1
         else:
             err = _lc_shown(str(health.get("error", "unknown error")))
