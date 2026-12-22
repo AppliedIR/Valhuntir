@@ -193,7 +193,9 @@ def link_line(link: dict) -> str:
             if window
             else ""
         )
-        return f"{head}: searched {len(names)} indices{when}, 0 results: {said}"
+        query = searched.get("query")
+        what = f" for {_s(query)!r}" if isinstance(query, str) else ""
+        return f"{head}: searched {len(names)} indices{what}{when}, 0 results: {said}"
     if _is_record(link):
         doc = link.get("document")
         # a returned record: the query's link names it, not a file; a record

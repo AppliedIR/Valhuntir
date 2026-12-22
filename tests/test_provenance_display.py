@@ -262,6 +262,11 @@ def test_a_search_that_found_nothing_says_what_it_searched():
         "[recorded-id] opensearch-steve-080: searched 2 indices in 2026-10-01 to ..., "
         "0 results: case-x-a (5 records), case-x-b (4 records)"
     )
+    stored["searched"]["query"] = "evil.exe"
+    assert (
+        ": searched 2 indices for 'evil.exe' in 2026-10-01 to ..., 0 results"
+        in link_line(stored)
+    )
 
 
 def test_the_mount_route_shows_the_recorded_mount_and_an_examiner_registered_root(
