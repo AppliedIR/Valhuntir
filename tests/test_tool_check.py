@@ -39,6 +39,7 @@ PINS = [
         "version": "2.18.1",
         "artifacts": {a: {"sha256": SHA} for a in ("amd64", "arm64")},
     },
+    {"name": "capa", "version": "10.0.0"},  # not installed
 ]
 
 
@@ -80,6 +81,7 @@ def _machine(tmp_path, monkeypatch, workstation, at, have=""):
     found = {
         "hayabusa": {"installed_version": have, "resolved_path": str(path)},
         "chainsaw": {"installed_version": "2.17.0", "resolved_path": "/usr/bin/chainsaw"},
+        "capa": {},
     }  # fmt: skip
     sift = types.ModuleType("sift_mcp")
     catalog = types.ModuleType("sift_mcp.catalog")
@@ -116,7 +118,10 @@ HOME = {"workstation": True, "at": "the image's link"}
         (HOME, {"answers": ["y"], "rc": 0}, True, True, "hayabusa is now 4.5.2."),
         (HOME, {"answers": ["y"], "rc": 1}, True, True,
          f"hayabusa update didn't finish; its message above says what happened. To try again: {AGAIN}"),
+        (HOME, {"answers": ["y"], "rc": OSError("no sudo")}, True, True,
+         "hayabusa update didn't finish"),
         (HOME, {"answers": ["n"]}, True, False, f"Skipped. To update hayabusa later: {AGAIN}"),
+        (HOME, {"tty": False}, False, False, f"To update hayabusa later: {AGAIN}"),
         ({"workstation": True, "at": "an old version folder"}, {"answers": ["y"]}, False, False,
          "isn't the Workstation's own in /opt/hayabusa, which its tool update changes"),
         ({**HOME, "have": "4.5.2"}, {"answers": ["y"]}, False, False, ""),
@@ -129,7 +134,9 @@ HOME = {"workstation": True, "at": "the image's link"}
         "report: --check on the Workstation, nothing offered",
         "offer: the image's link, y, the tool update succeeds",
         "offer: the image's link, y, the tool update doesn't (its y refused)",
+        "offer: the image's link, y, sudo can't be run",
         "offer: the image's link, n",
+        "no offer: the image's link, no terminal",
         "no offer: an old version folder first on PATH",
         "no offer: the image's link, as pinned",
         "no offer: a binary outside /opt first on PATH",
@@ -141,22 +148,30 @@ def test_vhir_update_and_the_workstations_tools(
     have = _machine(tmp_path, monkeypatch, **where)
     run = dict(run)
     rc = run.pop("rc", 0)
+    run.setdefault("tty", True)
 
     def answer(cmd):
         if cmd == [HELPER, "tools"]:
             return MagicMock(returncode=0, stdout="hayabusa\n", stderr="")
         if cmd[:3] == ["sudo", HELPER, "apply"]:
+            if isinstance(rc, OSError):
+                raise rc
             return MagicMock(returncode=rc, stdout="", stderr="")
         return None
 
-    calls, _ = _update(box, tty=True, gpu=True, data=answer, **run)
+    calls, _ = _update(box, gpu=True, data=answer, **run)
     out, err = capsys.readouterr()
     hayabusa = f"    hayabusa {have}: older than pinned 4.5.2"
     assert (hayabusa if have != "4.5.2" else "    1 as pinned.") in out
     assert "    chainsaw 2.17.0: older than pinned 2.18.1" in out
+    assert " as pinned. Not installed: capa." in out
     assert (_question(have) in _asked(calls)) is asked
     assert not any("chainsaw" in q for q in _asked(calls))
     assert (APPLY in calls) is applied
     assert [c for c in calls if "apply" in c] == ([APPLY] if applied else [])
     if said:
         assert said in err
+    if run.get("answers") == ["n"]:  # the No is kept: not asked again for this pin
+        calls, _ = _update(box, tty=True, gpu=True, data=answer, answers=["y"])
+        assert not _asked(calls) and APPLY not in calls
+        assert f"To update hayabusa later: {AGAIN}" in capsys.readouterr().err
