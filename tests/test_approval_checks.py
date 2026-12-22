@@ -981,14 +981,26 @@ def test_a_search_refused_from_0_6_4_on_stored_as_older_needs_a_reason(tmp_path)
     refused["provenance_break"]["detail"] = (
         f"{aid} was recorded before 0.6.4: it records no results to follow"
     )
+    refused["provenance_reason"] = (
+        f"recorded before 0.6.4: {aid} records no results to follow"
+    )
     got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), refused), "finding")
     assert approval_checks.failed_codes(got) == ["GRADE_BROKEN"]
+    (failed,) = approval_checks.failed_items(got)
+    assert failed["detail"] == (
+        f"{aid} records no results to follow (stored as recorded before 0.6.4, "
+        "but its audit id is from a later release)"
+    )
     older = _art("BROKEN", "recorded-before-0.6.4")  # sift-analyst1-009: a counter
     older["provenance_break"]["detail"] = (
         "sift-analyst1-009 was recorded before 0.6.4: it records no results to follow"
     )
     got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), older), "finding")
     assert got["result"] == "ok"
+    assert [i["detail"] for i in got["items"] if i["check"] == "GRADE"] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (recorded before 0.6.4)"
+    ]
     # a record indexed before 0.6.4, returned by a later query, is still older
     rec = _art("BROKEN", "recorded-before-0.6.4", audit_id=aid)
     rec["provenance_break"]["detail"] = (

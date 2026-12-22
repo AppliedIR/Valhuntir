@@ -228,7 +228,7 @@ NEEDS_REASON = {"BROKEN": "GRADE_BROKEN", "CITED-UNVERIFIED": "GRADE_CITED_UNVER
 # the most of a stored reason, and of an audit id, an approval signs; the
 # full text stays in the finding's snapshot
 DETAIL_MAX = 300
-ID_MAX = 80
+ID_MAX = 160
 
 
 def _cut(text: str, most: int) -> str:
@@ -268,10 +268,10 @@ def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
         kind = _break(a).get("kind")
         code = NEEDS_REASON.get(grade(item, a)[0]) if n in evidence else None
         if code:
-            detail = _cut(
-                one_line(a.get("provenance_reason") or a.get("provenance_grade")),
-                DETAIL_MAX,
-            )
+            # the reason as shown (provenance_view.grade), so a search stored
+            # as older but refused later never signs that it is older
+            why = grade(item, a)[1] or a.get("provenance_grade")
+            detail = _cut(one_line(why), DETAIL_MAX)
             out.append(_failed("GRADE", code, subject, detail))
         elif a.get("provenance_grade") in NEEDS_REASON and kind in _NOT_COUNTED:
             skipped.append(f"{subject} ({_NOT_COUNTED[kind]})")

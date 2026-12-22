@@ -104,3 +104,20 @@ def test_no_warning_when_nothing_broken_is_approved(capsys, tmp_path):
     assert (
         decide.broken_line([_d({"id": "T-x-001", "provenance_grade": "BROKEN"})]) == ""
     )
+
+
+def test_a_search_refused_later_but_stored_as_older_never_reads_older(tmp_path):
+    aid = "opensearch-tester-20261010-01m4jqrv8a3pvvm7vnfq1t2g0c"
+    item = _finding("F-x-009", "BROKEN", brk="recorded-before-0.6.4")
+    art = item["artifacts"][0]
+    art["audit_id"] = aid
+    art["provenance_reason"] = (
+        f"recorded before 0.6.4: {aid} records no results to follow"
+    )
+    art["provenance_break"]["detail"] = (
+        f"{aid} was recorded before 0.6.4: it records no results to follow"
+    )
+    lines = _approval_lines(item, _checks(tmp_path, item))
+    assert any("Provenance: BROKEN" in line for line in lines), lines
+    assert not any(": recorded before 0.6.4:" in line for line in lines), lines
+    assert any("WARNING: BROKEN provenance" in line for line in lines)

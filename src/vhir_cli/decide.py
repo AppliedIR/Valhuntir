@@ -235,6 +235,11 @@ GRADE_MEANS = {
     "CITED-UNVERIFIED": "what this finding quotes isn't in the output it cites",
 }
 _GRADE_CODES = {"GRADE_BROKEN": "BROKEN", "GRADE_CITED_UNVERIFIED": "CITED-UNVERIFIED"}
+# the same, said of several findings
+_GRADE_MEAN = {
+    "BROKEN": "what they cite doesn't trace back to registered evidence",
+    "CITED-UNVERIFIED": "what they quote isn't in the output they cite",
+}
 
 
 def grades_failed(checks: dict | None) -> list[str]:
@@ -259,7 +264,7 @@ def broken_line(decisions: list[Decision]) -> str:
                 named[g].append(one_line(d.id))
     return "\n".join(
         f"WARNING: {len(ids)} finding(s) to be approved have {g} provenance "
-        f"({GRADE_MEANS[g]}), approved with the reason typed: {', '.join(ids)}"
+        f"({_GRADE_MEAN[g]}), approved with the reason typed: {', '.join(ids)}"
         for g, ids in named.items()
         if ids
     )

@@ -17,6 +17,8 @@ LEGACY = "recorded before 0.6.4"
 # A query logged before 0.6.4 records no results to follow: stored BROKEN
 # with this break kind, and shown as LEGACY, never as BROKEN
 _BEFORE_064 = "recorded-before-0.6.4"
+# what a search refused from 0.6.4 on, stored as older, says instead
+NOT_OLDER = f" (stored as {LEGACY}, but its audit id is from a later release)"
 # an audit id from before 0.6.4 ends in a counter; later ones don't
 _COUNTER_ID = re.compile(r"-[0-9]{3,}\Z")
 
@@ -111,6 +113,8 @@ def grade(finding: dict, art: dict | None = None) -> tuple[str, str]:
         why = str(art.get("provenance_reason") or "")
         if _before_064(art):
             return LEGACY, why.removeprefix(LEGACY + ": ")
+        if _kind(art) == _BEFORE_064:  # stored as older, but it isn't
+            why = why.removeprefix(LEGACY + ": ") + NOT_OLDER
         return str(art.get("provenance_grade") or "?"), why
     arts = _artifacts(finding)
     stored = str(finding.get("provenance_grade") or "?")
