@@ -1732,8 +1732,17 @@ def verification_block(view: dict) -> list[str]:
     approved = [i for key in ("findings", "timeline", "iocs") for i in view[key]]
     old = sum(1 for i in approved if view["labels"].get(i.get("id")) == LEGACY_LABEL)
     lines = ["VERIFICATION", "=" * 50]
+    parts = [  # an IOC counts too: say what the total adds up
+        f"{len(view[k])} {word}{'' if len(view[k]) == 1 else 's'}"
+        for k, word in (
+            ("findings", "finding"),
+            ("timeline", "timeline event"),
+            ("iocs", "IOC"),
+        )
+    ]
     lines.append(
-        f"Approvals shown as approved: {len(approved)} (approved before 0.6.4, before signing: {old})"
+        f"Approvals shown as approved: {len(approved)} \u2014 {parts[0]}, {parts[1]}, and "
+        f"{parts[2]} (approved before 0.6.4, before signing: {old})"
     )
     overrides = view.get("overrides") or {}
     if overrides:

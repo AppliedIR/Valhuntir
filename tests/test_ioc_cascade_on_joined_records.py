@@ -214,3 +214,18 @@ def test_reading_joined_and_oddly_typed_records_leaves_every_file_as_it_was(
         code, out, err = _vhir(monkeypatch, capsys, *argv)
         assert code == 0, out + err
         assert [p.read_bytes() for p in files] == before, argv
+
+
+def test_the_report_count_says_what_it_adds_up(steve, monkeypatch, capsys):
+    # one finding and the IOC it cascades read "2", as if two findings
+    from vhir_cli.ledger_verify import approved_view, verification_block
+
+    _write(steve, [_finding(F1, [BARE])],
+           [_record(IOC, "10.20.30.41", "ipv4-addr", [F1], "network")])  # fmt: skip
+    _decide(monkeypatch, capsys, "approve", F1)
+    shown = [x for x in verification_block(approved_view(steve))
+             if x.startswith("Approvals shown as approved: ")]  # fmt: skip
+    assert shown == [
+        "Approvals shown as approved: 2 \u2014 1 finding, 0 timeline events, and 1 IOC"
+        " (approved before 0.6.4, before signing: 0)"
+    ]
