@@ -2078,7 +2078,7 @@ def _offer_tool_updates() -> None:
         human_steps.add(
             f"{name} is now {r['pinned']}."
             if done
-            else f"{name} wasn't updated; its message above says why. To try again: {again}"
+            else f"{name} update didn't finish; its message above says what happened. To try again: {again}"
         )
 
 

@@ -115,7 +115,7 @@ HOME = {"workstation": True, "at": "the image's link"}
         (HOME, {"check": True}, False, False, ""),
         (HOME, {"answers": ["y"], "rc": 0}, True, True, "hayabusa is now 4.5.2."),
         (HOME, {"answers": ["y"], "rc": 1}, True, True,
-         f"hayabusa wasn't updated; its message above says why. To try again: {AGAIN}"),
+         f"hayabusa update didn't finish; its message above says what happened. To try again: {AGAIN}"),
         (HOME, {"answers": ["n"]}, True, False, f"Skipped. To update hayabusa later: {AGAIN}"),
         ({"workstation": True, "at": "an old version folder"}, {"answers": ["y"]}, False, False,
          "isn't the Workstation's own in /opt/hayabusa, which its tool update changes"),
