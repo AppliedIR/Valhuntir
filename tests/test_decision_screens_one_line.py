@@ -358,7 +358,7 @@ def test_normal_values_print_as_before(case, tmp_path, monkeypatch, capsys):
         yaml.dump({"case_id": "C-1", "name": "Ransomware", "status": "open"})
     )
     _case_list(Namespace(), IDENT)
-    assert f"{'C-1':<25} {'open':<10} Ransomware" in capsys.readouterr().out
+    assert f"{'C-1':<25} {'open':<10} {'C-1':<25} Ransomware" in capsys.readouterr().out
 
     lines = summary_lines("C-1", {"keys": [{"examiner": "alice", "fingerprint": "ab12",
                           "chain_id": "c0ffee", "first_seq": 1, "last_seq": 4, "label": "this box"}],

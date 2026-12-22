@@ -1072,7 +1072,8 @@ def _case_list_data(cases_dir=None) -> dict:
         cases_dir: Path to cases directory. Defaults to VHIR_CASES_DIR env or "cases".
 
     Returns:
-        Dict with "cases" list, each entry having id, name, status, active bool.
+        Dict with "cases" list, each entry having id, name, status, active bool
+        and folder (the folder's name, which `vhir case activate` takes).
     """
     import os
     from pathlib import Path
@@ -1118,6 +1119,7 @@ def _case_list_data(cases_dir=None) -> dict:
                 "name": meta.get("name", ""),
                 "status": meta.get("status", "unknown"),
                 "active": entry.name == active_case_dir_name,
+                "folder": entry.name,
             }
         )
 
@@ -1143,12 +1145,13 @@ def _case_list(args, identity: dict) -> None:
 
     from vhir_cli.display import one_line  # each CASE.yaml's values are its case's data
 
-    print(f"{'Case ID':<25} {'Status':<10} Name")
-    print("-" * 65)
+    print(f"{'Case ID':<25} {'Status':<10} {'Folder':<25} Name")
+    print("-" * 91)
     for c in cases:
         marker = " (active)" if c["active"] else ""
         print(
-            f"{one_line(c['id']):<25} {one_line(c['status']):<10} {one_line(c['name'])}{marker}"
+            f"{one_line(c['id']):<25} {one_line(c['status']):<10} "
+            f"{one_line(c['folder']):<25} {one_line(c['name'])}{marker}"
         )
 
 
