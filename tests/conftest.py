@@ -185,6 +185,18 @@ def _no_codex_version_note(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_host_tool_probes(monkeypatch):
+    """vhir update reports the forensic tools against the Workstation's
+    versions: no test runs the host's tools or reads its os-release. Every test
+    finds no pins and is off the Workstation; tests/test_tool_check.py sets its
+    own."""
+    from vhir_cli import tool_check
+
+    monkeypatch.setattr(tool_check, "rows", lambda: None)
+    monkeypatch.setattr(tool_check, "OS_RELEASE", Path("/nonexistent/os-release"))
+
+
+@pytest.fixture(autouse=True)
 def venv_python_3_12(monkeypatch):
     """vhir update asks the manifest venv's own python for its version before
     the fetch; the stand-in venvs have no real python, so every test's venv

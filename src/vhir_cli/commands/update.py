@@ -1362,6 +1362,9 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
             )
 
     if check_only:
+        from vhir_cli import tool_check
+
+        print("\n" + "\n".join(tool_check.report(tool_check.rows())))
         print("\n  Run 'vhir update' to apply.")
         return
 
@@ -1920,6 +1923,8 @@ def _finish_update(
     if restarted and health.ok:
         human_steps.add(f"  {gateway.RECONNECT_HINT}")
 
+    # The tools against the Workstation's versions, near the end so it isn't scrolled away
+    _offer_tool_updates()
     # Last, so it isn't scrolled away: SIFT tools too old for Valhuntir
     _offer_sift_tools()
     if not done and reason != RESTART_REASON:  # the asked one exits 0
@@ -2031,6 +2036,50 @@ _RESTART_OWED = False
 # The record written before the pull, until Step 9 replaces it: a stop in
 # between leaves it, and every command then reads why
 UNFINISHED_REASON = "vhir update has not finished"
+
+
+def _offer_tool_updates() -> None:
+    """Report the forensic tools against the Workstation's versions. On the
+    Workstation, offer its tool update (vhir-tool-update, through sudo; it asks
+    again and says what happened) for an older one in /opt it can update."""
+    from vhir_cli import tool_check
+
+    found = tool_check.rows()
+    print("\n" + "\n".join(tool_check.report(found)))
+    if not found or not tool_check.on_workstation():
+        return
+    can = tool_check.helper_tools()
+    for r in found:
+        art, name = r["artifact"], r["name"]
+        if r["status"] != tool_check.OLDER or name not in can or not art.get("url"):
+            continue
+        if not tool_check.workstation_copy(name, r["path"]):
+            human_steps.add(
+                f"No {name} update offered: the one Valhuntir runs, {r['path']},"
+                f" isn't the Workstation's own in /opt/{name}, which its tool"
+                " update changes."
+            )
+            continue
+        cmd = ["sudo", str(tool_check.HELPER), "apply", name, r["pinned"]]
+        cmd += [str(art["url"]), str(art.get("sha256"))]
+        offer, shown = "tool update", f"{name} {r['installed']} → {r['pinned']}"
+        again = f"`{shlex.join(cmd)}`."
+        if not _may_ask(offer, [name, r["pinned"]], shown):
+            human_steps.add(f"To update {name} later: {again}")
+            continue
+        question = f"  Update {shown} now? It runs through sudo and shows its plan before it changes anything. [y/N] "
+        if not _confirm(offer, [name, r["pinned"]], question):
+            human_steps.add(f"Skipped. To update {name} later: {again}")
+            continue
+        try:
+            done = subprocess.run(cmd).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            done = False
+        human_steps.add(
+            f"{name} is now {r['pinned']}."
+            if done
+            else f"{name} wasn't updated; its message above says why. To try again: {again}"
+        )
 
 
 def _offer_sift_tools() -> None:
