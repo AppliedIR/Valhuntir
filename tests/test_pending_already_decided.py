@@ -16,13 +16,13 @@ import json
 
 import pytest
 
-from vhir_cli import decide
+from vhir_cli import approval_auth, decide
 from vhir_cli.case_io import compute_content_hash
 from vhir_cli.commands import approve as A
 from vhir_cli.ledger_verify import verify_case
 
 from .test_reject_reason_signed import _rewrite
-from .test_signed_decisions import IDENT, _signed, case  # noqa: F401
+from .test_signed_decisions import IDENT, PASSPHRASE, _signed, case  # noqa: F401
 
 
 def _item(case, fid):  # noqa: F811
@@ -269,4 +269,26 @@ def test_a_commit_judges_only_the_ids_it_signed(case):  # noqa: F811
     _no_line(case)
     _stage(case, _entry(case))
     A._approve_specific(case, ["F-steve-001"], IDENT, case / "cfg")
+    assert _pending(case) == ["F-steve-002"]
+
+
+def test_a_leftover_decided_otherwise_during_the_prompt_stays(case, monkeypatch):  # noqa: F811
+    """--review judged F-steve-002's approve already decided; at its Sign prompt the
+    item is rejected elsewhere, so the approve stays pending instead of vanishing."""
+    _approve(case)
+    _stage(case, _entry(case), _entry(case, "F-steve-001"))
+
+    def meanwhile(prompt=""):  # the passphrase prompt, before the commit's lock
+        _rewrite(
+            case,
+            "findings.json",
+            "F-steve-002",
+            status="REJECTED",
+            rejection_reason="noise",
+        )
+        return PASSPHRASE
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    monkeypatch.setattr(approval_auth, "getpass_prompt", meanwhile)
+    A._review_mode(case, IDENT, case / "cfg")
     assert _pending(case) == ["F-steve-002"]

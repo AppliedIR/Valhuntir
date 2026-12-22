@@ -1611,10 +1611,19 @@ def _review_mode(
                 for e in todo_entries
             ], identity)  # fmt: skip
         signed_ids = {id(d) for d in signed}
+        if (
+            moot_entries and lists is None
+        ):  # read the files as they are now, under the lock
+            lists, unreadable = decide._reload(case_dir)
+            lists = None if unreadable else lists
+        still = [  # a moot entry decided otherwise meanwhile stays pending
+            e for e in moot_entries
+            if lists and decide._duplicate(e, decide._find(lists, decide.item_type(e["id"]), e["id"]))
+        ]  # fmt: skip
         done = (
             [d.delta_entry for d in direct if id(d) in signed_ids]
             + todo_entries
-            + moot_entries
+            + still
         )
         again = [
             d.delta_entry for d in direct
