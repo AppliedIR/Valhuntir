@@ -33,6 +33,20 @@ def test_a_broken_finding_shows_a_warning_before_the_passphrase():
     assert "type why" in warning[0]
 
 
+def test_a_cited_unverified_finding_or_artifact_shows_its_own_warning():
+    item = _finding("F-x-006", "CITED-UNVERIFIED")
+    warning = [
+        line for line in _approval_lines(item, {"items": []}) if "WARNING" in line
+    ]
+    assert len(warning) == 1 and "CITED-UNVERIFIED provenance" in warning[0]
+    # a BROKEN artifact under a CITED-UNVERIFIED finding warns as BROKEN too
+    failed = {"items": [{"check": "GRADE", "status": "failed", "code": "GRADE_BROKEN"}]}
+    warning = [line for line in _approval_lines(item, failed) if "WARNING" in line]
+    assert [w.split(":")[1].strip() for w in warning] == [
+        "BROKEN provenance", "CITED-UNVERIFIED provenance"
+    ]  # fmt: skip
+
+
 def test_full_and_legacy_findings_show_no_warning():
     for item in (_finding("F-x-002", "FULL"),
                  _finding("F-x-003", "BROKEN", brk="recorded-before-0.6.4")):  # fmt: skip
