@@ -32,7 +32,8 @@ from vhir_cli.case_io import (
     open_log,
 )
 from vhir_cli.display import one_line
-from vhir_cli.provenance_view import grade, roots_of
+from vhir_cli.provenance_view import _BEFORE_064 as BEFORE_064
+from vhir_cli.provenance_view import LEGACY, grade, roots_of
 
 # A root bigger than this whose stat fields don't vouch for it is hashed in
 # the background where the caller can't wait (the portal): until then it is
@@ -224,31 +225,49 @@ def _failed(check: str, code: str, subject: str, detail: str) -> dict:
 NEEDS_REASON = {"BROKEN": "GRADE_BROKEN", "CITED-UNVERIFIED": "GRADE_CITED_UNVERIFIED"}
 
 
+# the most of a stored reason an approval signs; the full text stays in the
+# finding's snapshot
+DETAIL_MAX = 300
+
+# why an artifact graded as needing a reason isn't counted, by its break kind
+_NOT_COUNTED = {"reference": "reference data", BEFORE_064: LEGACY}
+
+
 def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
     """A failed GRADE item for each evidence artifact whose stored grade is in
     `NEEDS_REASON`, else one ok item. Evidence is picked as the finding's
     grade picks it: reference data (break kind "reference") is left out
-    unless the finding cites nothing else. A query logged before 0.6.4 is
-    stored BROKEN but shown as LEGACY, and fails nothing. Read per artifact,
-    not from the finding's grade, which names only the worst."""
-    evidence = [
-        (n, a)
-        for n, a in enumerate(artifacts, 1)
-        if _break(a).get("kind") != "reference"
-    ] or list(enumerate(artifacts, 1))
-    out = []
-    for n, a in evidence:
-        code = NEEDS_REASON.get(grade(item, a)[0])
-        if not code:
-            continue
-        subject = f"artifact {n}" + (f" ({a['audit_id']})" if a.get("audit_id") else "")
-        detail = str(a.get("provenance_reason") or a.get("provenance_grade"))
-        if fix := _break(a).get("fix"):
-            detail += f" Fix: {fix}"
-        out.append(_failed("GRADE", code, one_line(subject), one_line(detail)))
-    return out or [
-        _ok("GRADE", "finding", "no artifact graded " + " or ".join(NEEDS_REASON))
-    ]
+    unless the finding cites nothing else. A query or record from before
+    0.6.4 is stored BROKEN but shown as LEGACY, and fails nothing. Read per
+    artifact, not from the finding's grade, which names only the worst.
+
+    A failure signs the stored reason, without its fix advice, cut to
+    `DETAIL_MAX`. The ok item names each artifact stored with such a grade
+    that wasn't counted, and why, so its text is never false."""
+    numbered = list(enumerate(artifacts, 1))
+    evidence = {n for n, a in numbered if _break(a).get("kind") != "reference"} or {
+        n for n, _ in numbered
+    }
+    out, skipped = [], []
+    for n, a in numbered:
+        subject = one_line(
+            f"artifact {n}" + (f" ({a['audit_id']})" if a.get("audit_id") else "")
+        )
+        kind = _break(a).get("kind")
+        code = NEEDS_REASON.get(grade(item, a)[0]) if n in evidence else None
+        if code:
+            detail = one_line(a.get("provenance_reason") or a.get("provenance_grade"))
+            if len(detail) > DETAIL_MAX:
+                detail = detail[: DETAIL_MAX - 3] + "..."
+            out.append(_failed("GRADE", code, subject, detail))
+        elif a.get("provenance_grade") in NEEDS_REASON and kind in _NOT_COUNTED:
+            skipped.append(f"{subject} ({_NOT_COUNTED[kind]})")
+    if out:
+        return out
+    detail = "no evidence artifact graded " + " or ".join(NEEDS_REASON)
+    if skipped:
+        detail += "; not counted: " + ", ".join(skipped)
+    return [_ok("GRADE", "finding", one_line(detail))]
 
 
 def _break(artifact: dict) -> dict:

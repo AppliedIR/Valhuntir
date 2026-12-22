@@ -942,37 +942,53 @@ def _grade_items(tmp_path, item: dict) -> list[dict]:
     return [i for i in checks["items"] if i["check"] == "GRADE"]
 
 
-def test_grade_fails_each_broken_artifact_with_its_reason_and_fix(tmp_path):
+def test_grade_fails_each_broken_artifact_with_its_reason_not_its_fix(tmp_path):
     brk = _art("BROKEN", "no-recorded-origin")
     brk["provenance_break"]["fix"] = "log it with log_external_action"
     got = _grade_items(tmp_path, _arts(_art("FULL"), brk))
     assert got == [{
         "check": "GRADE", "status": "failed", "code": "GRADE_BROKEN",
-        "subject": "artifact 2 (sift-analyst1-009)",
-        "detail": "broken reason Fix: log it with log_external_action",
+        "subject": "artifact 2 (sift-analyst1-009)", "detail": "broken reason",
     }]  # fmt: skip
+
+
+def test_grade_signs_at_most_detail_max_of_a_reason(tmp_path):
+    brk = _art("BROKEN", "no-recorded-origin", provenance_reason="x" * 60000)
+    (got,) = _grade_items(tmp_path, _arts(brk))
+    assert len(got["detail"]) == approval_checks.DETAIL_MAX
+    assert got["detail"].endswith("...")
 
 
 def test_grade_is_ok_when_nothing_is_broken(tmp_path):
     for grade in ("FULL", "DECLARED", "AMBIGUOUS"):
         got = _grade_items(tmp_path, _arts(_art(grade)))
-        assert [(i["status"], i["subject"]) for i in got] == [("ok", "finding")]
+        assert [(i["status"], i["subject"], i["detail"]) for i in got] == [
+            ("ok", "finding", "no evidence artifact graded BROKEN or CITED-UNVERIFIED")
+        ]
     got = approval_checks.check_item(tmp_path, _arts(), "finding")
     assert got["result"] == "ok"
 
 
 def test_grade_leaves_out_broken_reference_data_beside_evidence(tmp_path):
-    item = _arts(_art("FULL"), _art("BROKEN", "reference"))
+    item = _arts(_art("FULL"), _art("BROKEN", "reference"), _art("FULL", "reference"))
     assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (reference data)"
+    ]
     only = _arts(_art("BROKEN", "reference"))
     assert approval_checks.failed_codes(
         approval_checks.check_item(tmp_path, only, "finding")
     ) == ["GRADE_BROKEN"]
 
 
-def test_grade_passes_a_query_logged_before_0_6_4(tmp_path):
-    item = _arts(_art("BROKEN", "recorded-before-0.6.4"))
+def test_grade_passes_a_query_logged_before_0_6_4_and_says_so(tmp_path):
+    item = _arts(_art("FULL"), _art("BROKEN", "recorded-before-0.6.4"))
     assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (recorded before 0.6.4)"
+    ]
 
 
 def test_grade_finds_a_broken_artifact_under_a_worse_finding_grade(tmp_path):
