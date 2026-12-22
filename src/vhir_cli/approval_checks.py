@@ -229,15 +229,27 @@ NEEDS_REASON = {"BROKEN": "GRADE_BROKEN", "CITED-UNVERIFIED": "GRADE_CITED_UNVER
 # full text stays in the finding's snapshot
 DETAIL_MAX = 300
 ID_MAX = 160
+# The most of the quote a reason opens with, so what it says of it is kept
+QUOTE_MAX = 100
+# A reason's opening quote, as repr() wrote it
+_QUOTE = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*\"""")
 
 
 def _cut(text: str, most: int) -> str:
-    """`text`, or its start and end around " ... " in `most` characters: a
-    reason that opens with a long quote keeps what it says about it."""
+    """`text`, or its start and end around " ... " in `most` characters."""
     if len(text) <= most:
         return text
     head = most * 3 // 5
     return text[:head] + " ... " + text[len(text) - (most - head - 5) :]
+
+
+def _cut_reason(text: str) -> str:
+    """A stored reason in at most `DETAIL_MAX` characters. The quote it opens
+    with is shortened first, so what it says about the quote is kept, also
+    when a note on an unread log or file follows."""
+    if len(text) > DETAIL_MAX and (m := _QUOTE.match(text)):
+        text = _cut(m[0], QUOTE_MAX) + text[m.end() :]
+    return _cut(text, DETAIL_MAX)
 
 
 # why an artifact graded as needing a reason isn't counted, by its break kind
@@ -271,7 +283,7 @@ def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
             # the reason as shown (provenance_view.grade), so a search stored
             # as older but refused later never signs that it is older
             why = grade(item, a)[1] or a.get("provenance_grade")
-            detail = _cut(one_line(why), DETAIL_MAX)
+            detail = _cut_reason(one_line(why))
             out.append(_failed("GRADE", code, subject, detail))
         elif a.get("provenance_grade") in NEEDS_REASON and kind in _NOT_COUNTED:
             skipped.append(f"{subject} ({_NOT_COUNTED[kind]})")

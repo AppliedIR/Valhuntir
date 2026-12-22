@@ -952,14 +952,65 @@ def test_grade_fails_each_broken_artifact_with_its_reason_not_its_fix(tmp_path):
     }]  # fmt: skip
 
 
-def test_grade_signs_at_most_detail_max_of_a_reason_keeping_its_end(tmp_path):
-    """A reason that opens with the AI's quote keeps what it says about it."""
-    why = repr("x" * 60000) + " isn't in sift-analyst1-009's saved output"
+_RUN_ID = "sift-analyst1-20261222-01JFQ2Z8K4M6N8P0R2T4V6X8Y0"
+# What a CITED-UNVERIFIED reason says after the quote it opens with, as
+# sift-common's provenance.py words it, and the words that must be signed
+_SAID = [
+    (f" isn't in {_RUN_ID}'s saved output or its recorded output files, "
+     "as they were recorded", f" isn't in {_RUN_ID}'s saved output"),
+    (f" is in no record {_RUN_ID} returned", f" is in no record {_RUN_ID} returned"),
+    (" isn't followed by a line it opens: quote the lines under it too",
+     " isn't followed by a line it opens"),
+]  # fmt: skip
+
+
+def _signed_detail(tmp_path, why: str) -> str:
     cu = _art("CITED-UNVERIFIED", provenance_reason=why)
     (got,) = _grade_items(tmp_path, _arts(cu))
-    assert len(got["detail"]) == approval_checks.DETAIL_MAX
-    assert got["detail"].startswith("'xxx") and " ... " in got["detail"]
-    assert got["detail"].endswith("isn't in sift-analyst1-009's saved output")
+    return got["detail"]
+
+
+@pytest.mark.parametrize("said, kept", _SAID)
+@pytest.mark.parametrize(
+    "note", ["", "; output too large to check (/" + "p" * 300 + ")"]
+)
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "x" * 173,
+        "x" * 60000,
+        "it's " * 100,
+        'say "it\'s" ' * 100,
+        "C:\\Temp\\" * 100,
+        "it isn't in the log' " * 50,
+    ],
+)
+def test_grade_signs_what_a_reason_says_of_its_long_quote(
+    tmp_path, quote, note, said, kept
+):
+    """The quote is shortened, not what the reason says about it, also when a
+    note on an unread file follows."""
+    got = _signed_detail(tmp_path, repr(quote) + said + note)
+    assert len(got) <= approval_checks.DETAIL_MAX
+    assert got[:20] == repr(quote)[:20]
+    assert kept in got
+    if not note:
+        assert got.endswith(said)
+
+
+def test_grade_signs_a_short_reason_whole(tmp_path):
+    why = repr("x" * 120) + _SAID[0][0]
+    assert len(why) <= approval_checks.DETAIL_MAX
+    assert _signed_detail(tmp_path, why) == why
+
+
+@pytest.mark.parametrize(
+    "why", ["y" * 60000 + " the end", "'" + "y" * 60000 + " the end"]
+)
+def test_grade_cuts_a_long_reason_with_no_whole_quote_keeping_its_end(tmp_path, why):
+    got = _signed_detail(tmp_path, why)
+    assert len(got) == approval_checks.DETAIL_MAX
+    assert " ... " in got and got.endswith("y the end")
 
 
 def test_grade_signs_at_most_id_max_of_an_audit_id(tmp_path):
