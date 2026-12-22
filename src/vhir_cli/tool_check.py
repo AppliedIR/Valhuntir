@@ -53,7 +53,7 @@ def rows() -> list[dict] | None:
     """One row per pinned tool, with the release artifact for this machine ({}
     if none). None when this install's sift-mcp has no pins (or no sift-mcp)."""
     try:
-        from sift_mcp.catalog import ToolDefinition, load_pins
+        from sift_mcp.catalog import ToolDefinition, get_tool_def, load_pins
         from sift_mcp.tool_version import probe
     except ImportError:
         return None
@@ -61,7 +61,8 @@ def rows() -> list[dict] | None:
     out = []
     for pin in load_pins():
         name, pinned = str(pin["name"]), str(pin["version"])
-        found = probe(ToolDefinition(name=name, binary=name, category="pins"))
+        tool = get_tool_def(name) or ToolDefinition(name, name, "pins")
+        found = probe(tool)  # asked the way the catalog says (hayabusa: `help`)
         have, arts = found.get("installed_version", ""), pin.get("artifacts")
         art = arts.get(arch) if isinstance(arts, dict) else None
         out.append(

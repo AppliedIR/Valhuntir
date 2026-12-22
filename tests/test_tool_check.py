@@ -84,9 +84,18 @@ def _machine(tmp_path, monkeypatch, workstation, at, have=""):
     sift = types.ModuleType("sift_mcp")
     catalog = types.ModuleType("sift_mcp.catalog")
     catalog.load_pins = lambda: PINS
-    catalog.ToolDefinition = SimpleNamespace
+    catalog.ToolDefinition = lambda name, binary, category, **k: SimpleNamespace(
+        name=name, binary=binary, version_argv=k.get("version_argv")
+    )
+    entry = SimpleNamespace(name="hayabusa", binary="hayabusa", version_argv=["help"])
+    catalog.get_tool_def = lambda name: entry if name == "hayabusa" else None
     version = types.ModuleType("sift_mcp.tool_version")
-    version.probe = lambda td, binary="": found[td.binary]
+    # hayabusa has no --version: only asked as its catalog entry says does it answer
+    version.probe = lambda td, binary="": (
+        found[td.binary]
+        if td.binary != "hayabusa" or td.version_argv == ["help"]
+        else {**found[td.binary], "installed_version": "unknown"}
+    )
     sift.catalog, sift.tool_version = catalog, version
     for name, module in (("sift_mcp", sift), ("sift_mcp.catalog", catalog),
                          ("sift_mcp.tool_version", version)):  # fmt: skip
