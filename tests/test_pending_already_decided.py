@@ -21,8 +21,11 @@ from vhir_cli.case_io import compute_content_hash
 from vhir_cli.commands import approve as A
 from vhir_cli.ledger_verify import verify_case
 
+from .signing import enrol
 from .test_reject_reason_signed import _rewrite
 from .test_signed_decisions import IDENT, PASSPHRASE, _signed, case  # noqa: F401
+
+ANA = {"examiner": "ana", "os_user": "ana", "analyst": "ana"}
 
 
 def _item(case, fid):  # noqa: F811
@@ -309,3 +312,29 @@ def test_a_pending_file_not_written_never_undoes_it(case, capsys, monkeypatch): 
         "F-steve-002"
     ]
     assert verify_case(case).exit_code == 0
+
+
+def test_a_leftover_another_examiner_signs_again_during_the_prompt_stays(
+    case,  # noqa: F811
+    monkeypatch,
+):
+    """F-steve-002's approve was judged already decided (steve's own line). At the
+    passphrase prompt ana signs the same approve from her own staged entry, so the
+    latest valid line is no longer its stager's: steve's entry stays pending."""
+    _approve(case)
+    enrol("ana")
+    _stage(case, _entry(case), _entry(case, "F-steve-001"), _entry(case, by="ana"))
+    asked = []
+
+    def meanwhile(prompt=""):  # steve's prompt, before the lock; then ana's own
+        asked.append(prompt)
+        if len(asked) == 1:
+            A._review_mode(case, ANA, case / "cfg")
+        return PASSPHRASE
+
+    # ana signs only her own entry: she declines steve's when --review offers them
+    monkeypatch.setattr("builtins.input", lambda p="": "n" if "Include" in p else "y")
+    monkeypatch.setattr(approval_auth, "getpass_prompt", meanwhile)
+    A._review_mode(case, IDENT, case / "cfg")
+    assert verify_case(case).verdict("F-steve-002").examiner == "ana"
+    assert _pending(case) == ["F-steve-002"]
