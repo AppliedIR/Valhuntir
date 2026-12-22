@@ -292,3 +292,20 @@ def test_a_leftover_decided_otherwise_during_the_prompt_stays(case, monkeypatch)
     monkeypatch.setattr(approval_auth, "getpass_prompt", meanwhile)
     A._review_mode(case, IDENT, case / "cfg")
     assert _pending(case) == ["F-steve-002"]
+
+
+def test_a_pending_file_not_written_never_undoes_it(case, capsys, monkeypatch):  # noqa: F811
+    _stage(case, _entry(case))
+
+    def full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(decide, "_write_delta", full)
+    _approve(case)
+    out, err = capsys.readouterr()
+    assert "WARNING: pending-reviews.json wasn't updated (disk full)" in err, err
+    assert "Removed from pending reviews" not in out
+    assert _signed() == [("F-steve-002", "approve")] and _pending(case) == [
+        "F-steve-002"
+    ]
+    assert verify_case(case).exit_code == 0
