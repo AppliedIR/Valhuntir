@@ -225,9 +225,20 @@ def _failed(check: str, code: str, subject: str, detail: str) -> dict:
 NEEDS_REASON = {"BROKEN": "GRADE_BROKEN", "CITED-UNVERIFIED": "GRADE_CITED_UNVERIFIED"}
 
 
-# the most of a stored reason an approval signs; the full text stays in the
-# finding's snapshot
+# the most of a stored reason, and of an audit id, an approval signs; the
+# full text stays in the finding's snapshot
 DETAIL_MAX = 300
+ID_MAX = 80
+
+
+def _cut(text: str, most: int) -> str:
+    """`text`, or its start and end around " ... " in `most` characters: a
+    reason that opens with a long quote keeps what it says about it."""
+    if len(text) <= most:
+        return text
+    head = most * 3 // 5
+    return text[:head] + " ... " + text[len(text) - (most - head - 5) :]
+
 
 # why an artifact graded as needing a reason isn't counted, by its break kind
 _NOT_COUNTED = {"reference": "reference data", BEFORE_064: LEGACY}
@@ -238,11 +249,13 @@ def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
     `NEEDS_REASON`, else one ok item. Evidence is picked as the finding's
     grade picks it: reference data (break kind "reference") is left out
     unless the finding cites nothing else. A query or record from before
-    0.6.4 is stored BROKEN but shown as LEGACY, and fails nothing. Read per
+    0.6.4 is stored BROKEN but shown as LEGACY, and fails nothing; a search
+    refused from 0.6.4 on that was stored the same way fails (see
+    `provenance_view._before_064`). Read per
     artifact, not from the finding's grade, which names only the worst.
 
     A failure signs the stored reason, without its fix advice, cut to
-    `DETAIL_MAX`. The ok item names each artifact stored with such a grade
+    `DETAIL_MAX` (an audit id to `ID_MAX`). The ok item names each artifact stored with such a grade
     that wasn't counted, and why, so its text is never false."""
     numbered = list(enumerate(artifacts, 1))
     evidence = {n for n, a in numbered if _break(a).get("kind") != "reference"} or {
@@ -250,15 +263,15 @@ def _grade(item: dict, artifacts: list[dict]) -> list[dict]:
     }
     out, skipped = [], []
     for n, a in numbered:
-        subject = one_line(
-            f"artifact {n}" + (f" ({a['audit_id']})" if a.get("audit_id") else "")
-        )
+        aid = _cut(one_line(a["audit_id"]), ID_MAX) if a.get("audit_id") else ""
+        subject = f"artifact {n}" + (f" ({aid})" if aid else "")
         kind = _break(a).get("kind")
         code = NEEDS_REASON.get(grade(item, a)[0]) if n in evidence else None
         if code:
-            detail = one_line(a.get("provenance_reason") or a.get("provenance_grade"))
-            if len(detail) > DETAIL_MAX:
-                detail = detail[: DETAIL_MAX - 3] + "..."
+            detail = _cut(
+                one_line(a.get("provenance_reason") or a.get("provenance_grade")),
+                DETAIL_MAX,
+            )
             out.append(_failed("GRADE", code, subject, detail))
         elif a.get("provenance_grade") in NEEDS_REASON and kind in _NOT_COUNTED:
             skipped.append(f"{subject} ({_NOT_COUNTED[kind]})")

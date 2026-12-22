@@ -952,11 +952,60 @@ def test_grade_fails_each_broken_artifact_with_its_reason_not_its_fix(tmp_path):
     }]  # fmt: skip
 
 
-def test_grade_signs_at_most_detail_max_of_a_reason(tmp_path):
-    brk = _art("BROKEN", "no-recorded-origin", provenance_reason="x" * 60000)
-    (got,) = _grade_items(tmp_path, _arts(brk))
+def test_grade_signs_at_most_detail_max_of_a_reason_keeping_its_end(tmp_path):
+    """A reason that opens with the AI's quote keeps what it says about it."""
+    why = repr("x" * 60000) + " isn't in sift-analyst1-009's saved output"
+    cu = _art("CITED-UNVERIFIED", provenance_reason=why)
+    (got,) = _grade_items(tmp_path, _arts(cu))
     assert len(got["detail"]) == approval_checks.DETAIL_MAX
-    assert got["detail"].endswith("...")
+    assert got["detail"].startswith("'xxx") and " ... " in got["detail"]
+    assert got["detail"].endswith("isn't in sift-analyst1-009's saved output")
+
+
+def test_grade_signs_at_most_id_max_of_an_audit_id(tmp_path):
+    long_id = "sift-" + "a" * 60000
+    brk = _art("BROKEN", "no-entry", audit_id=long_id)
+    (got,) = _grade_items(tmp_path, _arts(brk))
+    assert len(got["subject"]) == len("artifact 1 ()") + approval_checks.ID_MAX
+    ok = _arts(_art("FULL"), _art("BROKEN", "reference", audit_id=long_id))
+    (got,) = _grade_items(tmp_path, ok)
+    assert len(got["detail"]) < 300 and got["detail"].endswith("(reference data)")
+
+
+def test_a_search_refused_from_0_6_4_on_stored_as_older_needs_a_reason(tmp_path):
+    """Before the refused-search fix, a query with no results recorded was
+    stored as recorded before 0.6.4 whatever its age. Its own audit id ends in
+    no counter, so it is BROKEN: it fails, and isn't signed as older."""
+    aid = "opensearch-tester-20261010-01m4jqrv8a3pvvm7vnfq1t2g0c"
+    refused = _art("BROKEN", "recorded-before-0.6.4", audit_id=aid)
+    refused["provenance_break"]["detail"] = (
+        f"{aid} was recorded before 0.6.4: it records no results to follow"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), refused), "finding")
+    assert approval_checks.failed_codes(got) == ["GRADE_BROKEN"]
+    older = _art("BROKEN", "recorded-before-0.6.4")  # sift-analyst1-009: a counter
+    older["provenance_break"]["detail"] = (
+        "sift-analyst1-009 was recorded before 0.6.4: it records no results to follow"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), older), "finding")
+    assert got["result"] == "ok"
+    # a record indexed before 0.6.4, returned by a later query, is still older
+    rec = _art("BROKEN", "recorded-before-0.6.4", audit_id=aid)
+    rec["provenance_break"]["detail"] = (
+        "record o1 (opensearch-tester-20261003-004) was indexed before 0.6.4 and "
+        "carries no provenance"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), rec), "finding")
+    assert got["result"] == "ok"
+
+
+def test_an_old_query_beside_a_lookup_signs_ok_naming_both(tmp_path):
+    item = _arts(_art("BROKEN", "recorded-before-0.6.4"), _art("BROKEN", "reference"))
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 1 (sift-analyst1-009) (recorded before 0.6.4), "
+        "artifact 2 (sift-analyst1-009) (reference data)"
+    ]
 
 
 def test_grade_is_ok_when_nothing_is_broken(tmp_path):
