@@ -592,13 +592,6 @@ def _hashing_note(path: str, size: int) -> None:
     )
 
 
-# what each grade that needs a reason means, for its warning
-_GRADE_WARNINGS = (
-    ("BROKEN", "what this finding cites doesn't trace back to registered evidence"),
-    ("CITED-UNVERIFIED", "what this finding quotes isn't in the output it cites"),
-)
-
-
 def _approval_lines(item: dict, checks: dict) -> list[str]:
     """What an approval shows before the passphrase: each root (path, SHA-256,
     label), the grade with its reason when it isn't FULL, and each failed
@@ -618,17 +611,13 @@ def _approval_lines(item: dict, checks: dict) -> list[str]:
         lines.append(
             f"  Provenance: {_safe(provenance_view.grade_label(item, reason=False))}"
         )
-        # the finding's grade, and each artifact grade GRADE failed on: a
-        # BROKEN artifact under a CITED-UNVERIFIED finding warns too
-        graded = {provenance_view.grade(item)[0]} | {
-            i.get("code") for i in checks.get("items", []) if i.get("check") == "GRADE"
-        }
-        for name, says in _GRADE_WARNINGS:
-            if graded & {name, approval_checks.NEEDS_REASON[name]}:
-                lines.append(
-                    f"  {_YELLOW}WARNING: {name} provenance: {says} (reasons below). "
-                    f"To approve it anyway, type why when asked.{_RESET}"
-                )
+        # each grade GRADE failed on, so the warning says a reason is asked
+        # exactly when one is
+        for name in decide.grades_failed(checks):
+            lines.append(
+                f"  {_YELLOW}WARNING: {name} provenance: {decide.GRADE_MEANS[name]} "
+                f"(reasons below). To approve it anyway, type why when asked.{_RESET}"
+            )
         for n, a in enumerate(arts if item.get("provenance_schema") == 2 else [], 1):
             label, why = provenance_view.grade(item, a)
             if label != "FULL" or why:
