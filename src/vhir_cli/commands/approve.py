@@ -167,7 +167,7 @@ def cmd_approve(args, identity: dict) -> None:
         )
 
 
-_STATUS_AFTER = {"approve": "APPROVED", "reject": "REJECTED"}
+_STATUS_AFTER = decide.STATUS_AFTER
 
 
 def _preflight(identity: dict, config_path: Path, case_dir: Path) -> bool:
@@ -1504,6 +1504,9 @@ def _review_mode(
     now = datetime.now(timezone.utc).isoformat()
     direct: list[decide.Decision] = []
     todo_entries: list[dict] = []
+    moot_entries: list[dict] = []  # already decided: removed, never signed
+    lists = {"finding": findings, "timeline": timeline, "ioc": iocs}
+    signed_by = decide.signers(case_dir, selected, lists)  # verify runs only if needed
     skipped: list[tuple[str, str]] = []
     trail = approval_checks.PlanTrail(case_dir, [
         (x, decide.item_type(x["id"])) for e in selected if (x := item_by_id.get(e.get("id", "")))])  # fmt: skip
@@ -1516,6 +1519,13 @@ def _review_mode(
         item = item_by_id.get(item_id)
         if item is None:
             skipped.append((item_id, "not found"))
+            continue
+        why = decide.moot(entry, item, signed_by.get(item_id, ""))
+        if why:
+            moot_entries.append(entry)
+            print(
+                f"  {_one_line(item_id)}: {_one_line(why)}; will be removed from pending reviews"
+            )
             continue
         given = next((f for f in ("rejection_reason", "reason") if entry.get(f)), None)
         if action == "edit" and given:  # only a reject line signs a reason
@@ -1589,7 +1599,7 @@ def _review_mode(
 
     def finish(lists=None, signed=()) -> None:
         """Inside the commit's lock span: the TODOs, then remove exactly the
-        entries signed or turned into TODOs from the current file. Your own
+        entries signed, turned into TODOs or already decided from the current file. Your own
         entries whose decision was discarded stay, marked to review again;
         another examiner's entry is never touched unless it was signed."""
         if todo_entries:
@@ -1601,7 +1611,11 @@ def _review_mode(
                 for e in todo_entries
             ], identity)  # fmt: skip
         signed_ids = {id(d) for d in signed}
-        done = [d.delta_entry for d in direct if id(d) in signed_ids] + todo_entries
+        done = (
+            [d.delta_entry for d in direct if id(d) in signed_ids]
+            + todo_entries
+            + moot_entries
+        )
         again = [
             d.delta_entry for d in direct
             if id(d) not in signed_ids and d.delta_entry.get("staged_by") == examiner
@@ -1623,7 +1637,7 @@ def _review_mode(
         decide._write_delta(delta_path, current)
 
     if not direct:
-        if todo_entries:
+        if todo_entries or moot_entries:
             with ledger.case_lock(case_id_of(case_dir)):
                 finish()
         print("Nothing to sign.")
