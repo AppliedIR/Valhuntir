@@ -60,6 +60,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#forensic-mcp).
 - A finding with no evidence trail (no recognised audit ID and no supporting command) is refused.
 - Each cited artifact must name its source, extraction, content and audit ID, and the audit ID must exist in the case's audit trail; otherwise the whole call is refused.
 - Each finding gets a provenance grade from its artifacts: FULL, DECLARED, AMBIGUOUS, BROKEN or CITED-UNVERIFIED.
+- For each artifact that isn't FULL, the reply gives its grade, reason and break: where the chain stops (the file, record or step) and the fix, cut to one line each (`get_findings` has them whole), plus a repair line: a staged finding is never recorded again to change its grade. The Portal and `vhir review` show the same, the fix as what the AI was told; reports show only where the chain stops.
 - `findings.json`, `timeline.json` and `iocs.json` are written atomically and left read-only (mode 0444) between writes.
 - Writers hold the case lock from load to save, so an approval signed meanwhile isn't overwritten; if the lock can't be taken, nothing is recorded.
 - Approval and status fields sent by the caller are stripped; only allow-listed fields are kept.

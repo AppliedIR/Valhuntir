@@ -549,3 +549,32 @@ def test_each_candidate_of_an_ambiguous_artifact_is_listed_by_the_fields_it_has(
         f"candidate: sift-steve-043 entry={E16} path=/mnt/case/disk image={IMG['path']}\n"
         in text + "\n"
     )
+
+
+def test_a_broken_artifact_names_where_its_chain_stops_and_what_the_ai_was_told():
+    """The stored detail when the reason doesn't already say it, and the stored
+    fix, each on one line; a FULL artifact shows neither."""
+    f = json.loads(json.dumps(BY_ID["F-steve-004"]))
+    f["artifacts"][0]["provenance_break"] = {
+        "kind": "no-recorded-origin",
+        "detail": "/x/copy\x1b[2J.txt (SHA-256 ab) has no recorded origin",
+        "fix": "re-make it with run_command",
+    }
+    lines = finding_lines(f)
+    assert (
+        "        where the chain stops: /x/copy?[2J.txt (SHA-256 ab) has no recorded origin"
+        in lines
+    )
+    assert "        what the AI was told: re-make it with run_command" in lines
+    # a report, a deliverable, says where the chain stops but not the AI's advice
+    report = finding_lines(f, advice=False)
+    assert any("where the chain stops: /x/copy" in x for x in report)
+    assert not any("what the AI was told" in x for x in report)
+    block = "\n".join(provenance_block({"findings": [f]}))
+    assert "where the chain stops" in block and "what the AI was told" not in block
+    f["artifacts"][0]["provenance_break"]["detail"] = f["artifacts"][0][
+        "provenance_reason"
+    ]
+    assert not any("where the chain stops" in x for x in finding_lines(f))
+    full = "\n".join(finding_lines(BY_ID["F-steve-001"]))
+    assert "where the chain stops" not in full and "what the AI was told" not in full
