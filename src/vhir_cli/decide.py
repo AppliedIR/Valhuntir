@@ -35,7 +35,6 @@ from vhir_cli import (
     credentials,
     keys,
     ledger,
-    provenance_view,
     signer,
 )
 from vhir_cli.case_io import (
@@ -229,22 +228,45 @@ def confirm_plan(
         print(broken)
 
 
+# what each stored grade that needs a reason at approval means (the GRADE
+# check), for its warnings; codes as approval_checks.NEEDS_REASON names them
+GRADE_MEANS = {
+    "BROKEN": "what this finding cites doesn't trace back to registered evidence",
+    "CITED-UNVERIFIED": "what this finding quotes isn't in the output it cites",
+}
+_GRADE_CODES = {"GRADE_BROKEN": "BROKEN", "GRADE_CITED_UNVERIFIED": "CITED-UNVERIFIED"}
+# the same, said of several findings
+_GRADE_MEAN = {
+    "BROKEN": "what they cite doesn't trace back to registered evidence",
+    "CITED-UNVERIFIED": "what they quote isn't in the output they cite",
+}
+
+
+def grades_failed(checks: dict | None) -> list[str]:
+    """The grades a GRADE check failed on, in GRADE_MEANS order."""
+    codes = {
+        i.get("code")
+        for i in (checks or {}).get("items", [])
+        if i.get("check") == "GRADE" and i.get("status") == "failed"
+    }
+    return [g for c, g in _GRADE_CODES.items() if c in codes]
+
+
 def broken_line(decisions: list[Decision]) -> str:
-    """A warning naming the findings to be approved whose provenance is
-    BROKEN, or "" when there are none. Approval is not refused: the examiner
-    decides, but signs knowing the chain doesn't trace."""
-    ids = [
-        one_line(d.id)
-        for d in decisions
-        if d.decision == "approve"
-        and "title" in d.item
-        and provenance_view.grade(d.item)[0] == "BROKEN"
-    ]
-    if not ids:
-        return ""
-    return (
-        f"WARNING: {len(ids)} finding(s) to be approved have BROKEN provenance "
-        f"(what they cite doesn't trace back to registered evidence): {', '.join(ids)}"
+    """A warning for each grade that needs a reason, naming the approvals
+    whose GRADE check failed on it, or "" when there are none. Each was
+    approved with the reason typed for it; an approval with no reason stays
+    DRAFT and isn't here."""
+    named: dict[str, list[str]] = {g: [] for g in GRADE_MEANS}
+    for d in decisions:
+        if d.decision == "approve":
+            for g in grades_failed(d.checks):
+                named[g].append(one_line(d.id))
+    return "\n".join(
+        f"WARNING: {len(ids)} finding(s) to be approved have {g} provenance "
+        f"({_GRADE_MEAN[g]}), approved with the reason typed: {', '.join(ids)}"
+        for g, ids in named.items()
+        if ids
     )
 
 

@@ -261,7 +261,7 @@ def test_a_new_approval_line_is_v4_view_2_and_carries_its_checks(
     assert (o["v"], o["view"]) == (4, 2)
     assert o["checks"]["result"] == "ok" and "approval_override_reason" not in o
     assert [(i["check"], i["status"]) for i in o["checks"]["items"]] == [
-        ("ENTRY", "ok"), ("ENTRY", "ok"), ("ROOT", "ok"),
+        ("ENTRY", "ok"), ("ENTRY", "ok"), ("GRADE", "ok"), ("ROOT", "ok"),
     ]  # fmt: skip
 
 
@@ -857,8 +857,9 @@ def _grade(case, grade: str) -> dict:
     return f
 
 
-GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "BROKEN", "CITED-UNVERIFIED",
-          "IMPORTED", "legacy"]  # fmt: skip
+# Approved with no prompt; BROKEN and CITED-UNVERIFIED need a typed reason
+# (the GRADE check)
+GRADES = ["FULL", "DECLARED", "AMBIGUOUS", "IMPORTED", "legacy"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -892,6 +893,236 @@ def test_each_grade_on_each_path_is_shown_then_approved_without_an_override(
     reason = (f["artifacts"] or [{}])[0].get("provenance_reason")
     if grade not in ("FULL", "IMPORTED", "legacy"):
         assert reason in before
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_broken_finding_stays_draft_on_each_path_without_a_reason(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "BROKEN")
+    for typed in (None, ""):
+        before, out = run(route, case, capsys, monkeypatch, reason=typed)
+        assert status(case) == "DRAFT"
+        assert "Provenance: BROKEN" in before or "Provenance: BROKEN" in out
+        assert (
+            "Check failed: GRADE_BROKEN artifact 1 (sift-analyst1-002): "
+            "no recorded origin: made outside recorded tools" in out
+        )
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_broken_finding_is_approved_on_each_path_with_a_signed_reason(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "BROKEN")
+    run(route, case, capsys, monkeypatch, reason="examiner saw the file made")
+    o = last_line()
+    assert status(case) == "APPROVED"
+    assert o["approval_override_reason"] == "examiner saw the file made"
+    assert o["checks"]["result"] == "failed"
+    assert approval_checks.failed_codes(o["checks"]) == ["GRADE_BROKEN"]
+
+
+def _arts(*arts: dict) -> dict:
+    """A chain-graded finding with these artifacts and no links to check."""
+    return {"id": FID, "title": "t", "provenance_schema": 2,
+            "provenance_grade": "BROKEN", "artifacts": list(arts)}  # fmt: skip
+
+
+def _art(grade: str, kind: str | None = None, **more) -> dict:
+    a = {"audit_id": "sift-analyst1-009", "provenance_grade": grade,
+         "provenance_reason": f"{grade.lower()} reason", **more}  # fmt: skip
+    if kind:
+        a["provenance_break"] = {"kind": kind}
+    return a
+
+
+def _grade_items(tmp_path, item: dict) -> list[dict]:
+    checks = approval_checks.check_item(tmp_path, item, "finding")
+    return [i for i in checks["items"] if i["check"] == "GRADE"]
+
+
+def test_grade_fails_each_broken_artifact_with_its_reason_not_its_fix(tmp_path):
+    brk = _art("BROKEN", "no-recorded-origin")
+    brk["provenance_break"]["fix"] = "log it with log_external_action"
+    got = _grade_items(tmp_path, _arts(_art("FULL"), brk))
+    assert got == [{
+        "check": "GRADE", "status": "failed", "code": "GRADE_BROKEN",
+        "subject": "artifact 2 (sift-analyst1-009)", "detail": "broken reason",
+    }]  # fmt: skip
+
+
+_RUN_ID = "sift-analyst1-20261222-01JFQ2Z8K4M6N8P0R2T4V6X8Y0"
+# What a CITED-UNVERIFIED reason says after the quote it opens with, as
+# sift-common's provenance.py words it, and the words that must be signed
+_SAID = [
+    (f" isn't in {_RUN_ID}'s saved output or its recorded output files, "
+     "as they were recorded", f" isn't in {_RUN_ID}'s saved output"),
+    (f" is in no record {_RUN_ID} returned", f" is in no record {_RUN_ID} returned"),
+    (" isn't followed by a line it opens: quote the lines under it too",
+     " isn't followed by a line it opens"),
+]  # fmt: skip
+
+
+def _signed_detail(tmp_path, why: str) -> str:
+    cu = _art("CITED-UNVERIFIED", provenance_reason=why)
+    (got,) = _grade_items(tmp_path, _arts(cu))
+    return got["detail"]
+
+
+@pytest.mark.parametrize("said, kept", _SAID)
+@pytest.mark.parametrize(
+    "note", ["", "; output too large to check (/" + "p" * 300 + ")"]
+)
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "x" * 173,
+        "x" * 60000,
+        "it's " * 100,
+        'say "it\'s" ' * 100,
+        "C:\\Temp\\" * 100,
+        "it isn't in the log' " * 50,
+    ],
+)
+def test_grade_signs_what_a_reason_says_of_its_long_quote(
+    tmp_path, quote, note, said, kept
+):
+    """The quote is shortened, not what the reason says about it, also when a
+    note on an unread file follows."""
+    got = _signed_detail(tmp_path, repr(quote) + said + note)
+    assert len(got) <= approval_checks.DETAIL_MAX
+    assert got[:20] == repr(quote)[:20]
+    assert kept in got
+    if not note:
+        assert got.endswith(said)
+
+
+def test_grade_signs_a_short_reason_whole(tmp_path):
+    why = repr("x" * 120) + _SAID[0][0]
+    assert len(why) <= approval_checks.DETAIL_MAX
+    assert _signed_detail(tmp_path, why) == why
+
+
+@pytest.mark.parametrize(
+    "why", ["y" * 60000 + " the end", "'" + "y" * 60000 + " the end"]
+)
+def test_grade_cuts_a_long_reason_with_no_whole_quote_keeping_its_end(tmp_path, why):
+    got = _signed_detail(tmp_path, why)
+    assert len(got) == approval_checks.DETAIL_MAX
+    assert " ... " in got and got.endswith("y the end")
+
+
+def test_grade_signs_at_most_id_max_of_an_audit_id(tmp_path):
+    long_id = "sift-" + "a" * 60000
+    brk = _art("BROKEN", "no-entry", audit_id=long_id)
+    (got,) = _grade_items(tmp_path, _arts(brk))
+    assert len(got["subject"]) == len("artifact 1 ()") + approval_checks.ID_MAX
+    ok = _arts(_art("FULL"), _art("BROKEN", "reference", audit_id=long_id))
+    (got,) = _grade_items(tmp_path, ok)
+    assert len(got["detail"]) < 300 and got["detail"].endswith("(reference data)")
+
+
+def test_a_search_refused_from_0_6_4_on_stored_as_older_needs_a_reason(tmp_path):
+    """Before the refused-search fix, a query with no results recorded was
+    stored as recorded before 0.6.4 whatever its age. Its own audit id ends in
+    no counter, so it is BROKEN: it fails, and isn't signed as older."""
+    aid = "opensearch-tester-20261010-01m4jqrv8a3pvvm7vnfq1t2g0c"
+    refused = _art("BROKEN", "recorded-before-0.6.4", audit_id=aid)
+    refused["provenance_break"]["detail"] = (
+        f"{aid} was recorded before 0.6.4: it records no results to follow"
+    )
+    refused["provenance_reason"] = (
+        f"recorded before 0.6.4: {aid} records no results to follow"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), refused), "finding")
+    assert approval_checks.failed_codes(got) == ["GRADE_BROKEN"]
+    (failed,) = approval_checks.failed_items(got)
+    assert failed["detail"] == (
+        f"{aid} records no results to follow (stored as recorded before 0.6.4, "
+        "but its audit id is from a later release)"
+    )
+    older = _art("BROKEN", "recorded-before-0.6.4")  # sift-analyst1-009: a counter
+    older["provenance_break"]["detail"] = (
+        "sift-analyst1-009 was recorded before 0.6.4: it records no results to follow"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), older), "finding")
+    assert got["result"] == "ok"
+    assert [i["detail"] for i in got["items"] if i["check"] == "GRADE"] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (recorded before 0.6.4)"
+    ]
+    # a record indexed before 0.6.4, returned by a later query, is still older
+    rec = _art("BROKEN", "recorded-before-0.6.4", audit_id=aid)
+    rec["provenance_break"]["detail"] = (
+        "record o1 (opensearch-tester-20261003-004) was indexed before 0.6.4 and "
+        "carries no provenance"
+    )
+    got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), rec), "finding")
+    assert got["result"] == "ok"
+
+
+def test_an_old_query_beside_a_lookup_signs_ok_naming_both(tmp_path):
+    item = _arts(_art("BROKEN", "recorded-before-0.6.4"), _art("BROKEN", "reference"))
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 1 (sift-analyst1-009) (recorded before 0.6.4), "
+        "artifact 2 (sift-analyst1-009) (reference data)"
+    ]
+
+
+def test_grade_is_ok_when_nothing_is_broken(tmp_path):
+    for grade in ("FULL", "DECLARED", "AMBIGUOUS"):
+        got = _grade_items(tmp_path, _arts(_art(grade)))
+        assert [(i["status"], i["subject"], i["detail"]) for i in got] == [
+            ("ok", "finding", "no evidence artifact graded BROKEN or CITED-UNVERIFIED")
+        ]
+    got = approval_checks.check_item(tmp_path, _arts(), "finding")
+    assert got["result"] == "ok"
+
+
+def test_grade_leaves_out_broken_reference_data_beside_evidence(tmp_path):
+    item = _arts(_art("FULL"), _art("BROKEN", "reference"), _art("FULL", "reference"))
+    assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (reference data)"
+    ]
+    only = _arts(_art("BROKEN", "reference"))
+    assert approval_checks.failed_codes(
+        approval_checks.check_item(tmp_path, only, "finding")
+    ) == ["GRADE_BROKEN"]
+
+
+def test_grade_passes_a_query_logged_before_0_6_4_and_says_so(tmp_path):
+    item = _arts(_art("FULL"), _art("BROKEN", "recorded-before-0.6.4"))
+    assert approval_checks.check_item(tmp_path, item, "finding")["result"] == "ok"
+    assert [i["detail"] for i in _grade_items(tmp_path, item)] == [
+        "no evidence artifact graded BROKEN or CITED-UNVERIFIED; not counted: "
+        "artifact 2 (sift-analyst1-009) (recorded before 0.6.4)"
+    ]
+
+
+def test_grade_finds_a_broken_artifact_under_a_worse_finding_grade(tmp_path):
+    item = _arts(_art("CITED-UNVERIFIED"), _art("BROKEN", "no-recorded-origin"))
+    item["provenance_grade"] = "CITED-UNVERIFIED"  # as finding_grade stores it
+    once = approval_checks.check_item(tmp_path, item, "finding")
+    assert approval_checks.failed_codes(once) == [
+        "GRADE_CITED_UNVERIFIED", "GRADE_BROKEN"
+    ]  # fmt: skip
+    again = approval_checks.check_item(tmp_path, item, "finding")
+    assert approval_checks.failed_sha256(once) == approval_checks.failed_sha256(again)
+
+
+def test_grade_doesn_t_apply_to_imports_timeline_events_or_legacy(tmp_path):
+    imported = _arts(_art("BROKEN", "no-recorded-origin"))
+    imported["imported_from"] = {"case_id": "INC-OTHER"}
+    legacy = _arts(_art("BROKEN", "no-recorded-origin"))
+    del legacy["provenance_schema"]
+    for item, kind in ((imported, "finding"), (legacy, "finding"),
+                       (_arts(_art("BROKEN")), "timeline")):  # fmt: skip
+        got = approval_checks.check_item(tmp_path, item, kind)
+        assert got["result"] == "not-applicable" and got["items"] == []
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -1422,3 +1653,18 @@ def test_the_withdrawal_count_doesnt_wait_on_a_held_fifo(case, held, which):
     )
     held(path, b'{"tool": "record_finding"}\n')
     assert _within(lambda: load_withdrawals(case)) == ("ok", [])
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_cited_unverified_finding_needs_a_reason_on_each_path(
+    case, capsys, monkeypatch, route
+):
+    _grade(case, "CITED-UNVERIFIED")
+    _, out = run(route, case, capsys, monkeypatch, reason="")
+    assert status(case) == "DRAFT"
+    assert "Check failed: GRADE_CITED_UNVERIFIED artifact 1" in out
+    run(route, case, capsys, monkeypatch, reason="the quote is in the tool's file")
+    o = last_line()
+    assert status(case) == "APPROVED"
+    assert approval_checks.failed_codes(o["checks"]) == ["GRADE_CITED_UNVERIFIED"]
+    assert o["approval_override_reason"] == "the quote is in the tool's file"

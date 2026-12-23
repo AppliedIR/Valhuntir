@@ -9,6 +9,7 @@ the same rules in its own script."""
 from __future__ import annotations
 
 import json
+import re
 
 from vhir_cli.display import one_line
 
@@ -16,6 +17,10 @@ LEGACY = "recorded before 0.6.4"
 # A query logged before 0.6.4 records no results to follow: stored BROKEN
 # with this break kind, and shown as LEGACY, never as BROKEN
 _BEFORE_064 = "recorded-before-0.6.4"
+# what a search refused from 0.6.4 on, stored as older, says instead
+NOT_OLDER = f" (stored as {LEGACY}, but its audit id is from a later release)"
+# an audit id from before 0.6.4 ends in a counter; later ones don't
+_COUNTER_ID = re.compile(r"-[0-9]{3,}\Z")
 
 
 def _s(value) -> str:
@@ -67,8 +72,20 @@ def imported_text(imported: dict) -> str:
 
 
 def _before_064(art: dict) -> bool:
+    """Stored as recorded before 0.6.4, and truly so. A query that records no
+    results was once stored this way whatever its age, so a search refused
+    from 0.6.4 on (its own audit id ends in no counter) is not."""
     brk = art.get("provenance_break")
-    return isinstance(brk, dict) and brk.get("kind") == _BEFORE_064
+    if not isinstance(brk, dict) or brk.get("kind") != _BEFORE_064:
+        return False
+    aid = str(art.get("audit_id") or "")
+    query_form = str(brk.get("detail") or "").startswith(f"{aid} was {LEGACY}")
+    return not (query_form and not _COUNTER_ID.search(aid))
+
+
+def _kind(art: dict) -> str:
+    brk = art.get("provenance_break")
+    return str(brk.get("kind") or "") if isinstance(brk, dict) else ""
 
 
 def roots_of(artifact: dict) -> list[dict]:
@@ -96,10 +113,15 @@ def grade(finding: dict, art: dict | None = None) -> tuple[str, str]:
         why = str(art.get("provenance_reason") or "")
         if _before_064(art):
             return LEGACY, why.removeprefix(LEGACY + ": ")
+        if _kind(art) == _BEFORE_064:  # stored as older, but it isn't
+            why = why.removeprefix(LEGACY + ": ") + NOT_OLDER
         return str(art.get("provenance_grade") or "?"), why
     arts = _artifacts(finding)
     stored = str(finding.get("provenance_grade") or "?")
-    broken = [a for a in arts if a.get("provenance_grade") == "BROKEN"]
+    # evidence as the finding's grade picks it: reference data left out
+    # unless the finding cites nothing else
+    evidence = [a for a in arts if _kind(a) != "reference"] or arts
+    broken = [a for a in evidence if a.get("provenance_grade") == "BROKEN"]
     if stored == "BROKEN" and broken and all(_before_064(a) for a in broken):
         stored = LEGACY
     reasons = list(dict.fromkeys(grade(finding, a)[1] for a in arts))
