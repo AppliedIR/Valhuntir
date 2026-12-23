@@ -115,6 +115,10 @@ class Held(tuple):
         return self[1]
 
 
+# The status each decision gives its item.
+STATUS_AFTER = {"approve": "APPROVED", "reject": "REJECTED"}
+
+
 def item_type(item_id: str) -> str:
     return case_io.id_kind(item_id)  # one rule, which import_bundle also enforces
 
@@ -284,12 +288,10 @@ def read_delta(path: Path) -> dict | None:
     that doesn't read as an object with a list of items is set aside as
     `.corrupt-<UTC>`, unchanged, and reported; it is never overwritten."""
     try:
-        text = path.read_text()
+        data = json.loads(path.read_text())
     except FileNotFoundError:
         return None
-    try:
-        data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or too deep
         data = None
     if isinstance(data, dict) and isinstance(data.get("items", []), list):
         return data
@@ -533,6 +535,117 @@ def _find(lists: dict[str, list[dict]], kind: str, item_id: str) -> dict | None:
     )
 
 
+def _duplicate(entry: dict, item: dict | None) -> str:
+    """The status a staged entry would give, when its item already has it and
+    the entry adds nothing: an approve or reject with no edits and no note, of
+    the item unchanged since it was staged. A reject with another reason (or
+    none) and an approve of an IOC approved only through its findings each
+    still decide something: ""."""
+    after = STATUS_AFTER.get(str(entry.get("action", "")).lower())
+    if item is None or after is None or entry.get("modifications") or entry.get("note"):
+        return ""
+    at_review = entry.get("content_hash_at_review")
+    # its hash covers the mark a direct decision sets: False before, or absent if imported
+    bare = {k: v for k, v in item.items() if k != "manually_reviewed"}
+    as_staged = (item, bare, {**bare, "manually_reviewed": False})
+    if item.get("status") != after or (
+        at_review and at_review not in map(compute_content_hash, as_staged)
+    ):
+        return ""
+    reason = entry.get("rejection_reason") or entry.get("reason") or ""
+    if after == "REJECTED" and reason != (item.get("rejection_reason") or ""):
+        return ""  # another reason, or none, signs a reject line of its own
+    if item_type(str(item.get("id", ""))) == "ioc" and not item.get(
+        "manually_reviewed"
+    ):
+        return ""
+    return after
+
+
+def moot(entry: dict, item: dict | None, signer: str, examiner: str = "") -> str:
+    """Why a staged entry is already decided, else "": it would add nothing
+    (`_duplicate`) and `signer`, who decided the item (`signers`), is the examiner
+    who staged it (`examiner`, who runs the command, when it names none). A status
+    nothing valid backs (changed by hand, or after signing) is never taken as
+    decided: approving again is the repair verify gives. A moot entry is never
+    signed and leaves pending-reviews.json."""
+    after = _duplicate(entry, item)
+    if not after or not signer or signer != (entry.get("staged_by") or examiner):
+        return ""
+    return f"already {after}, signed by {signer}"
+
+
+def signers(
+    case_dir: Path, entries: list, lists: dict[str, list[dict]], **checking
+) -> dict[str, str]:
+    """For each of `entries` that would add nothing: its item's id and who
+    decided it, when verify reads the item's latest line VALID and that line is a
+    direct approve or reject. An approve counts only while the checks that fail
+    now (`checking`: check_item's options) are those it signed a reason for.
+    verify runs only when there is such an entry."""
+    items = {e["id"]: x for e in entries
+             if isinstance(e, dict) and isinstance(e.get("id"), str)
+             and _duplicate(e, x := _find(lists, item_type(e["id"]), e["id"]))}  # fmt: skip
+    if not items:
+        return {}
+    from vhir_cli import approval_checks as ac
+    from vhir_cli.ledger_verify import verify_case
+
+    trail = ac.PlanTrail(case_dir, [(x, item_type(i)) for i, x in items.items()])
+    found = {}
+    for v in verify_case(case_dir).items:
+        direct = v.decision in STATUS_AFTER and not v.source
+        if v.item_id not in items or v.status != "VALID" or not direct:
+            continue
+        try:
+            now = v.decision == "approve" and ac.check_item(
+                case_dir, items[v.item_id], v.item_type, trail=trail, **checking)  # fmt: skip
+        except ac.AuditUnreadable:  # said when it is signed
+            continue
+        signed = (ac.failed_sha256(None), ac.failed_sha256(v.checks))  # with a reason
+        if ac.failed_sha256(now or None) in signed:
+            found[v.item_id] = v.examiner
+    return found
+
+
+def just_decided(signed: list[Decision], examiner: str) -> dict[str, str]:
+    """What `signers` gives for the decisions a commit just signed."""
+    return {d.id: examiner for d in signed
+            if d.decision in STATUS_AFTER and not d.coupled_from}  # fmt: skip
+
+
+def without_moot(
+    entries: list, lists: dict[str, list[dict]], signed_by: dict[str, str], examiner: str
+):  # fmt: skip
+    """`entries` without the moot ones, judged against `lists` with `signed_by`
+    (item id: who decided it) for `examiner`; and the moot entries."""
+    kept, gone = [], []
+    for e in entries:
+        item_id = e.get("id") if isinstance(e, dict) else None
+        named = isinstance(item_id, str)
+        item = _find(lists, item_type(item_id), item_id) if named else None
+        done = item and moot(e, item, signed_by.get(item_id, ""), examiner)
+        (gone if done else kept).append(e)
+    return kept, gone
+
+
+def drop_moot(
+    case_dir: Path, lists: dict[str, list[dict]], signed_by: dict[str, str], examiner: str
+) -> list[str]:  # fmt: skip
+    """With the case lock held: take the moot entries out of pending-reviews.json.
+    A commit passes what it just decided (`just_decided`). Returns their ids."""
+    path = case_dir / "pending-reviews.json"
+    delta = read_delta(path)
+    if not delta or not signed_by:
+        return []
+    items = delta.get("items", [])
+    delta["items"], gone = without_moot(items, lists, signed_by, examiner)
+    if gone:
+        delta["modified_at"] = datetime.now(timezone.utc).isoformat()
+        _write_delta(path, delta)
+    return [e["id"] for e in gone]
+
+
 def _reload(case_dir: Path) -> tuple[dict[str, list[dict]], list[str]]:
     """The case files as they are now, and the names of any that exist but
     don't read as a list (a commit never goes ahead on, or saves over, them).
@@ -621,6 +734,7 @@ def sign_and_commit(
     refs, ref_notes = [], []
     unreadable: list[str] = []
     committed, save_error = False, None
+    cleared, clear_error = [], None
     try:
         with ledger.case_lock(
             case_id,
@@ -667,6 +781,13 @@ def sign_and_commit(
                                reason=d.reason if d.decision == "reject" else "",
                                fresh_approver=d.fresh_approver)  # fmt: skip
                 save_error = _save_twice(case_dir, lists, {d.type for d in every})
+                if save_error is None:
+                    try:  # a staged entry this commit decided as well is done
+                        cleared = drop_moot(
+                            case_dir, lists, just_decided(every, examiner), examiner
+                        )
+                    except OSError as e:  # said below; never undoes the commit
+                        clear_error = e
             if inside_lock is not None and not unreadable and save_error is None:
                 inside_lock(lists, every)  # `every`: exactly the decisions signed
     except SystemExit:
@@ -726,6 +847,13 @@ def sign_and_commit(
             todo_error = e
     for line in discarded:
         print(line, file=sys.stderr)
+    reviewed = {d.id for d in every if d.delta_entry}  # `--review` says its own
+    if [i for i in cleared if i not in reviewed]:
+        print("  Removed from pending reviews, already decided: "
+              + ", ".join(one_line(i) for i in cleared if i not in reviewed))  # fmt: skip
+    if clear_error is not None:
+        print(f"WARNING: pending-reviews.json wasn't updated ({one_line(str(clear_error))}); "
+              "`vhir approve --review` removes what is already decided.", file=sys.stderr)  # fmt: skip
     if every:
         _activity_log(case_dir, identity, every, items, mode)
         _report(case_id, every, head, examiner, public)

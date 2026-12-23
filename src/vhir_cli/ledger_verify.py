@@ -309,6 +309,7 @@ class ItemVerdict:
     view: int = 1
     examiner: str = ""  # who signed the latest line, when it is VALID
     fingerprint: str = ""  # that line's key
+    decision: str = ""  # that line's: approve, reject, edit or reattest
     source: str = ""  # for a cascade line: the finding it was decided through
     checks: dict | None = None  # the approval-time checks its latest approval signed
     approval_override_reason: str = ""  # the examiner's reason, when they failed
@@ -1406,7 +1407,7 @@ def _v3_verdict(
             return ItemVerdict(item_id, kind, "CASCADE_UNSUPPORTED", why, [printed])
         label = f"cascade from {o['coupled_from']}"
     return ItemVerdict(item_id, kind, "VALID", label, examiner=str(o.get("examiner")),
-                       fingerprint=ln.fp)  # fmt: skip
+                       fingerprint=ln.fp, decision=str(o.get("decision")))  # fmt: skip
 
 
 def _cascade_unsupported(
