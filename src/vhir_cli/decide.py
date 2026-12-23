@@ -523,8 +523,10 @@ def _duplicate(entry: dict, item: dict | None) -> str:
     if item is None or after is None or entry.get("modifications") or entry.get("note"):
         return ""
     at_review = entry.get("content_hash_at_review")
+    # a direct decision marks an IOC reviewed by hand, which its hash covers
+    unmarked = {**item, "manually_reviewed": False}
     if item.get("status") != after or (
-        at_review and at_review != compute_content_hash(item)
+        at_review and at_review not in map(compute_content_hash, (item, unmarked))
     ):
         return ""
     reason = entry.get("rejection_reason") or entry.get("reason") or ""

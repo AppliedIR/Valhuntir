@@ -217,6 +217,12 @@ def test_moot_is_only_an_unchanged_plain_decision_its_stager_signed(case):  # no
         decide.moot(i, {**ioc, "manually_reviewed": False}, "steve") == ""
     )  # only by its findings
     assert decide.moot(i, {**ioc, "manually_reviewed": True}, "steve")
+    i["content_hash_at_review"] = compute_content_hash(
+        {**ioc, "status": "DRAFT", "manually_reviewed": False}
+    )
+    assert decide.moot(i, {**ioc, "manually_reviewed": True}, "steve")
+    other = {**ioc, "manually_reviewed": True, "value": "10.0.0.8"}
+    assert decide.moot(i, other, "steve") == ""
 
 
 def _altered(case):  # noqa: F811
