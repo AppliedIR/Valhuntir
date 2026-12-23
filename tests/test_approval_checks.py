@@ -654,6 +654,36 @@ def _folder_root(case, kape: Path) -> None:
     _save(case, f)
 
 
+def test_the_registry_and_a_folder_s_manifest_are_read_once_for_all_roots(
+    case, monkeypatch
+):
+    """Not once a root: a scan of one host has hundreds of them."""
+    kape = case / "evidence" / "kape"
+    (kape / "C").mkdir(parents=True)
+    files = [kape / "C" / f"{n}.evtx" for n in range(5)]
+    for f in files:
+        f.write_bytes(f.name.encode())
+    register_evidence_data(case, str(kape), "analyst1", registered_via="mcp")
+    finding = _finding(case)
+    (art, *_) = finding["artifacts"]
+    art["provenance_roots"] = [
+        {"path": str(f), "sha256": hashlib.sha256(f.name.encode()).hexdigest()}
+        for f in files
+    ]
+    read, real = [], Path.read_text
+    real_bytes = Path.read_bytes
+    monkeypatch.setattr(
+        Path, "read_text", lambda p, *a, **k: read.append(p.name) or real(p, *a, **k)
+    )
+    monkeypatch.setattr(
+        Path, "read_bytes", lambda p: read.append(p.parent.name) or real_bytes(p)
+    )
+    items = approval_checks.check_item(case, finding, "finding")["items"]
+    roots = [i for i in items if i["check"] == "ROOT"]
+    assert len(roots) >= 5 and {i["status"] for i in roots} == {"ok"}
+    assert read.count("evidence.json") == 1 and read.count("evidence-manifests") == 1
+
+
 def test_a_folder_root_is_checked_by_its_manifest(case, capsys, monkeypatch):
     kape = _kape(case)
     _folder_root(case, kape)

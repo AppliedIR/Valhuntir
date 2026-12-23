@@ -987,30 +987,56 @@ def _register_folder(
 
 
 def registered_entry_for(case_dir, path) -> dict | None:
-    """The registry entry `path` is (by real path), or the manifest row of the
-    folder root holding it; None when it isn't registered or isn't in its
-    folder's manifest (added later, or skipped). The file itself is never
-    read, and a manifest changed since registration isn't trusted."""
-    case_dir = Path(case_dir)
-    try:
-        registry = json.loads((case_dir / "evidence.json").read_text())
-    except (OSError, ValueError):
+    """`Registered.entry_for` for one path, the registry read for it."""
+    return Registered(case_dir).entry_for(path)
+
+
+class Registered:
+    """The case's evidence registry, read once for every path looked up in it
+    (an approval looks up each root of a finding, and a scan of one host has
+    hundreds), and each folder's manifest once, when a path is under it."""
+
+    def __init__(self, case_dir):
+        self.case_dir = Path(case_dir)
+        try:
+            registry = json.loads((self.case_dir / "evidence.json").read_text())
+        except (OSError, ValueError):
+            registry = {}
+        entries = registry.get("files") if isinstance(registry, dict) else []
+        self.files: dict[str, dict] = {}
+        self.folders: list[dict] = []
+        for entry in entries or []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                continue
+            if entry.get("kind") == "folder":
+                self.folders.append(entry)
+            else:  # the first registered at a path is its entry
+                self.files.setdefault(entry["path"], entry)
+        self._rows: dict[int, dict[str, dict]] = {}
+
+    def folder(self, real: str) -> dict | None:
+        """The folder root at the real path `real`."""
+        return next((e for e in self.folders if e["path"] == real), None)
+
+    def entry_for(self, path) -> dict | None:
+        """The registry entry `path` is (by real path), or the manifest row of
+        the folder root holding it; None when it isn't registered or isn't in
+        its folder's manifest (added later, or skipped). The file itself is
+        never read, and a manifest changed since registration isn't trusted."""
+        real = os.path.realpath(path)
+        if real in self.files:  # the file itself first, whatever the order
+            return self.files[real]
+        rel = os.path.relpath(real, self.case_dir.resolve())
+        for n, entry in enumerate(self.folders):  # then every folder holding it
+            if real.startswith(entry["path"] + os.sep):  # until one lists it
+                if n not in self._rows:
+                    rows: dict[str, dict] = {}
+                    for r in _manifest_rows(self.case_dir, entry) or []:
+                        rows.setdefault(r.get("path"), r)
+                    self._rows[n] = rows
+                if row := self._rows[n].get(rel):
+                    return row
         return None
-    real = os.path.realpath(path)
-    entries = registry.get("files", []) if isinstance(registry, dict) else []
-    entries = [e for e in entries if isinstance(e, dict)]
-    for entry in entries:  # the file itself first, whatever the order
-        if entry.get("kind") != "folder" and entry.get("path") == real:
-            return entry
-    rel = os.path.relpath(real, case_dir.resolve())
-    for entry in entries:  # then every folder holding it, until one lists it
-        root = entry.get("path", "")
-        if entry.get("kind") == "folder" and real.startswith(root + os.sep):
-            row = next((r for r in _manifest_rows(case_dir, entry) or []
-                        if r.get("path") == rel), None)  # fmt: skip
-            if row:
-                return row
-    return None
 
 
 def _manifest_rows(case_dir: Path, entry: dict) -> list[dict] | None:
