@@ -56,6 +56,7 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#report-mcp).
 
 ## Limits and known gaps
 
+- The `executive` profile includes every approved finding, without its raw evidence quotes. The AI is told to list any finding the briefing doesn't cover, by ID and title; nothing checks that it does.
 - A saved report is still a writable file on the workstation; the raw file and `vhir review --findings --verify` are authoritative.
 - Hashes, paths and other IOC types that aren't network addresses are not defanged, and neither is a name that a finding only mentions.
 - At most 999 versions of one report name.
