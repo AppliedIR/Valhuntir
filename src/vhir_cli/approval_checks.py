@@ -69,6 +69,8 @@ def check_item(
     verified meanwhile) rather than now; ``note(path, size)`` is called
     before a root that size is hashed now. ``trail``: the plan's one read of
     the audit trail (`PlanTrail`), else the trail is read for this item."""
+    from vhir_cli.commands.evidence import Registered
+
     case_dir = Path(case_dir)
     imported = item.get("imported_from")
     if isinstance(imported, dict):
@@ -90,8 +92,9 @@ def check_item(
     for a in artifacts:
         for root in roots_of(a):
             roots[(str(root["path"]), str(root.get("sha256") or ""))] = root
+    registered = Registered(case_dir) if roots else None  # one read for them all
     for key in sorted(roots):
-        found.append(_root(case_dir, roots[key], background, note))
+        found.append(_root(case_dir, roots[key], registered, background, note))
 
     links = _links(artifacts)
     entries = _entries(links)
@@ -232,15 +235,6 @@ def file_sha256(path) -> str:
             os.close(fd)
 
 
-def _registry(case_dir: Path) -> list[dict]:
-    try:
-        registry = json.loads((case_dir / "evidence.json").read_text())
-    except (OSError, ValueError):
-        return []
-    files = registry.get("files") if isinstance(registry, dict) else registry
-    return [e for e in files or [] if isinstance(e, dict)]
-
-
 def _stat_key(st) -> list[int]:
     return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_dev, st.st_ino]
 
@@ -297,24 +291,15 @@ def _hash_later(case_dir: Path, real: str, key: list[int]) -> None:
     threading.Thread(target=run, name="approval-root-hash", daemon=True).start()
 
 
-def _root(case_dir: Path, root: dict, background=False, note=None) -> dict:
-    """ROOT for one root: still registered with the root's hash, and the file
+def _root(case_dir: Path, root: dict, registered, background=False, note=None) -> dict:
+    """ROOT for one root: still registered (`registered`, the case's registry) with the root's hash, and the file
     unchanged. Its registered stat fields, or those of its last full hash
     here, vouch for it when they're equal; else it is hashed in full, once:
     in the background above the inline limit when ``background``. Only a
     hash that differs is a change."""
-    from vhir_cli.commands.evidence import registered_entry_for
-
     path, sha = str(root["path"]), str(root.get("sha256") or "")
     real = os.path.realpath(path)
-    folder = next(
-        (
-            e
-            for e in _registry(case_dir)
-            if e.get("kind") == "folder" and e.get("path") == real
-        ),
-        None,
-    )
+    folder = registered.folder(real)
     if folder is not None:  # a folder root's own path: its manifest's hash
         if folder.get("manifest_sha256") != sha:
             return _failed("ROOT", "ROOT_REREGISTERED", path,
@@ -327,7 +312,7 @@ def _root(case_dir: Path, root: dict, background=False, note=None) -> dict:
             return _failed("ROOT", "ROOT_CHANGED", path, "its manifest changed")
         return _ok("ROOT", path, "manifest unchanged")
 
-    entry = registered_entry_for(case_dir, path)
+    entry = registered.entry_for(path)
     if entry is None:
         return _failed(
             "ROOT", "ROOT_UNREGISTERED", path, "not in the evidence registry"

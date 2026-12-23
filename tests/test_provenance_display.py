@@ -249,6 +249,26 @@ def test_a_reference_link_as_the_resolver_stores_it_starts_at_its_source():
     assert "?" not in line
 
 
+def test_a_search_that_found_nothing_says_what_it_searched():
+    from vhir_cli.provenance_view import link_line
+
+    stored = {"method": "recorded-id", "audit_id": "opensearch-steve-080",
+              "entry_sha256": "e" * 64, "from": {"path": "", "sha256": ""},
+              "to": {"path": "", "sha256": ""},
+              "searched": {"hits": 0, "indices": [{"index": "case-x-a", "records": 5},
+                                                  {"index": "case-x-b", "records": 4}],
+                           "window": {"time_from": "2026-10-01"}}}  # fmt: skip
+    assert link_line(stored) == (
+        "[recorded-id] opensearch-steve-080: searched 2 indices in 2026-10-01 to ..., "
+        "0 results: case-x-a (5 records), case-x-b (4 records)"
+    )
+    stored["searched"]["query"] = "evil.exe"
+    assert (
+        ": searched 2 indices for 'evil.exe' in 2026-10-01 to ..., 0 results"
+        in link_line(stored)
+    )
+
+
 def test_the_mount_route_shows_the_recorded_mount_and_an_examiner_registered_root(
     case, capsys
 ):

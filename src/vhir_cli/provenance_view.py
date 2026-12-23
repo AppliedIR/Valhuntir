@@ -177,6 +177,25 @@ def link_line(link: dict) -> str:
             f"({_s(ref.get('source_version') or 'version not recorded')})"
         )
         return f"{head}: {start} -> {_file(link.get('to'))}"
+    searched = link.get("searched")
+    if isinstance(searched, dict) and isinstance(searched.get("indices"), list):
+        # a query that found nothing: what it searched, traced through its ingests
+        names = [i for i in searched["indices"] if isinstance(i, dict)]
+        said = ", ".join(
+            f"{_s(i.get('index') or '?')} ({_s(i.get('records', '?'))} records)"
+            for i in names
+        )
+        window = (
+            searched.get("window") if isinstance(searched.get("window"), dict) else {}
+        )
+        when = (
+            f" in {_s(window.get('time_from') or '...')} to {_s(window.get('time_to') or '...')}"
+            if window
+            else ""
+        )
+        query = searched.get("query")
+        what = f" for {_s(query)!r}" if isinstance(query, str) else ""
+        return f"{head}: searched {len(names)} indices{what}{when}, 0 results: {said}"
     if _is_record(link):
         doc = link.get("document")
         # a returned record: the query's link names it, not a file; a record
