@@ -171,10 +171,23 @@ INDICATOR = {
 
 @pytest.mark.parametrize("action", INDICATOR)
 @pytest.mark.parametrize("left", [False, True], ids=["at the commit", "a leftover"])
-def test_an_indicator_decided_directly_leaves_the_file(case, capsys, action, left):  # noqa: F811
+@pytest.mark.parametrize(
+    "mark", [{"manually_reviewed": False}, {}], ids=["here", "imported"]
+)
+def test_an_indicator_decided_directly_leaves_the_file(
+    case,  # noqa: F811
+    capsys,
+    action,
+    left,
+    mark,
+):
     """Staged with its hash: the direct decision marks it reviewed by hand, which
-    the hash covers, and that alone doesn't make it another indicator."""
+    the hash covers, and that alone doesn't make it another indicator. An import
+    drops the mark, so an imported one has none when it is staged."""
     how, extra = INDICATOR[action]
+    (ioc,) = json.loads((case / "iocs.json").read_text())
+    ioc.pop("manually_reviewed", None)
+    (case / "iocs.json").write_text(json.dumps([{**ioc, **mark}]))
     entry = _indicator(case, action, **extra)
     _stage(case, *([] if left else [entry]))
     A._approve_specific(case, ["IOC-steve-001"], IDENT, case / "cfg", **how)
