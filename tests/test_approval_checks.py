@@ -1060,6 +1060,14 @@ def test_a_search_refused_from_0_6_4_on_stored_as_older_needs_a_reason(tmp_path)
     )
     got = approval_checks.check_item(tmp_path, _arts(_art("FULL"), rec), "finding")
     assert got["result"] == "ok"
+    # as it is shown, no line under the grade says it is older either
+    from vhir_cli.provenance_view import break_lines
+
+    assert not any("where the chain stops" in x for x in break_lines(refused))
+    old = {**refused, "audit_id": "opensearch-tester-009"}
+    old["provenance_break"] = {**refused["provenance_break"], "detail":
+        "opensearch-tester-009 was recorded before 0.6.4: it records no results"}  # fmt: skip
+    assert any("where the chain stops" in x for x in break_lines(old))
 
 
 def test_an_old_query_beside_a_lookup_signs_ok_naming_both(tmp_path):

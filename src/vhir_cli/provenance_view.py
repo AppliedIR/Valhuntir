@@ -295,7 +295,9 @@ def break_lines(art: dict, advice: bool = True) -> list[str]:
         return []
     detail, fix = _s(brk.get("detail") or ""), _s(brk.get("fix") or "")
     lines = []
-    if detail and detail != _s(art.get("provenance_reason") or ""):
+    # stored as older, but it isn't (`grade` says so): its detail says it again
+    older = _kind(art) == _BEFORE_064 and not _before_064(art)
+    if detail and not older and detail != _s(art.get("provenance_reason") or ""):
         lines.append(f"where the chain stops: {detail}")
     if fix and advice:
         lines.append(f"what the AI was told: {fix}")
