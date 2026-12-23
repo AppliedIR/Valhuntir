@@ -57,6 +57,5 @@ Per-tool detail is in the [MCP reference](../mcp-reference.md#report-mcp).
 ## Limits and known gaps
 
 - A saved report is still a writable file on the workstation; the raw file and `vhir review --findings --verify` are authoritative.
-- The `executive` profile includes the first 5 approved findings only.
 - Hashes, paths and other IOC types that aren't network addresses are not defanged, and neither is a name that a finding only mentions.
 - At most 999 versions of one report name.
