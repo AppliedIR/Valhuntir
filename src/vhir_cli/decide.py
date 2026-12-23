@@ -266,12 +266,10 @@ def read_delta(path: Path) -> dict | None:
     that doesn't read as an object with a list of items is set aside as
     `.corrupt-<UTC>`, unchanged, and reported; it is never overwritten."""
     try:
-        text = path.read_text()
+        data = json.loads(path.read_text())
     except FileNotFoundError:
         return None
-    try:
-        data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or too deep
         data = None
     if isinstance(data, dict) and isinstance(data.get("items", []), list):
         return data

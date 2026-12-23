@@ -165,6 +165,22 @@ def test_an_entry_with_no_name_goes_when_its_decision_is_signed(one):
     assert last_line()["seq"] == 1 and _pending(one.dir) == []
 
 
+@pytest.mark.parametrize(
+    "data",
+    [b'{"items": [{"note": "caf\xe9"}]}', b'{"items": ' + b"[" * 100_000],
+    ids=["not UTF-8", "nested too deep"],
+)
+def test_a_pending_file_that_cant_be_read_never_makes_a_commit_fail(case, capsys, data):  # noqa: F811
+    path = case / "pending-reviews.json"
+    path.write_bytes(data)
+    A._approve_specific(case, ["F-steve-002"], IDENT, case / "cfg")  # no SystemExit
+    assert "it was set aside, unchanged" in capsys.readouterr().err
+    (aside,) = case.glob("pending-reviews.json.corrupt-*")
+    assert aside.read_bytes() == data and not path.exists()
+    assert _signed() == [("F-steve-002", "approve")]
+    assert verify_case(case).exit_code == 0
+
+
 def test_an_entry_whose_id_is_a_list_never_makes_a_commit_fail(case, capsys):  # noqa: F811
     odd = {"id": ["F-steve-002"], "type": "finding", "action": "approve"}
     _stage(case, odd, _entry(case))
