@@ -1506,7 +1506,7 @@ def _review_mode(
     todo_entries: list[dict] = []
     moot_entries: list[dict] = []  # already decided: removed, never signed
     lists = {"finding": findings, "timeline": timeline, "ioc": iocs}
-    signed_by = decide.signers(case_dir, selected, lists)  # verify runs only if needed
+    signed_by = decide.signers(case_dir, selected, lists, note=_hashing_note)
     skipped: list[tuple[str, str]] = []
     trail = approval_checks.PlanTrail(case_dir, [
         (x, decide.item_type(x["id"])) for e in selected if (x := item_by_id.get(e.get("id", "")))])  # fmt: skip
@@ -1520,7 +1520,7 @@ def _review_mode(
         if item is None:
             skipped.append((item_id, "not found"))
             continue
-        why = decide.moot(entry, item, signed_by.get(item_id, ""))
+        why = decide.moot(entry, item, signed_by.get(item_id, ""), examiner)
         if why:
             moot_entries.append(entry)
             print(
@@ -1611,16 +1611,11 @@ def _review_mode(
                 for e in todo_entries
             ], identity)  # fmt: skip
         signed_ids = {id(d) for d in signed}
-        if (
-            moot_entries and lists is None
-        ):  # read the files as they are now, under the lock
-            lists, unreadable = decide._reload(case_dir)
-            lists = None if unreadable else lists
-        now = decide.signers(case_dir, moot_entries, lists) if lists else {}
-        still = [  # judged again as the files and the chain are now: else it stays pending
-            e for e in moot_entries
-            if lists and decide.moot(e, decide._find(lists, decide.item_type(e["id"]), e["id"]), now.get(e["id"], ""))
-        ]  # fmt: skip
+        if moot_entries and lists is None:  # as the files are now, under the lock
+            lists, _ = decide._reload(case_dir)
+        # judged again as the files and the chain are now: else it stays pending
+        now = decide.signers(case_dir, moot_entries, lists, note=_hashing_note)
+        _, still = decide.without_moot(moot_entries, lists, now, examiner)
         done = (
             [d.delta_entry for d in direct if id(d) in signed_ids]
             + todo_entries
