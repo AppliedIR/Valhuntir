@@ -207,14 +207,14 @@ def _update(
             and cmd[3:] == ["rev-parse", "HEAD"]
         ):
             repo = cmd[2]
-            pulled = any(c[2:4] == [repo, "pull"] for c in calls if c[:2] == cmd[:2])
+            pulled = any(c[2:4] == [repo, "merge"] for c in calls if c[:2] == cmd[:2])
             if pulled == (unreadable[1] == "after"):
                 result.returncode, result.stdout = 128, ""
         elif cmd[:2] == ["git", "-C"] and any(cmd[2].endswith(m) for m in moving):
             repo = next(m for m in moving if cmd[2].endswith(m))
             if cmd[3:] == ["rev-parse", "HEAD"]:
                 result.stdout = heads.setdefault(repo, "v1")
-            elif cmd[3:5] == ["pull", "--ff-only"]:
+            elif cmd[3:5] == ["merge", "--ff-only"]:
                 heads[repo] = "v2"
         elif cmd[:3] == ["systemctl", "--user", "restart"]:
             if isinstance(restart_rc, BaseException):
@@ -400,7 +400,7 @@ def test_uv_older_than_0_8_0_is_refused_before_anything_is_pulled(
     box, capsys, uv, refused
 ):
     calls, exited = _update(box, uv=uv)
-    pulled = any("pull" in c for c in calls)
+    pulled = any("merge" in c for c in calls)
     if refused:
         assert exited is not None and exited.code == 1
         err = capsys.readouterr().err

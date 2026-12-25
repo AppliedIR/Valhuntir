@@ -112,68 +112,6 @@ def test_broken_venv_fails(manifest_dir):
             cmd_update(_make_args(), {})
 
 
-def test_check_up_to_date(manifest_dir, capsys):
-    """--check shows up to date when no commits behind."""
-    tmp_path, _ = manifest_dir
-
-    def mock_run(cmd, **kwargs):
-        result = MagicMock()
-        if "fetch" in cmd:
-            result.returncode = 0
-        elif "rev-list" in cmd:
-            result.returncode = 0
-            result.stdout = "0"
-        elif "rev-parse" in cmd:
-            result.returncode = 0
-            result.stdout = "abc1234567890"
-        else:
-            result.returncode = 0
-            result.stdout = ""
-        return result
-
-    with (
-        patch("pathlib.Path.home", return_value=tmp_path),
-        patch("subprocess.run", side_effect=mock_run),
-    ):
-        cmd_update(_make_args(check=True), {})
-
-    out = capsys.readouterr().out
-    assert "up to date" in out
-
-
-def test_check_behind(manifest_dir, capsys):
-    """--check shows commit count when behind."""
-    tmp_path, _ = manifest_dir
-
-    def mock_run(cmd, **kwargs):
-        result = MagicMock()
-        if "fetch" in cmd:
-            result.returncode = 0
-        elif "rev-list" in cmd:
-            result.returncode = 0
-            result.stdout = "3"
-        elif "rev-parse" in cmd and "origin/main" in cmd:
-            result.returncode = 0
-            result.stdout = "new1234567890"
-        elif "rev-parse" in cmd:
-            result.returncode = 0
-            result.stdout = "abc1234567890"
-        else:
-            result.returncode = 0
-            result.stdout = ""
-        return result
-
-    with (
-        patch("pathlib.Path.home", return_value=tmp_path),
-        patch("subprocess.run", side_effect=mock_run),
-    ):
-        cmd_update(_make_args(check=True), {})
-
-    out = capsys.readouterr().out
-    assert "3 commits behind" in out
-    assert "vhir update" in out
-
-
 def test_fetch_failure(manifest_dir, capsys):
     """Fail cleanly when git fetch fails."""
     tmp_path, _ = manifest_dir

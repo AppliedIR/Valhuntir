@@ -42,7 +42,7 @@ def _run(heads, moves, calls):
             result.stdout = "main"
         elif cmd[:2] == ["git", "-C"] and cmd[3:] == ["rev-parse", "HEAD"]:
             result.stdout = heads[Path(cmd[2]).name]
-        elif cmd[:2] == ["git", "-C"] and cmd[3:5] == ["pull", "--ff-only"]:
+        elif cmd[:2] == ["git", "-C"] and cmd[3:5] == ["merge", "--ff-only"]:
             name = Path(cmd[2]).name
             heads[name] = moves.get(name, heads[name])
         return result
@@ -260,7 +260,7 @@ def _record_at_pull(home):
             result.stdout = "main"
         elif cmd[:2] == ["git", "-C"] and cmd[3:] == ["rev-parse", "HEAD"]:
             result.stdout = heads[Path(cmd[2]).name]
-        elif cmd[:2] == ["git", "-C"] and cmd[3:5] == ["pull", "--ff-only"]:
+        elif cmd[:2] == ["git", "-C"] and cmd[3:5] == ["merge", "--ff-only"]:
             seen.setdefault(
                 "at_pull", json.loads(rec.read_text()) if rec.exists() else None
             )

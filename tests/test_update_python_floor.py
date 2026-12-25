@@ -181,7 +181,7 @@ def _tree(root):
 
 
 def _changed_nothing(box, calls, venv_before):
-    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+    assert not _git(calls, "fetch") and not _git(calls, "merge"), calls
     assert not [c for c in calls if c[:3] == ["uv", "self", "update"]], calls
     assert not [c for c in calls if c[:2] == ["uv", "pip"]], calls
     assert not (box.home / ".vhir" / "update-state.json").exists()
@@ -517,7 +517,7 @@ def test_a_final_3_11_or_later_venv_goes_on_to_the_fetch_and_the_pull(
     calls, exited = _update(box, manifest=_install(box))
     err = capsys.readouterr().err
     assert exited is None, err
-    assert _git(calls, "fetch") and _git(calls, "pull"), calls
+    assert _git(calls, "fetch") and _git(calls, "merge"), calls
     assert "setup-sift.sh" not in err, err
 
 
@@ -531,7 +531,7 @@ def test_a_venv_on_3_13_or_later_is_kept_with_setup_sift_s_untested_line(
     calls, exited = _update(box, manifest=_install(box))
     out = capsys.readouterr()
     assert exited is None, out.err
-    assert _git(calls, "fetch") and _git(calls, "pull"), calls
+    assert _git(calls, "fetch") and _git(calls, "merge"), calls
     line = UNTESTED.format(f"{py[0][0]}.{py[0][1]}")
     if py[0][:2] >= (3, 13):
         assert out.err.count(line) == 1 and line not in out.out, out
@@ -631,7 +631,7 @@ def test_a_held_lock_stops_update_mid_rebuild_with_the_lock_text(
     assert _lock_held(box, *ALICE) in err and CORRUPTED not in err, err
     assert asked == [] and not (box.home / "venv").exists()
     assert _tree(old) == before
-    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+    assert not _git(calls, "fetch") and not _git(calls, "merge"), calls
 
 
 def test_a_venv_with_no_python_stops_update_after_taking_the_lock(
@@ -649,7 +649,7 @@ def test_a_venv_with_no_python_stops_update_after_taking_the_lock(
     assert NO_PYTHON.format(rerun) in err, err
     # held by this process until teardown: taken before the venv was checked
     assert _held_elsewhere(box.home / ".vhir" / "install.lock")
-    assert not _git(calls, "fetch") and not _git(calls, "pull"), calls
+    assert not _git(calls, "fetch") and not _git(calls, "merge"), calls
 
 
 def test_update_holds_the_install_lock_for_its_whole_run(box, capsys):

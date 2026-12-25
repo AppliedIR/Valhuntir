@@ -577,7 +577,7 @@ vhir config --show                         # Show current configuration
 #### update
 
 ```
-vhir update                       # Pull latest, reinstall, redeploy, restart
+vhir update                       # Move to the latest release, reinstall, redeploy, restart
 vhir update --check               # Check for updates without applying
 vhir update --no-restart          # Skip gateway restart after update
 vhir update --cpu                 # Install CPU PyTorch for knowledge search (~0.7 GB)
@@ -688,7 +688,7 @@ All thresholds clamp to a sane lower bound (operator typo of `0` won't disable s
 ### Valhuntir
 
 ```
-vhir update              # Pull latest code, reinstall packages, redeploy controls, restart gateway
+vhir update              # Move to the latest release, reinstall packages, redeploy controls, restart gateway
 vhir update --check      # Check for updates without applying
 vhir update --no-restart # Update without restarting the gateway
 ```

@@ -394,7 +394,7 @@ class Run:
             return _result(kw, 0, self.head[repo] + "\n")
         if sub == ["symbolic-ref", "--short", "HEAD"]:
             return _result(kw, 0, k["branch"].get(repo, "main") + "\n")
-        if sub == ["pull", "--ff-only"]:
+        if sub[:2] == ["merge", "--ff-only"]:
             how = k["pulls"].get(repo, "ok")
             if repo in k["moves"] or how.endswith("-moved"):
                 self.head[repo] = new
@@ -825,7 +825,7 @@ STOPS = {
     "uv_missing": (dict(uv_missing=True), "uv not found. Re-run: "),
     "fetch_failed": (dict(fetch_fail={"sift-mcp"}), "git fetch failed for sift-mcp"),
     "wrong_branch": (dict(branch={"sift-mcp": "dev"}), "checkout main"),
-    "pull_fail": (dict(pulls={"sift-mcp": "fail"}), "Failed to pull sift-mcp"),
+    "pull_fail": (dict(pulls={"sift-mcp": "fail"}), "Failed to update sift-mcp"),
     "pull_timeout": (dict(pulls={"sift-mcp": "timeout"}), "timed out after 60 seconds"),
     "uv_floor": (dict(uv="uv 0.5.0"), "Update it: uv self update"),
     "install_fail": (dict(install_rc=1), "finish with: vhir update"),
@@ -959,7 +959,7 @@ def test_with_no_terminal_a_start_and_an_end_block_print(u):
         assert any(NOTERM1 in line for line in b), b
         assert any(NOTERM2 in line for line in b), b
     first_open = r.index_of(lambda line: line.strip() == OPEN)
-    first_step2 = r.index_of(lambda line: ": up to date (" in line)
+    first_step2 = r.index_of(lambda line: " is available (" in line)
     assert first_open is not None and first_step2 is not None
     assert first_open < first_step2
 
@@ -1000,7 +1000,9 @@ def test_a_later_repo_that_fails_to_pull_says_whether_code_changed(
     assert not r.traceback()
     if which == "none":
         assert not any("finish with: vhir update" in line for line in r.lines())
-        marker = "Pulling vhir timed out" if how == "timeout" else "Failed to pull vhir"
+        marker = (
+            "Updating vhir timed out" if how == "timeout" else "Failed to update vhir"
+        )
         assert r.in_last(marker), r.last_block()
     else:
         assert r.in_last("finish with: vhir update"), r.last_block()

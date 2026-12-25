@@ -242,3 +242,29 @@ def gateway_health(monkeypatch):
     health_stand_in.CURRENT.append(h)
     yield h
     health_stand_in.CURRENT.remove(h)
+
+
+def fake_plan(repos, installed):
+    """Every repo is behind release 9.9.9, or none is when a stubbed git says so.
+
+    For the update tests that stub git: which commits a release has, and what
+    refuses it, is test_release.py's, with real repos.
+    """
+    from vhir_cli import release
+    from vhir_cli.commands import update
+
+    steps = [
+        release.Step(name, path, update._git_head(path), "f" * 40, "behind")
+        for name, path in repos
+        if path.is_dir()
+    ]
+    commits = dict.fromkeys(release.REPOS, "f" * 40)
+    return release.Plan(release.Release("9.9.9", "0.6.0", commits), steps)
+
+
+@pytest.fixture(autouse=True)
+def _a_newer_release(request, monkeypatch):
+    if request.module.__name__.rpartition(".")[2].startswith("test_release"):
+        return
+    monkeypatch.setattr("vhir_cli.release.plan", fake_plan)
+    monkeypatch.setattr("vhir_cli.release.local_changes", lambda steps: {})
