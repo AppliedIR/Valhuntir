@@ -1,7 +1,7 @@
 """Update Valhuntir installation on a SIFT workstation.
 
-Pulls latest code, reinstalls packages, redeploys forensic controls,
-and restarts the gateway. Runs on SIFT workstations only.
+Moves every repo to the latest release (vhir_cli.release), reinstalls packages,
+redeploys forensic controls, and restarts the gateway. Runs on SIFT workstations only.
 
 Remote clients that joined via 'vhir join' are not updated by this
 command — they would need to re-run their client setup script.
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-from vhir_cli import human_steps
+from vhir_cli import __version__, human_steps, release
 
 # Install order matches setup-sift.sh dependency chain.
 # vhir-cli must come before case-mcp/report-mcp.
@@ -1342,30 +1342,19 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
         if result.returncode != 0:
             _stop(f"git fetch failed for {name}: {result.stderr.strip()}")
 
-    for name, path in repos:
-        if not path.is_dir():
-            continue
-        result = subprocess.run(
-            ["git", "-C", str(path), "rev-list", "HEAD..origin/main", "--count"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        count = int(result.stdout.strip()) if result.returncode == 0 else 0
-        current = _git_head(path)
-        if count == 0:
-            print(f"  {name}: up to date ({current[:7]})")
-        else:
-            remote = _git_remote_head(path)
-            print(
-                f"  {name}: {count} commit{'s' if count != 1 else ''} behind ({current[:7]} → {remote[:7]})"
-            )
+    # The release and every repo's place in it, before anything changes.
+    try:
+        plan = release.plan(repos, __version__)
+    except release.ReleaseError as e:
+        _stop(f"Nothing was updated: {e}.")
+    _show_plan(plan)
 
     if check_only:
         from vhir_cli import tool_check
 
         print("\n" + "\n".join(tool_check.report(tool_check.rows())))
-        print("\n  Run 'vhir update' to apply.")
+        if plan.behind:
+            print("\n  Run 'vhir update' to apply.")
         return
 
     _check_uv_floor()
@@ -1376,16 +1365,26 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
         if path.is_dir():
             pre_update_git[name] = _git_head(path)
 
-    # Every repo's branch before any pull, so a wrong one changes nothing.
+    # Every repo's branch and local changes before any moves, so one that can't
+    # move changes nothing.
     for name, path in repos:
-        branch = _git_branch(path) if path.is_dir() else ""
-        if branch and branch != "main":
+        if not path.is_dir():
+            continue
+        branch = _git_branch(path)
+        if branch != "main":
+            where = f"on branch '{branch}'" if branch else "not on a branch"
             _stop(
-                f"{name} is on branch '{branch}', expected 'main'.\n"
-                f"Switch to main: git -C {path} checkout main"
+                f"{name} is {where}, expected 'main'.\n"
+                f"Switch to main: git -C {shlex.quote(str(path))} checkout main"
             )
+    try:
+        in_the_way = release.local_changes(plan.behind)
+    except release.ReleaseError as e:
+        _stop(f"Nothing was updated: {e}.")
+    if in_the_way:
+        _stop(_local_changes_text(plan.behind, in_the_way))
 
-    # The fetch (Step 2) has succeeded and the pull is next: record the update
+    # The fetch (Step 2) has succeeded and the move is next: record the update
     # as started (version ""), so any stop before Step 9 keeps every command
     # warning until a later run finishes. A stop at Step 2 (e.g. offline) never
     # reaches here, so the record stays the last complete update's.
@@ -1393,25 +1392,27 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
         "", pre_update_git.get("vhir", ""), status="pending", reason=UNFINISHED_REASON
     )
     pulled = False  # a repo's HEAD moved in this run
-    for name, path in repos:
-        if not path.is_dir():
-            continue
+    for step in plan.steps:
+        name, path = step.name, step.path
         old = pre_update_git.get(name, "")
+        if step.state != "behind":
+            print(f"  Updating {name}... already up to date")
+            continue
         try:
             result = subprocess.run(
-                ["git", "-C", str(path), "pull", "--ff-only"],
+                ["git", "-C", str(path), "merge", "--ff-only", step.target],
                 capture_output=True,
                 text=True,
                 timeout=60,
             )
         except subprocess.TimeoutExpired:
-            human_steps.add(f"Pulling {name} timed out after 60 seconds.")
+            human_steps.add(f"Updating {name} timed out after 60 seconds.")
             # this repo too: a pull can merge, then fail or hang in a hook
             _stop_after_pull(args, pulled, path, old)
         if result.returncode != 0:
             quoted_path = shlex.quote(str(path))
             human_steps.add(
-                f"Failed to pull {name}: {result.stderr.strip()}\n"
+                f"Failed to update {name}: {result.stderr.strip()}\n"
                 "  If the message above says your local changes would be overwritten\n"
                 f"  (git -C {quoted_path} status --short lists them):\n"
                 f"    git -C {quoted_path} stash push -u\n"
@@ -1430,9 +1431,9 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
                 timeout=10,
             )
             n = count_result.stdout.strip() if count_result.returncode == 0 else "?"
-            print(f"  Pulling {name}... {n} new commit{'s' if n != '1' else ''}")
+            print(f"  Updating {name}... {n} new commit{'s' if n != '1' else ''}")
         else:
-            print(f"  Pulling {name}... already up to date")
+            print(f"  Updating {name}... already up to date")
 
     # Step 4: Reinstall packages (batched for unified dependency resolution).
     torch_record = _install_packages(
@@ -1454,6 +1455,41 @@ def _update(args, identity: dict, after_pull: str | None) -> None:
         pre_update_git,
         torch_record,
     )
+
+
+def _show_plan(plan: release.Plan) -> None:
+    """The installed version, the latest release, and each repo's place in it."""
+    if plan.release is None:
+        print(f"  This code ({__version__}) is newer than the latest release.")
+    elif plan.behind:
+        print(f"  Valhuntir {plan.release.version} is available ({__version__} now).")
+    elif any(s.state == "ahead" for s in plan.steps):
+        print(
+            f"  This code ({__version__}) is newer than the latest release,"
+            f" {plan.release.version}."
+        )
+    else:
+        print(f"  Valhuntir {plan.release.version} is the latest release.")
+    for s in plan.steps:
+        if s.state == "behind":
+            print(f"  {s.name}: {s.head[:7]} → {s.target[:7]}")
+        elif s.state == "ahead":
+            print(f"  {s.name}: newer than the release ({s.head[:7]})")
+        else:
+            print(f"  {s.name}: up to date ({s.head[:7]})")
+
+
+def _local_changes_text(steps: list, in_the_way: dict[str, str]) -> str:
+    """What stops the move, and how to set it aside and bring it back."""
+    lines = ["Nothing was updated: there are local changes in the way."]
+    paths = [shlex.quote(str(s.path)) for s in steps if s.name in in_the_way]
+    for name, what in in_the_way.items():
+        lines += [f"  {name}:", *(f"    {line}" for line in what.splitlines())]
+    lines += ["  Set them aside, update, and bring them back:"]
+    lines += [f"    git -C {path} stash push -u" for path in paths]
+    lines += ["    vhir update"]
+    lines += [f"    git -C {path} stash pop" for path in paths]
+    return "\n".join(lines)
 
 
 def _stop_after_pull(args, pulled: bool, path: Path, pre: str) -> NoReturn:
@@ -1491,7 +1527,11 @@ def _install_packages(
     for pkg_name in _INSTALL_ORDER:
         # Installed but not in the manifest still counts (an earlier install),
         # and so does a found opensearch-mcp repo (cloned, not yet installed).
-        unrecorded = {"opensearch-mcp": "opensearch_mcp", "opencti-mcp": "opencti_mcp"}
+        unrecorded = {
+            "opensearch-mcp": "opensearch_mcp",
+            "opencti-mcp": "opencti_mcp",
+            "case-dashboard": "case_dashboard",
+        }
         if (
             pkg_name not in installed
             and not (pkg_name in unrecorded and _module_installed(unrecorded[pkg_name]))
@@ -1774,6 +1814,7 @@ def _finish_update(
         if path.is_dir():
             git_hashes[name] = _git_head(path)
     manifest["git"] = git_hashes
+    _record_versions(manifest)
     if torch_record:  # the user chose (asked, or --cpu/--gpu)
         manifest["torch_variant"] = torch_record
     try:
@@ -2160,6 +2201,23 @@ def _update_share_permission() -> None:
         human_steps.add(waits)
 
 
+def _record_versions(manifest: dict) -> None:
+    """The recorded packages at the versions installed now. An install before
+    0.6.7 didn't record case-dashboard, which it did install."""
+    packages = manifest.get("packages")
+    if not isinstance(packages, dict):
+        return
+    for name in [*packages, "case-dashboard"]:
+        try:
+            version = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue  # not installed here: the record stays as it is
+        entry = packages.get(name)
+        if not isinstance(entry, dict):
+            entry = {"module": name.replace("-", "_")}
+        packages[name] = {**entry, "version": version}
+
+
 def _git_head(path: Path) -> str:
     """Return current HEAD commit hash."""
     result = subprocess.run(
@@ -2271,14 +2329,3 @@ def _git_branch(path: Path) -> str:
         timeout=10,
     )
     return result.stdout.strip() if result.returncode == 0 else ""
-
-
-def _git_remote_head(path: Path) -> str:
-    """Return origin/main HEAD commit hash."""
-    result = subprocess.run(
-        ["git", "-C", str(path), "rev-parse", "origin/main"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return result.stdout.strip() if result.returncode == 0 else "unknown"

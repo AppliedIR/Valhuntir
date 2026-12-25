@@ -75,7 +75,7 @@ def _run(world, *, fetch_err="", installed_timeout=False, uv_self=None):
             r.stdout = repo["branch"]
         elif repo and cmd[3:5] == ["rev-parse", "HEAD"]:
             r.stdout = repo["head"]
-        elif repo and cmd[3] == "pull":
+        elif repo and cmd[3] == "merge":
             if repo["pull"] == "merge-then-timeout":  # a slow post-merge hook
                 repo["head"] = repo["name"] + "-new"
                 raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
@@ -175,7 +175,7 @@ def test_a_pull_timeout_after_another_moved_is_part_way(world, capsys):
     _repo(world, "vhir")["pull"] = "timeout"
     code, _ = _run(world)  # not a traceback: SystemExit
     err = capsys.readouterr().err
-    assert code == 1 and "Pulling vhir timed out after 60 seconds." in err
+    assert code == 1 and "Updating vhir timed out after 60 seconds." in err
     assert PART_WAY in err and "Resolve conflicts" not in err
 
 
@@ -197,7 +197,7 @@ def test_anchor_a_failed_first_pull_changed_nothing_so_no_block(world, capsys):
     _repo(world, "sift-mcp")["pull"] = "fail"
     code, heads = _run(world)
     err = capsys.readouterr().err
-    assert code == 1 and "Failed to pull sift-mcp" in err and PART_WAY not in err
+    assert code == 1 and "Failed to update sift-mcp" in err and PART_WAY not in err
     assert set(heads.values()) == {"sift-mcp-old", "vhir-old", "opensearch-mcp-old"}
 
 
@@ -206,7 +206,7 @@ def test_anchor_an_up_to_date_first_repo_then_a_failure_is_no_block(world, capsy
     _repo(world, "vhir")["pull"] = "fail"
     code, _ = _run(world)
     err = capsys.readouterr().err
-    assert code == 1 and "Failed to pull vhir" in err and PART_WAY not in err
+    assert code == 1 and "Failed to update vhir" in err and PART_WAY not in err
 
 
 @pytest.mark.parametrize(
@@ -241,7 +241,7 @@ def test_a_first_pull_that_merged_then_timed_out_is_part_way(world, capsys):
     code, heads = _run(world)
     err = capsys.readouterr().err
     assert code == 1 and heads["sift-mcp"] == "sift-mcp-new"
-    assert "Pulling sift-mcp timed out after 60 seconds." in err and PART_WAY in err
+    assert "Updating sift-mcp timed out after 60 seconds." in err and PART_WAY in err
 
 
 def test_a_first_pull_that_merged_then_failed_is_part_way(world, capsys):

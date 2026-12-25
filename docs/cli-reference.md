@@ -636,11 +636,11 @@ Both go before the action (`status`, `start`, `stop`, `restart`).
 
 ### `vhir update`
 
-Pull the latest code, reinstall the packages, redeploy the client controls and restart the gateway. Run it on the SIFT workstation. See [Updating](updating.md) for the Windows workstation, remote examiner machines and the steps after an update.
+Move to the latest numbered release, reinstall the packages, redeploy the client controls and restart the gateway. Run it on the SIFT workstation. See [Updating](updating.md) for the Windows workstation, remote examiner machines and the steps after an update.
 
 ```bash
 vhir update --check               # Check for updates without applying
-vhir update                       # Pull latest, reinstall, redeploy, restart
+vhir update                       # Latest release: update, reinstall, redeploy, restart
 vhir update --no-restart          # Skip gateway restart after update
 vhir update --cpu                 # Install CPU PyTorch for knowledge search
 ```

@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from vhir_cli import __version__, human_steps
+from vhir_cli.release import is_release
 from vhir_cli.setup.config_gen import _write_600
 from vhir_cli.update_handover import hand_over_older_update
 
@@ -3398,8 +3399,11 @@ def _uninstall_codex_ca() -> None:
         print("  Removed.")
 
 
-# the installed tag: the assets match the release this vhir is
-_GITHUB_RAW = f"https://raw.githubusercontent.com/AppliedIR/sift-mcp/v{__version__}"
+# the installed tag: the assets match the release this vhir is. A development
+# version has no tag, so it takes the latest release's
+_GITHUB_RAW = "https://raw.githubusercontent.com/AppliedIR/sift-mcp/" + (
+    f"v{__version__}" if is_release(__version__) else "main"
+)
 _SKILL_PATH = r"[A-Za-z0-9._/-]+"
 CODEX_REMOTE_LIMITS = (
     "Limits on this machine: Codex's shell commands here aren't in the case "

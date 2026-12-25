@@ -13,8 +13,8 @@ How to update an existing Valhuntir install. Do the steps in this order: SIFT fi
 Run `vhir update` on the SIFT workstation, in your own terminal:
 
 ```bash
-vhir update --check      # Show how many commits each repo is behind; no pull, reinstall or restart
-vhir update              # Pull, reinstall, redeploy the client controls, restart the gateway
+vhir update --check      # Show the latest release and what would change; no reinstall or restart
+vhir update              # Move to the latest release, reinstall, redeploy the client controls, restart the gateway
 ```
 
 | Option | Description |
@@ -24,11 +24,25 @@ vhir update              # Pull, reinstall, redeploy the client controls, restar
 | `--cpu` | Install CPU PyTorch for knowledge search (~0.7 GB) |
 | `--gpu` | Install GPU (CUDA) PyTorch for knowledge search (~5.4 GB) |
 
-`--check` fetches each repo and shows how many commits it is behind. It does not pull, reinstall or restart anything, but like a full update it first updates `uv` itself (`uv self update`).
+`--check` fetches each repo and names the installed version, the latest release and the repos that would move. It does not move, reinstall or restart anything, but like a full update it first updates `uv` itself (`uv self update`).
 
 `--cpu` and `--gpu` choose the PyTorch build that knowledge search uses. Without either, the update keeps the build already installed (CPU if there is none). On a terminal it may ask once, when no choice has been recorded.
 
-The update pulls sift-mcp, vhir and, if it is installed, opensearch-mcp. It then reinstalls the packages, redeploys the forensic controls, restarts the gateway and runs a connectivity check. It needs the SIFT install that `setup-sift.sh` made (`~/.vhir/manifest.json`), and it updates only this machine.
+The update moves sift-mcp, vhir and, if it is installed, opensearch-mcp to the latest numbered release. It then reinstalls the packages, redeploys the forensic controls, restarts the gateway and runs a connectivity check. It needs the SIFT install that `setup-sift.sh` made (`~/.vhir/manifest.json`), and it updates only this machine.
+
+A release is one version, tagged the same (`v0.6.7`) in every repo. `release.json` in the vhir repo lists the exact commits that belong to it. Before anything moves, the update checks that every repo's tag is the listed commit, that each checkout is on `main`, and that no local change is in the way. If one check fails, it says which and moves none of them:
+
+| The update says | What to do |
+|-----------------|------------|
+| a repo has no tag for the release yet | The release is still being published. Try again in a few minutes |
+| there are local changes in the way | Set them aside with the commands it prints, update, and bring them back |
+| a repo is on another branch, or not on a branch | Switch it to `main` with the command it prints |
+| the code has commits that aren't in the release | They are your own or a developer's. Update that repo with git, or install the release in its place |
+| the release needs a later version first | The release notes name the version to install first, and how |
+
+Code newer than the latest release, such as a development build, is left as it is.
+
+An install of 0.6.6.3 or earlier follows the `main` branches for its first update. From 0.6.7 on, updates follow the numbered releases.
 
 If the installed OpenSearch is older than the version this release expects, the update offers to upgrade it. The indexed data is kept, and case records are not affected.
 
