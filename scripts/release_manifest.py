@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write release.json for a release, or check it before anything is published.
 
-    scripts/release_manifest.py write --min-update-from 0.6.7 REPO REPO REPO
+    scripts/release_manifest.py write --min-update-from 0.6.0 REPO REPO REPO
     scripts/release_manifest.py check REPO REPO REPO
 
 REPO: checkouts of sift-mcp, opensearch-mcp and wintools-mcp, each on the commit
