@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "0.6.7",
+  "min_update_from": "0.6.0",
+  "commits": {
+    "sift-mcp": "d2bef8543172ea1668f2c6fa0eb05bc3bd1a026d",
+    "opensearch-mcp": "26980b1d9bb5d236c172ef83092b47858f1e0325",
+    "wintools-mcp": "53a97bd6c5ae0ad0f3b55267dec13affe2f4e3b7"
+  }
+}
